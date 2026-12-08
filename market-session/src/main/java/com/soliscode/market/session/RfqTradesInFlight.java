@@ -9,13 +9,14 @@ import org.agrona.collections.Long2ObjectHashMap;
 import com.soliscode.market.api.Notional;
 
 /// T-0308 (Feature 011 Rule RK-1, design "Risk for both sides", trades in flight): the RFQ trades the
-/// engine has executed and the session layer has not yet counted in positions and daily volume, per
-/// account and instrument.
+/// gateway has passed and not yet counted in positions and daily volume, per account and instrument, keyed
+/// by the risk check's id (ADR 065, section 6).
 ///
 /// The protocol that makes a trade count once or twice in a check, never not at all:
 ///
-/// 1. [#add] before the trade's first event is published (the engine thread);
-/// 2. [#settle] after both legs are in the stores (the RFQ response poller's thread);
+/// 1. [#add] when the gateway passes the engine's risk check, before it answers;
+/// 2. [#settle] on the check's `RISK_RESOLVED`, which follows both legs in the journal, by when the poller
+///    has put them in the stores (both on the RFQ response poller's thread);
 /// 3. a check reads [#read] before it reads the stores.
 ///
 /// Thread safety: every method holds the tally's lock. Allocates per trade added, not per order.
@@ -27,9 +28,9 @@ public final class RfqTradesInFlight {
     /// Creates an empty tally.
     public RfqTradesInFlight() {}
 
-    /// Records a trade executed and not yet counted. A trade id already held is ignored.
+    /// Records a trade executed and not yet counted. A check id already held is ignored.
     ///
-    /// @param tradeId the trade's id
+    /// @param tradeId the risk check's id
     /// @param instrumentId the instrument
     /// @param requesterAccountId the requester's account
     /// @param requesterSide the side the requester takes (0 buy, 1 sell)
@@ -48,9 +49,9 @@ public final class RfqTradesInFlight {
         apply(trade, 1);
     }
 
-    /// The trade has been counted in the stores. An id not held (a trade of an earlier run) is ignored.
+    /// The trade has been counted in the stores. An id not held (a check refused, or of an earlier run) is ignored.
     ///
-    /// @param tradeId the trade's id
+    /// @param tradeId the risk check's id
     public synchronized void settle(final long tradeId) {
         Trade trade = trades.remove(tradeId);
         if (trade != null) {

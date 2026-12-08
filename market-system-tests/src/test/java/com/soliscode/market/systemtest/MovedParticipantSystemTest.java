@@ -51,6 +51,10 @@ import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqCommandType;
+import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqEventReader;
 import com.soliscode.market.api.SessionProtocol;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.MarketApplication;
@@ -60,12 +64,15 @@ import com.soliscode.market.session.ArtioRfqResponsePoller;
 import com.soliscode.market.session.EventLogCatchUpReader;
 import com.soliscode.market.session.LastTradePriceCache;
 import com.soliscode.market.session.MarketStateManager;
+import com.soliscode.market.session.MutableRfqCommand;
 import com.soliscode.market.session.OrderContextStore;
 import com.soliscode.market.session.PositionFillHandler;
+import com.soliscode.market.session.RfqCommandOutbox;
 import com.soliscode.market.session.SessionJournalPosition;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.transport.chronicle.ChronicleEventLogTailer;
+import com.soliscode.market.transport.chronicle.ChronicleRfqEventJournal;
 
 import static com.soliscode.market.systemtest.RawFixClient.FIX44;
 import static com.soliscode.market.systemtest.RawFixClient.FIXT;
@@ -117,6 +124,7 @@ class MovedParticipantSystemTest {
             // Both trades are made, and neither is reported.
             venue.getBean(ArtioRfqResponsePoller.class).stop();
             mover.hit("HIT1", quote);
+            passRiskCheck(venue);
             mover.settle();
             venue.getBean(ArtioOutboundEventPoller.class).pause();
             LockSupport.parkNanos(SETTLE_NANOS);
@@ -290,6 +298,7 @@ class MovedParticipantSystemTest {
             String quote = mover.requestQuote(other, "Q1", "200", "");
             venue.getBean(ArtioRfqResponsePoller.class).stop();
             mover.hit("HIT1", quote);
+            passRiskCheck(venue);
             mover.settle();
             LockSupport.parkNanos(SETTLE_NANOS);
             assertThat(mover.application()).noneMatch(m -> value(m, 11).equals("HIT1"));
@@ -342,6 +351,7 @@ class MovedParticipantSystemTest {
                 String quote = mover.requestQuote(other, "Q1", "200", "");
                 venue.getBean(ArtioRfqResponsePoller.class).stop();
                 mover.hit("HIT1", quote);
+                passRiskCheck(venue);
                 mover.settle();
                 venue.getBean(ArtioOutboundEventPoller.class).pause();
                 LockSupport.parkNanos(SETTLE_NANOS);
@@ -642,6 +652,35 @@ class MovedParticipantSystemTest {
         try (SessionJournalPosition positions = SessionJournalPosition.open(dir.resolve(file))) {
             assertThat(positions.fresh()).as("%s exists", file).isFalse();
             return positions.reported();
+        }
+    }
+
+    /// ADR 065 (section 6): the RFQ engine holds a hit until the requester's gateway answers its risk
+    /// check, and that gateway is the response poller the test has stopped, so that the trade is made and
+    /// not reported. The test answers in its place, a pass, and waits until the engine has journaled the
+    /// trade: an unanswered check is refused "Risk check unavailable" after
+    /// `market.rfq.risk.answer-timeout`.
+    private void passRiskCheck(final ConfigurableApplicationContext venue) {
+        long deadline = System.nanoTime() + 20_000_000_000L;
+        try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(dir.resolve("events-rfq")
+                .resolve("events")); RfqEventReader events = journal.readerAfter(0L)) {
+            long checkId = 0L;
+            while (true) {
+                RfqEvent event = events.poll();
+                if (event == null) {
+                    assertThat(System.nanoTime()).as("the hit's risk check, then its trade").isLessThan(deadline);
+                    LockSupport.parkNanos(1_000_000L);
+                } else if (checkId == 0L && event.eventType() == RfqEvent.RISK_CHECK) {
+                    checkId = event.checkId();
+                    venue.getBean("rfqVenueCommands", RfqCommandOutbox.class).send(new MutableRfqCommand()
+                            .commandType(RfqCommandType.RISK_ANSWER.wireValue())
+                            .riskAnswer(checkId, RfqCommand.RISK_PASS, ""));
+                } else if (checkId != 0L && event.eventType() == RfqEvent.RISK_RESOLVED
+                        && event.checkId() == checkId) {
+                    assertThat(event.status()).as("the RFQ trade was made").isEqualTo(RfqEvent.RISK_TRADED);
+                    return;
+                }
+            }
         }
     }
 

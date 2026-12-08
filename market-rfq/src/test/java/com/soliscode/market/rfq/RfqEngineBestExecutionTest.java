@@ -12,22 +12,20 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.api.RfqBestExecution;
 import com.soliscode.market.api.RfqBestExecutionView;
-import com.soliscode.market.api.RfqCommand;
-import com.soliscode.market.api.RfqCommandLog;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventJournal;
 import com.soliscode.market.api.RfqEventReader;
-import com.soliscode.market.rfq.strategy.BestPriceStrategy;
+import com.soliscode.market.api.RfqRunSettings;
 
 import static com.soliscode.market.rfq.BestExecutionFixture.DEALER_A;
 import static com.soliscode.market.rfq.BestExecutionFixture.DEALER_B;
 import static com.soliscode.market.rfq.BestExecutionFixture.INSTRUMENT;
 import static com.soliscode.market.rfq.BestExecutionFixture.QTY;
 import static com.soliscode.market.rfq.BestExecutionFixture.REQUESTER;
-import static com.soliscode.market.rfq.BestExecutionFixture.REQUESTER_PARTICIPANT;
 import static com.soliscode.market.rfq.BestExecutionFixture.START;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -36,6 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// none without the lease; a partial record for each RFQ a restart ends, and, at start-up, for each RFQ
 /// whose end the journal holds with no record after it (the crash rule).
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqEngineBestExecutionTest {
 
     private final BestExecutionFixture f = new BestExecutionFixture();
@@ -80,7 +79,7 @@ class RfqEngineBestExecutionTest {
         assertThat(event.rfqId()).isEqualTo(1L);
         assertThat(event.instrumentId()).isEqualTo(INSTRUMENT);
         assertThat(event.transactTimeMs()).isEqualTo(START + 2_000L);
-        assertThat(event.bestExecution()).isSameAs(f.records().get(0));
+        assertThat(event.bestExecution()).isEqualTo(f.records().get(0));
     }
 
     @Test
@@ -113,6 +112,7 @@ class RfqEngineBestExecutionTest {
     }
 
     @Test
+    @RfqReplayExtension.NotReplayed("a standby journals nothing: there is no journal to replay against")
     @DisplayName("without the lease nothing is journaled")
     void withoutTheLeaseNothingIsJournaled() {
         f.leaseHeld = false;
@@ -124,155 +124,62 @@ class RfqEngineBestExecutionTest {
     }
 
     @Test
-    @DisplayName("a restart journals a partial record for each rfq it ends")
-    void aRestartJournalsAPartialRecordForEachRfqItEnds() {
+    @DisplayName("a start under end journals a complete record for each rfq it ends")
+    void aStartUnderEndJournalsACompleteRecordForEachRfqItEnds() {
         lastRun(f);
         int lastRunRecords = f.records().size();
-        BestExecutionFixture next = new BestExecutionFixture(f.journal);
-        next.bareEngine(new BestPriceStrategy(), false, 0);
-        next.engine.recover(f.journal.readerAfter(0));
+        BestExecutionFixture next = f.nextRun();
         next.now.set(START + 60_000L);
 
-        next.engine.restart();
+        next.start(RfqRunSettings.RESTART_END);
 
         List<RfqBestExecution> records = f.records();
         assertThat(records).hasSize(lastRunRecords + 1);
         RfqBestExecution r = records.get(records.size() - 1);
         assertThat(r.rfqId()).isEqualTo(3L);
-        assertThat(r.incomplete()).isTrue();
+        assertThat(r.incomplete()).isFalse();
         assertThat(r.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_VENUE_RESTARTED);
         assertThat(r.endText()).isEqualTo(RfqEngine.VENUE_RESTARTED);
         assertThat(r.instrumentId()).isEqualTo(INSTRUMENT);
         assertThat(r.side()).isEqualTo(1);
         assertThat(r.quantity()).isEqualTo(QTY);
-        assertThat(r.requesterParticipantId()).isEqualTo(REQUESTER_PARTICIPANT);
         assertThat(r.openTimeMs()).isEqualTo(START + 6_000L);
         assertThat(r.endTimeMs()).isEqualTo(START + 60_000L);
         assertThat(r.timeInCompetitionMs()).isEqualTo(54_000L);
         assertThat(r.dealersAsked()).isEqualTo(3);
-        assertThat(r.dealers()).extracting(RfqBestExecution.Dealer::participantId).containsExactly(21, 22, 23);
-        assertThat(r.quotes()).isEmpty();
+        assertThat(r.quotes()).as("the replay rebuilt its quote").hasSize(1);
         assertThat(r.selectionStrategy()).isEqualTo("BEST_PRICE");
     }
 
     @Test
-    @DisplayName("a restarted rfq opened before this release has no open time and no time in competition")
-    void aRestartedRfqOpenedBeforeThisReleaseHasNoOpenTimeAndNoTimeInCompetition() {
+    @DisplayName("a record lost with the process is written by the start's replay")
+    void aRecordLostWithTheProcessIsWrittenByTheStartsReplay() {
         lastRun(f);
-        ListRfqEventJournal old = rewritten(f.journal, 0, e -> false, true);
-        BestExecutionFixture next = new BestExecutionFixture(old);
-        next.bareEngine(new BestPriceStrategy(), false, 0);
-        next.engine.recover(old.readerAfter(0));
-        next.now.set(START + 60_000L);
+        f.requesterPass(3, START + 8_000L);
+        List<RfqEvent> whole = List.copyOf(f.journal.all());
+        // The process stopped after RFQ 3's end, before its record.
+        f.journal.raw().remove(f.journal.raw().size() - 1);
 
-        next.engine.restart();
+        f.nextRun().start(RfqRunSettings.RESTART_END);
 
-        RfqBestExecution r = next.records().get(next.records().size() - 1);
-        assertThat(r.rfqId()).isEqualTo(3L);
-        assertThat(r.openTimeMs()).isZero();
-        assertThat(r.timeInCompetitionMs()).isZero();
+        assertThat(f.journal.all().subList(0, whole.size())).extracting(RfqEvent::eventType)
+                .isEqualTo(whole.stream().map(RfqEvent::eventType).toList());
+        assertThat(f.records()).extracting(RfqBestExecution::rfqId).containsExactly(1L, 2L, 3L);
+        assertThat(f.records()).noneMatch(RfqBestExecution::incomplete);
     }
 
     @Test
-    @DisplayName("the crash rule journals a partial record for each end with no record after it before any command")
-    void theCrashRuleJournalsAPartialRecordForEachEndWithNoRecordAfterItBeforeAnyCommand() {
+    @RfqReplayExtension.NotReplayed("a standby journals nothing: there is no journal to replay against")
+    @DisplayName("a standby journals nothing at its start")
+    void aStandbyJournalsNothingAtItsStart() {
         lastRun(f);
-        // A crash after RFQ 1's and RFQ 2's ends lost their records: the journal holds neither.
-        ListRfqEventJournal crashed = rewritten(f.journal, RfqEngine.BEST_EXECUTION_SCHEMA_VERSION,
-                e -> e.eventType() == RfqEvent.BEST_EXECUTION, false);
-        int size = crashed.all().size();
-        BestExecutionFixture next = new BestExecutionFixture(crashed);
-        next.bareEngine(new BestPriceStrategy(), false, 0);
-        next.engine.setCommandLog(new LastTime(START + 9_000L));
-
-        long tail = next.engine.recover(crashed.readerAfter(0));
-
-        assertThat(tail).isEqualTo(size);
-        List<RfqBestExecution> records = next.records();
-        assertThat(records).extracting(RfqBestExecution::rfqId).containsExactly(1L, 2L);
-        assertThat(records).allMatch(RfqBestExecution::incomplete);
-        assertThat(records).allMatch(r -> r.endTimeMs() == START + 9_000L);
-        RfqBestExecution traded = records.get(0);
-        assertThat(traded.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_TRADED);
-        assertThat(traded.tradeId()).isNotZero();
-        assertThat(traded.executedQuoteId()).isEqualTo(11L);
-        assertThat(traded.tradePrice()).isEqualTo(100_000L);
-        assertThat(traded.tradeQuantity()).isEqualTo(QTY);
-        assertThat(traded.tradeSide()).as("T-0312: from the requester's fill").isEqualTo(
-                RfqBestExecutionView.TRADE_SIDE_BUY);
-        assertThat(traded.openTimeMs()).isEqualTo(START);
-        assertThat(traded.timeInCompetitionMs()).isEqualTo(9_000L);
-        assertThat(traded.requesterParticipantId()).isEqualTo(REQUESTER_PARTICIPANT);
-        assertThat(traded.instrumentId()).isEqualTo(INSTRUMENT);
-        RfqBestExecution passed = records.get(1);
-        assertThat(passed.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_CANCELLED);
-        assertThat(passed.endText()).isEqualTo("The requester passed");
-        assertThat(passed.tradeId()).isZero();
-        assertThat(passed.tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_NONE);
-
-        // RFQ 3, open, is the restart's to end, with its own partial record.
-        next.now.set(START + 10_000L);
-        next.engine.restart();
-        assertThat(next.records()).extracting(RfqBestExecution::rfqId).containsExactly(1L, 2L, 3L);
-    }
-
-    @Test
-    @DisplayName("the crash rule's partial record of a two-way request takes the side traded from the requester's "
-            + "fill")
-    void theCrashRulesPartialRecordOfATwoWayRequestTakesTheSideFromTheRequestersFill() {
-        f.engine();
-        f.request(1, 2 /* two-way */, START);
-        f.quote(1, DEALER_A, 11, 99_000L, 100_000L, START + 1_000L);
-        f.accept(1, 11, START + 2_000L, RfqCommand.RESPONSE_SIDE_SELL);
-        ListRfqEventJournal crashed = rewritten(f.journal, RfqEngine.BEST_EXECUTION_SCHEMA_VERSION,
-                e -> e.eventType() == RfqEvent.BEST_EXECUTION, false);
-        BestExecutionFixture next = new BestExecutionFixture(crashed);
-        next.bareEngine(new BestPriceStrategy(), false, 0);
-        next.engine.setCommandLog(new LastTime(START + 9_000L));
-
-        next.engine.recover(crashed.readerAfter(0));
-
-        assertThat(next.records()).singleElement().satisfies(r -> {
-            assertThat(r.side()).isEqualTo(2);
-            assertThat(r.tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_SELL);
-            assertThat(r.tradePrice()).isEqualTo(99_000L);
-        });
-    }
-
-    @Test
-    @DisplayName("the crash rule counts no end written before version 11 nor an end whose record follows")
-    void theCrashRuleCountsNoEndWrittenBeforeVersion11NorAnEndWhoseRecordFollows() {
-        lastRun(f);
-        ListRfqEventJournal older = rewritten(f.journal, RfqEngine.BEST_EXECUTION_SCHEMA_VERSION - 1,
-                e -> e.eventType() == RfqEvent.BEST_EXECUTION, false);
-        BestExecutionFixture next = new BestExecutionFixture(older);
-        next.bareEngine(new BestPriceStrategy(), false, 0);
-        next.engine.recover(older.readerAfter(0));
-        assertThat(next.records()).isEmpty();
-
-        ListRfqEventJournal recorded = rewritten(f.journal, RfqEngine.BEST_EXECUTION_SCHEMA_VERSION, e -> false,
-                false);
-        int records = (int) recorded.all().stream().filter(e -> e.eventType() == RfqEvent.BEST_EXECUTION).count();
-        BestExecutionFixture again = new BestExecutionFixture(recorded);
-        again.bareEngine(new BestPriceStrategy(), false, 0);
-        again.engine.recover(recorded.readerAfter(0));
-        assertThat(again.records()).hasSize(records);
-    }
-
-    @Test
-    @DisplayName("a standby journals no partial record")
-    void aStandbyJournalsNoPartialRecord() {
-        lastRun(f);
-        ListRfqEventJournal crashed = rewritten(f.journal, RfqEngine.BEST_EXECUTION_SCHEMA_VERSION,
-                e -> e.eventType() == RfqEvent.BEST_EXECUTION, false);
-        BestExecutionFixture next = new BestExecutionFixture(crashed);
+        int size = f.journal.all().size();
+        BestExecutionFixture next = f.nextRun();
         next.leaseHeld = false;
-        next.bareEngine(new BestPriceStrategy(), false, 0);
 
-        next.engine.recover(crashed.readerAfter(0));
-        next.engine.restart();
+        next.start(RfqRunSettings.RESTART_END);
 
-        assertThat(next.records()).isEmpty();
+        assertThat(f.journal.all()).hasSize(size);
     }
 
     private static int indexOf(final List<RfqEvent> events, final Predicate<RfqEvent> test) {
@@ -282,53 +189,6 @@ class RfqEngineBestExecutionTest {
             }
         }
         return -1;
-    }
-
-    /// A copy of the journal, each event read back as written under `version`, those `drop` names left
-    /// out; `noOpenTime` gives each REQUEST_ACCEPTED no open time, as an entry from before T-0309.
-    private static ListRfqEventJournal rewritten(final ListRfqEventJournal from, final int version,
-                                                 final Predicate<RfqEvent> drop, final boolean noOpenTime) {
-        ListRfqEventJournal to = new ListRfqEventJournal();
-        for (final RfqEvent e : from.all()) {
-            if (!drop.test(e)) {
-                to.all().add(new Rewritten(e, version, noOpenTime && e.eventType() == RfqEvent.REQUEST_ACCEPTED));
-            }
-        }
-        return to;
-    }
-
-    /// An event as a durable journal reads it back: its schema version, and, for an older entry, no open
-    /// time.
-    private record Rewritten(RfqEvent e, int version, boolean noTime) implements RfqEvent {
-        @Override public int eventType() { return e.eventType(); }
-        @Override public int targetSessionId() { return e.targetSessionId(); }
-        @Override public int status() { return e.status(); }
-        @Override public long rfqId() { return e.rfqId(); }
-        @Override public long quoteId() { return e.quoteId(); }
-        @Override public int instrumentId() { return e.instrumentId(); }
-        @Override public int side() { return e.side(); }
-        @Override public long price() { return e.price(); }
-        @Override public long quantity() { return e.quantity(); }
-        @Override public long offerPrice() { return e.offerPrice(); }
-        @Override public long bidSize() { return e.bidSize(); }
-        @Override public long offerSize() { return e.offerSize(); }
-        @Override public long expireTimeMs() { return e.expireTimeMs(); }
-        @Override public int quoteType() { return e.quoteType(); }
-        @Override public String text() { return e.text(); }
-        @Override public long requestRef() { return e.requestRef(); }
-        @Override public int participantId() { return e.participantId(); }
-        @Override public long tradeId() { return e.tradeId(); }
-        @Override public int accountId() { return e.accountId(); }
-        @Override public long transactTimeMs() { return noTime ? 0L : e.transactTimeMs(); }
-        @Override public @Nullable RfqBestExecutionView bestExecution() { return e.bestExecution(); }
-        @Override public int schemaVersion() { return version; }
-    }
-
-    /// A command log that keeps nothing but the last command's time.
-    private record LastTime(long timeMs) implements RfqCommandLog {
-        @Override public void append(final long seqNo, final long timestampMs, final RfqCommand command) { }
-        @Override public long lastSeqNo() { return 100L; }
-        @Override public long lastTimestampMs() { return timeMs; }
     }
 
     /// A journal that keeps only the last event appended, as appended.

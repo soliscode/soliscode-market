@@ -16,22 +16,23 @@ import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqRiskCheck;
 import com.soliscode.market.refdata.InMemoryMembershipService;
 import com.soliscode.market.refdata.InMemorySystemConfigService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0308 (Feature 011 Rule RK): both sides of an RFQ trade meet the limits an order meets, on the
-/// instrument's notional basis, with trades in flight counted; a kill switch or suspension comes
-/// first, the requester's side before the dealer's.
+/// T-0308 (Feature 011 Rule RK), ADR 065 (T-0310, section 6): both sides of an RFQ trade meet the limits an
+/// order meets, on the instrument's notional basis, with trades in flight counted (by check id); a kill
+/// switch or suspension comes first, the requester's side before the dealer's, and a blocked dealer's
+/// scope is named.
 @Tag("unit")
 class RfqPreTradeRiskTest {
 
     private static final int INSTRUMENT = 100;
     private static final int BOND = 200;
     private static final int REQUESTER = 3;
-    private static final int DEALER = 0x10000001;
     private static final int DEALER_SESSION = 50;
     private static final int REQUESTER_FIRM = 1;
     private static final int DEALER_FIRM = 2;
@@ -68,9 +69,7 @@ class RfqPreTradeRiskTest {
     }
 
     private RfqPreTradeRisk risk(final @Nullable LimitResolver limits) {
-        RfqPreTradeRisk r = new RfqPreTradeRisk(killSwitch, membership, limits, positions, dailyVolume, inFlight,
-                dealer -> dealer == DEALER ? DEALER_FIRM : 0,
-                dealer -> dealer == DEALER ? DEALER_SESSION : RfqPreTradeRisk.NO_SESSION);
+        RfqPreTradeRisk r = new RfqPreTradeRisk(killSwitch, membership, limits, positions, dailyVolume, inFlight);
         r.setNotionalBasisLookup(new EffectiveConfigLookup() {
             @Override
             public <T> @Nullable T effectiveValue(final int instrumentId, final GroupableField<T> field) {
@@ -87,8 +86,8 @@ class RfqPreTradeRiskTest {
     }
 
     private int check(final RfqPreTradeRisk r, final int instrumentId, final long qty) {
-        return r.check(instrumentId, REQUESTER, REQUESTER_FIRM, REQUESTER_ACCOUNT, BUY, DEALER, DEALER_ACCOUNT, PRICE,
-                qty);
+        return r.check(instrumentId, REQUESTER, REQUESTER_FIRM, REQUESTER_ACCOUNT, BUY, DEALER_SESSION, DEALER_FIRM,
+                DEALER_ACCOUNT, PRICE, qty);
     }
 
     private static long notional(final long qty) {
@@ -139,7 +138,7 @@ class RfqPreTradeRiskTest {
         positions.onFill(DEALER_ACCOUNT, INSTRUMENT, 0, QTY);
         // A sell takes the dealer's net from +200 to +100: still over its net long of 99, but going down.
         assertThat(r.check(INSTRUMENT, REQUESTER, REQUESTER_FIRM, REQUESTER_ACCOUNT, 1 /* the requester sells */,
-                DEALER, DEALER_ACCOUNT, PRICE, QTY)).isEqualTo(RfqRiskCheck.REQUESTER_LIMIT);
+                DEALER_SESSION, DEALER_FIRM, DEALER_ACCOUNT, PRICE, QTY)).isEqualTo(RfqRiskCheck.REQUESTER_LIMIT);
         assertThat(r.refusal()).isEqualTo(PreTradeValidator.POSITION_LIMIT_EXCEEDED);
     }
 
@@ -248,23 +247,45 @@ class RfqPreTradeRiskTest {
     }
 
     @Test
-    @DisplayName("a dealer killed or suspended is the dealer blocked at each level")
+    @DisplayName("a dealer killed or suspended is the dealer blocked, each level its scope")
     void aDealerKilledOrSuspendedIsTheDealerBlockedAtEachLevel() {
         RfqPreTradeRisk r = risk();
 
         killSwitch.blockSession(DEALER_SESSION);
         assertThat(check(r, INSTRUMENT, QTY)).isEqualTo(RfqRiskCheck.DEALER_BLOCKED);
         assertThat(r.refusal()).isEqualTo(RfqRiskCheck.DEALER_BLOCKED_TEXT);
-        assertThat(r.dealerBlocked(DEALER, DEALER_ACCOUNT)).isTrue();
+        assertThat(r.blockedScopeKind()).isEqualTo(RfqCommand.BLOCKED_SCOPE_PARTICIPANT);
+        assertThat(r.blockedScopeId()).as("the caller names the participant").isZero();
         killSwitch.unblockSession(DEALER_SESSION);
 
         killSwitch.blockAccount(DEALER_ACCOUNT);
-        assertThat(r.dealerBlocked(DEALER, DEALER_ACCOUNT)).isTrue();
-        assertThat(r.dealerBlocked(DEALER, 0)).isFalse();
+        assertThat(check(r, INSTRUMENT, QTY)).isEqualTo(RfqRiskCheck.DEALER_BLOCKED);
+        assertThat(r.blockedScopeKind()).isEqualTo(RfqCommand.BLOCKED_SCOPE_ACCOUNT);
+        assertThat(r.blockedScopeId()).isEqualTo(DEALER_ACCOUNT);
+        assertThat(r.check(INSTRUMENT, REQUESTER, REQUESTER_FIRM, REQUESTER_ACCOUNT, BUY, DEALER_SESSION, DEALER_FIRM,
+                0, PRICE, QTY)).as("another account of the dealer's").isEqualTo(RfqRiskCheck.PASS);
+        assertThat(r.blockedScopeKind()).isEqualTo(RfqCommand.BLOCKED_SCOPE_NONE);
         killSwitch.unblockAccount(DEALER_ACCOUNT);
+
+        killSwitch.blockFirm(DEALER_FIRM);
+        assertThat(check(r, INSTRUMENT, QTY)).isEqualTo(RfqRiskCheck.DEALER_BLOCKED);
+        assertThat(r.blockedScopeKind()).isEqualTo(RfqCommand.BLOCKED_SCOPE_FIRM);
+        assertThat(r.blockedScopeId()).isEqualTo(DEALER_FIRM);
+        killSwitch.unblockFirm(DEALER_FIRM);
 
         suspend(DEALER_FIRM, "beta");
         assertThat(check(r, INSTRUMENT, QTY)).isEqualTo(RfqRiskCheck.DEALER_BLOCKED);
+        assertThat(r.blockedScopeKind()).isEqualTo(RfqCommand.BLOCKED_SCOPE_FIRM);
+    }
+
+    @Test
+    @DisplayName("a dealer with no session is checked by its firm and account")
+    void aDealerWithNoSessionIsCheckedByItsFirmAndAccount() {
+        RfqPreTradeRisk r = risk();
+        killSwitch.blockSession(RfqPreTradeRisk.NO_SESSION);
+        assertThat(r.check(INSTRUMENT, REQUESTER, REQUESTER_FIRM, REQUESTER_ACCOUNT, BUY, RfqPreTradeRisk.NO_SESSION,
+                0, DEALER_ACCOUNT, PRICE, QTY)).isEqualTo(RfqRiskCheck.PASS);
+        assertThat(r.inFlight()).isZero();
     }
 
     @Test
@@ -285,8 +306,8 @@ class RfqPreTradeRiskTest {
         account(DEALER_ACCOUNT, DEALER_FIRM, 0L, QTY - 1, 0L, 0L);
         RfqPreTradeRisk r = risk();
 
-        assertThat(r.check(INSTRUMENT, REQUESTER, REQUESTER_FIRM, REQUESTER_ACCOUNT, 1, DEALER, DEALER_ACCOUNT,
-                PRICE, QTY)).isEqualTo(RfqRiskCheck.DEALER_LIMIT);
+        assertThat(r.check(INSTRUMENT, REQUESTER, REQUESTER_FIRM, REQUESTER_ACCOUNT, 1, DEALER_SESSION, DEALER_FIRM,
+                DEALER_ACCOUNT, PRICE, QTY)).isEqualTo(RfqRiskCheck.DEALER_LIMIT);
         assertThat(check(r, INSTRUMENT, QTY)).isEqualTo(RfqRiskCheck.PASS);
     }
 

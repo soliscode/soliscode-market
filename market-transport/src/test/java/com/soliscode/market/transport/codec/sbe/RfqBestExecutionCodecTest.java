@@ -111,26 +111,20 @@ class RfqBestExecutionCodecTest {
         assertThat(out.bidPrice(0)).isEqualTo(99_000_000_000L);
     }
 
-    /// The schema version of each entry: its prefix's, and 9 for an entry without one.
+    /// The schema version of each entry: its prefix's. ADR 065 (T-0310): an entry of any other version, or
+    /// without one, is refused.
     @Test
-    @DisplayName("decoded entries carry the schema version they were written under")
-    void decodedEntriesCarryTheSchemaVersionTheyWereWrittenUnder() {
+    @DisplayName("decoded entries carry the schema version they were written under and others are refused")
+    void decodedEntriesCarryTheSchemaVersionTheyWereWrittenUnderAndOthersAreRefused() {
         RfqEventCodec.Journaled ended = new RfqEventCodec.Journaled(RfqEvent.RFQ_ENDED, 5, 4, 1L, 0L, 3, 0, 0L, 0L,
                 0L, 0L, 0L, 0L, -1, 0L, 6, 0L, "Expired", 0, 1_700_000_000_000L);
 
         codec.encode(ended, buffer, 0);
         assertThat(codec.decode(buffer, 0).schemaVersion()).isEqualTo(RfqEventCodec.SCHEMA_VERSION);
 
-        // An entry release 0.1.29 wrote: its 112-byte block under version 10, then the text.
-        RfqEvent v10 = codec.decode(RfqCodecsTest.version12Entry(codec, ended, 10), 0);
-        assertThat(v10.schemaVersion()).isEqualTo(10);
-        assertThat(v10.text()).isEqualTo("Expired");
-        assertThat(v10.transactTimeMs()).isEqualTo(1_700_000_000_000L);
-
-        UnsafeBuffer v9 = RfqCodecsTest.version9Entry(codec, ended);
-        RfqEvent nine = codec.decode(v9, 0);
-        assertThat(nine.schemaVersion()).isEqualTo(9);
-        assertThat(nine.text()).isEqualTo("Expired");
+        buffer.putByte(1, (byte) 10);
+        assertThatThrownBy(() -> codec.decode(buffer, 0)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("schema version 10");
     }
 
     /// A reader of release 0.1.29 (version 10): it reads the first [#OLD_MAX_LENGTH] bytes of the

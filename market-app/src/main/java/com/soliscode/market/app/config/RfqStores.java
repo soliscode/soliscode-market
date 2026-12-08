@@ -6,40 +6,46 @@ package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
 
+import org.agrona.ExpandableArrayBuffer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.api.RfqCommandLog;
+import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventJournal;
-import com.soliscode.market.session.RfqContextLog;
+import com.soliscode.market.rfq.RfqCommandSource;
+import com.soliscode.market.rfq.RfqEventComparator;
 import com.soliscode.market.session.SessionJournalPosition;
 import com.soliscode.market.transport.chronicle.ChronicleRfqCommandLog;
 import com.soliscode.market.transport.chronicle.ChronicleRfqEventJournal;
+import com.soliscode.market.transport.codec.sbe.RfqEventCodec;
 import com.soliscode.market.transport.inprocess.InMemoryRfqEventJournal;
 
 /// ADR 048 (T-0306): where RFQ keeps what it is asked and what it decides. With persistence
 /// (`market.persistence.enabled`, Topology B/C), next to the event log, under
-/// `<event-log-path>-rfq/`: the RFQ command log (`commands`), the RFQ event journal (`events`), the
-/// session layer's RFQ context log (`context`) and the response poller's reported position
-/// (`session-position`). Without (Topology A): an in-memory journal, no log, nothing kept.
+/// `<event-log-path>-rfq/`: the RFQ command log (`commands`), the RFQ event journal (`events`) and the
+/// response poller's reported position (`session-position`). Without (Topology A): an in-memory journal,
+/// no log, nothing kept. ADR 065 (T-0310): the clients' ids the session layer echoes come from the
+/// journal's context records; there is no context log of its own.
 final class RfqStores implements AutoCloseable {
+
+    /// ADR 065 (T-0310, section 5): a start's replay compares each event it makes with the journal's by their
+    /// encoded bytes, as the journal's codec writes them. Used on the engine's thread at start-up only.
+    static final RfqEventComparator ENCODED = new EncodedComparator();
 
     private static final Logger LOG = LoggerFactory.getLogger(RfqStores.class);
 
     private final RfqEventJournal journal;
     private final RfqCommandLog commandLog;
-    private final @Nullable RfqContextLog contextLog;
     private final @Nullable SessionJournalPosition positions;
     /// The journal's last position before the restart command, read by the engine's recovery.
     private long recoveredTail;
 
     private RfqStores(final RfqEventJournal journalArg, final RfqCommandLog commandLogArg,
-                      final @Nullable RfqContextLog contextLogArg,
                       final @Nullable SessionJournalPosition positionsArg) {
         this.journal = journalArg;
         this.commandLog = commandLogArg;
-        this.contextLog = contextLogArg;
         this.positions = positionsArg;
     }
 
@@ -49,9 +55,9 @@ final class RfqStores implements AutoCloseable {
     /// @return the stores
     static RfqStores durable(final String eventLogPath) {
         Path root = Path.of(eventLogPath + "-rfq");
-        LOG.info("RFQ command log, event journal and context log under {}", root.toAbsolutePath());
+        LOG.info("RFQ command log and event journal under {}", root.toAbsolutePath());
         return new RfqStores(new ChronicleRfqEventJournal(root.resolve("events")),
-                new ChronicleRfqCommandLog(root.resolve("commands")), new RfqContextLog(root.resolve("context")),
+                new ChronicleRfqCommandLog(root.resolve("commands")),
                 SessionJournalPosition.open(root.resolve("session-position")));
     }
 
@@ -60,7 +66,7 @@ final class RfqStores implements AutoCloseable {
     /// @param capacity the journal's ring size, a power of two
     /// @return the stores
     static RfqStores inMemory(final int capacity) {
-        return new RfqStores(new InMemoryRfqEventJournal(capacity), RfqCommandLog.NONE, null, null);
+        return new RfqStores(new InMemoryRfqEventJournal(capacity), RfqCommandLog.NONE, null);
     }
 
     boolean isDurable() {
@@ -75,8 +81,15 @@ final class RfqStores implements AutoCloseable {
         return commandLog;
     }
 
-    @Nullable RfqContextLog contextLog() {
-        return contextLog;
+    /// ADR 065 (T-0310): the command log read from its start, for the start's replay: nothing without
+    /// persistence.
+    ///
+    /// @return the command source
+    RfqCommandSource commandSource() {
+        if (commandLog instanceof ChronicleRfqCommandLog chronicle) {
+            return entry -> chronicle.read(logged -> entry.accept(logged.seqNo(), logged.timestampMs(), logged));
+        }
+        return RfqCommandSource.EMPTY;
     }
 
     void recoveredTail(final long tail) {
@@ -112,7 +125,6 @@ final class RfqStores implements AutoCloseable {
     public void close() {
         closeQuietly(journal);
         closeQuietly(commandLog);
-        closeQuietly(contextLog);
         closeQuietly(positions);
     }
 
@@ -123,6 +135,29 @@ final class RfqStores implements AutoCloseable {
             } catch (final Exception e) {
                 LOG.warn("Closing an RFQ store failed", e);
             }
+        }
+    }
+
+    /// ADR 065: two events compared by the bytes the journal's codec encodes them to.
+    private static final class EncodedComparator implements RfqEventComparator {
+        private final RfqEventCodec codec = new RfqEventCodec();
+        private final ExpandableArrayBuffer made = new ExpandableArrayBuffer(RfqEventCodec.MAX_LENGTH);
+        private final ExpandableArrayBuffer journaled = new ExpandableArrayBuffer(RfqEventCodec.MAX_LENGTH);
+
+        @Override
+        public boolean same(final RfqEvent madeEvent, final RfqEvent journaledEvent) {
+            int a = codec.encode(madeEvent, made, 0);
+            int b = codec.encode(journaledEvent, journaled, 0);
+            return a == b && equalBytes(a);
+        }
+
+        private boolean equalBytes(final int length) {
+            for (int i = 0; i < length; i++) {
+                if (made.getByte(i) != journaled.getByte(i)) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 }

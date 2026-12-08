@@ -31,10 +31,15 @@ import com.soliscode.market.api.Transport;
 /// replaced the original non-thread-safe `PriorityQueue`.
 public class RfqTimerCommandPublisher {
 
+    /// ADR 065 (T-0310): the timer type of a risk check's answer timeout, [#scheduleRiskTimeout].
+    static final int RISK_TIMEOUT = 5;
+
     private static final Logger LOG = LoggerFactory.getLogger(RfqTimerCommandPublisher.class);
 
     private final Transport<RfqCommand, RfqEvent> sequencerTransport;
     private final PriorityBlockingQueue<TimerEntry> timerQueue;
+    /// ADR 065: due timers kept for a full queue (written by the timer thread only).
+    private long kept;
 
     /// Creates a publisher that submits timer commands to the given transport.
     ///
@@ -101,6 +106,16 @@ public class RfqTimerCommandPublisher {
             4 /* NEGOTIATION_TIMEOUT */));
     }
 
+    /// ADR 065 (T-0310, section 6): schedules a risk check's answer timeout, its command carrying the check's
+    /// id in the quote id: a timer for a check that is no longer pending is stale.
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @param deadlineEpochMs absolute deadline in epoch milliseconds
+    /// @param checkId the check
+    public void scheduleRiskTimeout(final long rfqId, final long deadlineEpochMs, final long checkId) {
+        timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, checkId, RISK_TIMEOUT));
+    }
+
     /// T-0361: the timers queued and not yet fired; for tests.
     ///
     /// @return the queue's size
@@ -115,14 +130,17 @@ public class RfqTimerCommandPublisher {
         fireExpired(currentTimeMs, Integer.MAX_VALUE, Integer.MAX_VALUE);
     }
 
-    /// T-0304: fires the expired timers, at most `maxTimers` of them and at most `maxQuoteExpiries`
-    /// quote expiries (`market.rfq.timer-batch-size`, `market.rfq.expiry-batch-size`). The timers
-    /// beyond either limit stay at the head of the queue for the next tick, in deadline order.
+    /// Fires the timers due by `currentTimeMs`, earliest first, at most `maxTimers` of them and of those at
+    /// most `maxQuoteExpiries` quote expiries (T-0304), so that a burst does not flood the engine's queue.
     ///
-    /// @param currentTimeMs current time in epoch milliseconds
+    /// ADR 065 (T-0310): each timer command carries its deadline ([RfqCommand#expireTimeMs]). A due timer
+    /// is never dropped: when the engine's queue is full it is kept, and offered again at the next pass, in
+    /// deadline order; this pass stops there and never blocks on the queue.
+    ///
+    /// @param currentTimeMs the venue's time, epoch ms
     /// @param maxTimers the most timers fired
-    /// @param maxQuoteExpiries the most quote expiries fired
-    /// @return the number of timers fired
+    /// @param maxQuoteExpiries the most quote expiries among them
+    /// @return how many were fired
     public int fireExpired(final long currentTimeMs, final int maxTimers, final int maxQuoteExpiries) {
         int fired = 0;
         int quoteExpiries = 0;
@@ -139,27 +157,36 @@ public class RfqTimerCommandPublisher {
             if (entry == null) {
                 break;
             }
-            submitTimerCommand(entry);
+            if (!submitTimerCommand(entry)) {
+                timerQueue.add(entry); // ADR 065: kept, and offered again at the next pass
+                kept++;
+                break;
+            }
             fired++;
-            if (quoteExpiry) {
+            if (entry.timerType() == 2 /* QUOTE_EXPIRED */) {
                 quoteExpiries++;
             }
         }
         return fired;
     }
 
-    private void submitTimerCommand(final TimerEntry entry) {
-        SyntheticTimerCommand cmd = new SyntheticTimerCommand(entry.rfqId(),
-            entry.quoteId(), entry.timerType());
-        boolean sent = sequencerTransport.send(cmd);
-        if (!sent) {
-            LOG.warn("Timer command dropped: rfqId={} timerType={}", entry.rfqId(), entry.timerType());
-        }
+    /// ADR 065: how many times a due timer was kept for a full queue; for tests and monitoring.
+    ///
+    /// @return the count
+    public long keptForFullQueue() {
+        return kept;
     }
 
-    /// A timer, ordered by its deadline and, at the same deadline, by its type (T-0361): a window close
-    /// (1) fires before a quote expiry (2), so a ValidUntilTime equal to the close keeps the quote for the
-    /// close (Feature 011 Rule Q-S-6's tie). The heap keeps no insertion order between equal keys.
+    private boolean submitTimerCommand(final TimerEntry entry) {
+        SyntheticTimerCommand cmd = new SyntheticTimerCommand(entry.rfqId(),
+            entry.quoteId(), entry.timerType(), entry.deadlineMs());
+        boolean sent = sequencerTransport.send(cmd);
+        if (!sent) {
+            LOG.debug("Timer command kept for a full queue: rfqId={} timerType={}", entry.rfqId(), entry.timerType());
+        }
+        return sent;
+    }
+
     private record TimerEntry(long deadlineMs, long rfqId, long quoteId,
                               int timerType) implements Comparable<TimerEntry> {
         @Override
@@ -173,7 +200,8 @@ public class RfqTimerCommandPublisher {
     private record SyntheticTimerCommand(
             long rfqId,
             long quoteId,
-            int timerType) implements RfqCommand {
+            int timerType,
+            long expireTimeMs) implements RfqCommand {
 
         @Override public int commandType()  { return 5; /* TIMER_EXPIRY */ }
         @Override public int sessionId()    { return 0; }

@@ -68,7 +68,7 @@ class RfqProcessorDealerPassTest {
         counter.quoteId = quoteId;
         counter.askPrice = 10_050L;
         counter.quantity = QUANTITY;
-        processor.onCounter(counter, publisher, true);
+        processor.onCounter(counter, counter.requestRef, publisher, true, 0L);
         assertThat(processor.state()).isEqualTo(RfqSessionState.NEGOTIATING);
     }
 

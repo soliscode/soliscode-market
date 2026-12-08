@@ -14,6 +14,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.VenueClock;
@@ -31,6 +32,7 @@ import static org.assertj.core.groups.Tuple.tuple;
 /// model, by the counterparty's participant id, and the refusals the models add: an anonymous request
 /// reaching fewer dealer firms than its minimum, and a list whose lines have different models.
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqEngineDisclosureTest {
 
     private static final int REQUESTER = 1;
@@ -59,9 +61,9 @@ class RfqEngineDisclosureTest {
     private final CapturingRfqEventPublisher publisher = new CapturingRfqEventPublisher();
     private final RfqProcessorPool pool = new RfqProcessorPool(POOL, 8, new QuoteTypeEnforcer(false, 1));
     private final Policy policy = new Policy();
-    private final RfqEngine engine = engine();
+    private final TestRfqEngine engine = engine();
 
-    private RfqEngine engine() {
+    private TestRfqEngine engine() {
         int[] every = {D2, D3, D5};
         Map<Integer, int[]> lists = new HashMap<>();
         for (final int instrument : new int[] {FULL, POST, ANON, ANON_MIN3, FULL_TOO}) {
@@ -70,11 +72,16 @@ class RfqEngineDisclosureTest {
         lists.put(ANON_MIN3_TWO, new int[] {D2, D3});
         lists.put(POST_MIN3_TWO, new int[] {D2, D3});
         RfqTimerCommandPublisher timers = new RfqTimerCommandPublisher(new CapturingTransport());
-        RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        TestRfqEngine e = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(60, null, clock), new BestPriceStrategy(),
                 new DealerRouter(lists, every), RfqTradeReporter.none(), null, timers,
                 new QuoteTypeEnforcer(false, 1), POOL, true, false, 0, 0, 0, 0, 120, clock);
         e.setDealerPolicy(policy);
+        // ADR 065: the participants the tests name are their logons' from the start.
+        e.declare(REQUESTER, REQUESTER_PARTICIPANT);
+        for (final int dealer : new int[] {D2, D3, D5}) {
+            e.declare(dealer, participantOf(dealer));
+        }
         return e;
     }
 
@@ -301,7 +308,7 @@ class RfqEngineDisclosureTest {
     }
 
     /// MR review: a dealer whose session went down with its quote left live (`rfq-cancel-on-disconnect`
-    /// off) is still named on the requester's fill: its participant is kept by dealer id.
+    /// off) is still named on the requester's fill: ADR 065, its participant is its CompID's number.
     @Test
     @DisplayName("a dealer whose session went down is still named on the fill")
     void aDealerWhoseSessionWentDownIsStillNamedOnTheFill() {
@@ -316,7 +323,8 @@ class RfqEngineDisclosureTest {
         engine.onCommand(hit(11L, 1L));
 
         assertThat(fillOf(REQUESTER).counterpartyId()).isEqualTo(participantOf(D2));
-        assertThat(fillOf(D2).counterpartyId()).isEqualTo(REQUESTER_PARTICIPANT);
+        // ADR 065: the dealer has no live session; its fill goes to its participant (no session target).
+        assertThat(fillOf(0).counterpartyId()).isEqualTo(REQUESTER_PARTICIPANT);
     }
 
     private static TestRfqCommand list(final int[] instruments, final int... firms) {

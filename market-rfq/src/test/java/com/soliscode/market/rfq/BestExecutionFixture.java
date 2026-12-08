@@ -76,25 +76,44 @@ final class BestExecutionFixture {
         @Override public long currentFencingToken() { return 1L; }
     };
     final RfqEventPublisher publisher;
-    RfqEngine engine;
+    /// ADR 065: the command log, which the next run's start replays.
+    final RfqEngineTestSupport.RecordingCommandLog log;
+    TestRfqEngine engine;
 
     BestExecutionFixture() {
-        this(new ListRfqEventJournal());
+        this(new ListRfqEventJournal(), new RfqEngineTestSupport.RecordingCommandLog());
     }
 
-    /// A fixture over the journal given: the next run of a venue, for a restart.
-    BestExecutionFixture(final ListRfqEventJournal journalArg) {
+    /// A fixture over the journal and command log given: the next run of a venue, for a restart.
+    BestExecutionFixture(final ListRfqEventJournal journalArg, final RfqEngineTestSupport.RecordingCommandLog logArg) {
         this.journal = journalArg;
+        this.log = logArg;
         this.publisher = new RfqEventPublisher(journalArg, lease);
     }
 
+    /// ADR 065: the next run of this venue, its engine made (not started; see [#start]), on the same journal
+    /// and command log.
+    BestExecutionFixture nextRun() {
+        BestExecutionFixture next = new BestExecutionFixture(journal, log);
+        next.now.set(now.get());
+        next.bareEngine(new BestPriceStrategy(), false, 0);
+        next.engine.continueFrom(engine);
+        return next;
+    }
+
+    /// ADR 065: this run's start: the log replayed against the journal, then the start command.
+    void start(final int restartMode) {
+        engine.start(log, journal.readerAfter(0), RfqEventComparator.FIELDS,
+            RfqEngineTestSupport.settings(restartMode));
+    }
+
     /// An EXPLICIT, `LIVE`, best-price engine, the dealers reported.
-    RfqEngine engine() {
+    TestRfqEngine engine() {
         return engine(new BestPriceStrategy(), false, 0);
     }
 
     /// An engine with the strategy, mode and quantity policy given, the dealers reported.
-    RfqEngine engine(final QuoteSelectionStrategy strategy, final boolean autoBest, final int quantityPolicy) {
+    TestRfqEngine engine(final QuoteSelectionStrategy strategy, final boolean autoBest, final int quantityPolicy) {
         bareEngine(strategy, autoBest, quantityPolicy);
         engine.onCommand(dealerUp(DEALER_A, 21));
         engine.onCommand(dealerUp(DEALER_B, 22));
@@ -103,8 +122,8 @@ final class BestExecutionFixture {
     }
 
     /// An engine that has taken no command yet (to recover a journal first).
-    RfqEngine bareEngine(final QuoteSelectionStrategy strategy, final boolean autoBest, final int quantityPolicy) {
-        engine = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)), publisher,
+    TestRfqEngine bareEngine(final QuoteSelectionStrategy strategy, final boolean autoBest, final int quantityPolicy) {
+        engine = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)), publisher,
                 new TimerWindowStrategy(WINDOW_SECONDS, null, clock), strategy,
                 new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER_A, DEALER_B, DEALER_C}), new int[0]),
                 RfqTradeReporter.none(), null, timerPublisher, new QuoteTypeEnforcer(false, 1), 4, true, true,
@@ -122,7 +141,8 @@ final class BestExecutionFixture {
             }
             @Override public RfqDealerFeedback dealerFeedback(final int instrumentId) { return feedback; }
         });
-        engine.configureBestExecution(16, "BEST_PRICE", START - 1_000L);
+        engine.configureBestExecution(16, "BEST_PRICE");
+        engine.setCommandLog(log);
         return engine;
     }
 

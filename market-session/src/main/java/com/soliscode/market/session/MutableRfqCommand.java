@@ -4,7 +4,11 @@
  */
 package com.soliscode.market.session;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.market.api.RfqCommand;
+import com.soliscode.market.api.RfqInstrumentTerms;
+import com.soliscode.market.api.RfqRunSettings;
 
 /// Mutable POJO implementation of `RfqCommand` for FIX-to-domain translation.
 ///
@@ -15,6 +19,7 @@ import com.soliscode.market.api.RfqCommand;
 public final class MutableRfqCommand implements RfqCommand {
 
     private static final int[] NONE = new int[0];
+    private static final boolean[] NO_FLAGS = new boolean[0];
 
     private int commandType;
     private int sessionId;
@@ -41,6 +46,24 @@ public final class MutableRfqCommand implements RfqCommand {
     /// T-0355: an RFQ list's lines (or a pass's), in line order; [#lineCount] of them are used.
     private Line[] lines = new Line[0];
     private int lineCount;
+    /// ADR 065 (T-0310): the client's own id, the dealer's quote id named, a logon's CompID.
+    private CharSequence clientId = "";
+    private CharSequence quoteClientId = "";
+    private CharSequence compId = "";
+    private boolean firmDeals;
+    private @Nullable RfqInstrumentTerms instrumentTerms;
+    /// ADR 065: the dealer firms' facts, as three arrays of one length, kept, not copied.
+    private int[] dealerFirmIds = NONE;
+    private boolean[] dealerFirmDeals = NO_FLAGS;
+    private boolean[] dealerFirmMayBeAsked = NO_FLAGS;
+    private boolean relationshipsRestricted;
+    private int[] allowedDealerFirms = NONE;
+    private long checkId;
+    private int riskVerdict;
+    private String riskText = "";
+    private int blockedScopeKind;
+    private int blockedScopeId;
+    private @Nullable RfqRunSettings runSettings;
 
     /// Creates a new mutable RFQ command with default field values.
     public MutableRfqCommand() {}
@@ -80,6 +103,25 @@ public final class MutableRfqCommand implements RfqCommand {
     @Override public int lineNamedDealer(final int line, final int index) {
         return line(line).namedDealers[index];
     }
+    @Override public @Nullable RfqInstrumentTerms lineInstrumentTerms(final int line) { return line(line).terms; }
+    @Override public CharSequence clientId() { return clientId; }
+    @Override public CharSequence quoteClientId() { return quoteClientId; }
+    @Override public CharSequence compId() { return compId; }
+    @Override public boolean firmDeals() { return firmDeals; }
+    @Override public @Nullable RfqInstrumentTerms instrumentTerms() { return instrumentTerms; }
+    @Override public int dealerFirmCount() { return dealerFirmIds.length; }
+    @Override public int dealerFirmId(final int index) { return dealerFirmIds[index]; }
+    @Override public boolean dealerFirmDeals(final int index) { return dealerFirmDeals[index]; }
+    @Override public boolean dealerFirmMayBeAsked(final int index) { return dealerFirmMayBeAsked[index]; }
+    @Override public boolean relationshipsRestricted() { return relationshipsRestricted; }
+    @Override public int allowedDealerFirmCount() { return allowedDealerFirms.length; }
+    @Override public int allowedDealerFirm(final int index) { return allowedDealerFirms[index]; }
+    @Override public long checkId() { return checkId; }
+    @Override public int riskVerdict() { return riskVerdict; }
+    @Override public String riskText() { return riskText; }
+    @Override public int blockedScopeKind() { return blockedScopeKind; }
+    @Override public int blockedScopeId() { return blockedScopeId; }
+    @Override public @Nullable RfqRunSettings runSettings() { return runSettings; }
 
     private Line line(final int line) {
         if (line < 0 || line >= lineCount) {
@@ -138,6 +180,7 @@ public final class MutableRfqCommand implements RfqCommand {
         line.accountId = accountIdArg;
         line.namedDealers = namedDealersArg;
         line.number = numberArg;
+        line.terms = null;
         lineCount++;
         return this;
     }
@@ -161,6 +204,18 @@ public final class MutableRfqCommand implements RfqCommand {
         private int accountId;
         private int[] namedDealers = NONE;
         private int number;
+        private @Nullable RfqInstrumentTerms terms;
+    }
+
+    /// ADR 065 (T-0310): sets the instrument terms of line `line`, added before.
+    ///
+    /// @param line the line's index
+    /// @param terms the terms the gateway resolved, or `null`
+    /// @return this instance for chaining
+    /// @throws IndexOutOfBoundsException when `line` is not below [#lineCount]
+    public MutableRfqCommand lineInstrumentTerms(final int line, final @Nullable RfqInstrumentTerms terms) {
+        line(line).terms = terms;
+        return this;
     }
 
     // --- Fluent mutators ---
@@ -260,6 +315,93 @@ public final class MutableRfqCommand implements RfqCommand {
     /// @return this instance for chaining
     public MutableRfqCommand namedDealers(final int[] v) { this.namedDealers = v; return this; }
 
+    /// ADR 065 (T-0310): sets the client's own id ([RfqCommand#clientId]); kept, not copied.
+    /// @param v the id, empty for none
+    /// @return this instance for chaining
+    public MutableRfqCommand clientId(final CharSequence v) { this.clientId = v; return this; }
+
+    /// ADR 065: sets the dealer's own QuoteID a cancel or status request names; kept, not copied.
+    /// @param v the id, empty for none
+    /// @return this instance for chaining
+    public MutableRfqCommand quoteClientId(final CharSequence v) { this.quoteClientId = v; return this; }
+
+    /// ADR 065: sets a logon's CompID ([RfqCommand#compId]); kept, not copied.
+    /// @param v the CompID, empty for none
+    /// @return this instance for chaining
+    public MutableRfqCommand compId(final CharSequence v) { this.compId = v; return this; }
+
+    /// ADR 065: sets whether a logging-on participant's firm deals.
+    /// @param v `true` when it deals
+    /// @return this instance for chaining
+    public MutableRfqCommand firmDeals(final boolean v) { this.firmDeals = v; return this; }
+
+    /// ADR 065: sets a single request's instrument terms.
+    /// @param v the terms, or `null`
+    /// @return this instance for chaining
+    public MutableRfqCommand instrumentTerms(final @Nullable RfqInstrumentTerms v) {
+        this.instrumentTerms = v;
+        return this;
+    }
+
+    /// ADR 065: sets the facts about the dealer firms a request names or its lists hold; the arrays,
+    /// of one length, are kept, not copied.
+    ///
+    /// @param firmIds the firms
+    /// @param deals whether each is a dealer firm
+    /// @param mayBeAsked whether the requester may ask each
+    /// @return this instance for chaining
+    /// @throws IllegalArgumentException when the arrays' lengths differ
+    public MutableRfqCommand dealerFirms(final int[] firmIds, final boolean[] deals, final boolean[] mayBeAsked) {
+        if (deals.length != firmIds.length || mayBeAsked.length != firmIds.length) {
+            throw new IllegalArgumentException("dealer firms' facts of different lengths: " + firmIds.length
+                    + ", " + deals.length + ", " + mayBeAsked.length);
+        }
+        this.dealerFirmIds = firmIds;
+        this.dealerFirmDeals = deals;
+        this.dealerFirmMayBeAsked = mayBeAsked;
+        return this;
+    }
+
+    /// ADR 065: sets the requester's relationship policy; the array is kept, not copied.
+    ///
+    /// @param restricted `false` when it may ask every dealer firm
+    /// @param allowed the dealer firms a restricted requester may ask
+    /// @return this instance for chaining
+    public MutableRfqCommand relationships(final boolean restricted, final int[] allowed) {
+        this.relationshipsRestricted = restricted;
+        this.allowedDealerFirms = allowed;
+        return this;
+    }
+
+    /// ADR 065: sets a risk answer.
+    ///
+    /// @param checkIdArg the check answered
+    /// @param verdict the verdict, a `RISK_` code of [RfqCommand]
+    /// @param text the refusal's text, empty for a pass
+    /// @return this instance for chaining
+    public MutableRfqCommand riskAnswer(final long checkIdArg, final int verdict, final String text) {
+        this.checkId = checkIdArg;
+        this.riskVerdict = verdict;
+        this.riskText = text;
+        return this;
+    }
+
+    /// ADR 065: sets a blocked dealer's scope.
+    ///
+    /// @param kind a `BLOCKED_SCOPE_` code of [RfqCommand]
+    /// @param id the participant number, firm or account
+    /// @return this instance for chaining
+    public MutableRfqCommand blockedScope(final int kind, final int id) {
+        this.blockedScopeKind = kind;
+        this.blockedScopeId = id;
+        return this;
+    }
+
+    /// ADR 065: sets the start command's run settings.
+    /// @param v the settings, or `null`
+    /// @return this instance for chaining
+    public MutableRfqCommand runSettings(final @Nullable RfqRunSettings v) { this.runSettings = v; return this; }
+
     /// Resets all fields to defaults for reuse.
     public void reset() {
         lineCount = 0;
@@ -284,5 +426,21 @@ public final class MutableRfqCommand implements RfqCommand {
         firmId = 0;
         accountId = 0;
         namedDealers = NONE;
+        clientId = "";
+        quoteClientId = "";
+        compId = "";
+        firmDeals = false;
+        instrumentTerms = null;
+        dealerFirmIds = NONE;
+        dealerFirmDeals = NO_FLAGS;
+        dealerFirmMayBeAsked = NO_FLAGS;
+        relationshipsRestricted = false;
+        allowedDealerFirms = NONE;
+        checkId = 0L;
+        riskVerdict = RfqCommand.RISK_PASS;
+        riskText = "";
+        blockedScopeKind = RfqCommand.BLOCKED_SCOPE_NONE;
+        blockedScopeId = 0;
+        runSettings = null;
     }
 }

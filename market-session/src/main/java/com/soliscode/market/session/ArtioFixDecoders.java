@@ -68,7 +68,10 @@ final class ArtioFixDecoders {
     /// T-0363: SubscriptionRequestType (263) on a QuoteStatusRequest.
     static final int TAG_SUBSCRIPTION_REQUEST_TYPE = 263;
 
-    static final int FIELD_BUFFER_SIZE = 64;
+    /// The most bytes kept of a field. ADR 065 (T-0310): one more than the longest client id the RFQ command
+    /// log holds ([com.soliscode.market.api.RfqCommand#MAX_CLIENT_ID_LENGTH]), so that a longer id reads as
+    /// too long, and is refused, rather than cut to fit.
+    static final int FIELD_BUFFER_SIZE = com.soliscode.market.api.RfqCommand.MAX_CLIENT_ID_LENGTH + 1;
 
     private ArtioFixDecoders() { }
 

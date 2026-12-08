@@ -28,6 +28,7 @@ import com.soliscode.market.transport.codec.sbe.RfqCommandCodec;
 import com.soliscode.market.transport.codec.sbe.RfqEventCodec;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// ADR 048 (T-0306): the RFQ event journal and command log in Chronicle keep every entry, and an
 /// event's position, across a reopen (a restart), so the ExecIDs derived from positions are the same
@@ -91,70 +92,78 @@ class ChronicleRfqStoresTest {
         }
     }
 
+    /// T-0311: the dealer firms a request names survive the log, across a reopen.
     @Test
-    @DisplayName("the command log keeps the dealer firms named and reads a version 9 entry as naming none")
-    void theCommandLogKeepsTheDealerFirmsNamedAndReadsAVersion9EntryAsNamingNone() {
+    @DisplayName("the command log keeps the dealer firms named")
+    void theCommandLogKeepsTheDealerFirmsNamed() {
         RfqCommandCodec.Logged named = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 1L, 0L, 1, 0L, 0L, 0L, 0L,
                 10L, 0L, 0, 0L, 11, 0L, 0L, 4, List.of(2, 5, 6), 9);
-        Path commands = dir.resolve("commands-v9");
-        try (ChronicleQueue queue = ChronicleQueue.singleBuilder(commands).rollCycle(LegacyRollCycles.DAILY).build()) {
-            // An entry as version 9 wrote it: the 112-byte block alone.
-            UnsafeBuffer block = new UnsafeBuffer(new byte[RfqCommandCodec.length(0)]);
-            RfqCommandCodec.Logged plain = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 1L, 0L, 1, 0L, 0L, 0L, 0L,
-                    10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of(), 0);
-            new RfqCommandCodec().encode(plain, 1L, 1_000L, block, 0);
-            try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
-                dc.wire().bytes().write(block.byteArray(), 0, RfqCommandCodec.VERSION_9_LENGTH);
-            }
+        Path commands = dir.resolve("commands-named");
+        try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(commands)) {
+            log.append(2L, 1_001L, named);
         }
         try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(commands)) {
-            assertThat(log.lastSeqNo()).isEqualTo(1L);
-            log.append(2L, 1_001L, named);
             assertThat(log.lastSeqNo()).isEqualTo(2L);
             List<RfqCommandCodec.Logged> read = new ArrayList<>();
             log.read(read::add);
-            assertThat(read).extracting(RfqCommandCodec.Logged::seqNo).containsExactly(1L, 2L);
-            assertThat(read.get(0).namedDealerCount()).isZero();
-            assertThat(read.get(0).firmId()).isZero();
-            assertThat(read.get(1).namedDealers()).containsExactly(2, 5, 6);
-            assertThat(read.get(1).firmId()).isEqualTo(4);
-            assertThat(read.get(0).accountId()).isZero();
-            assertThat(read.get(1).accountId()).isEqualTo(9);
+            assertThat(read).hasSize(1);
+            assertThat(read.get(0).namedDealers()).containsExactly(2, 5, 6);
+            assertThat(read.get(0).firmId()).isEqualTo(4);
+            assertThat(read.get(0).accountId()).isEqualTo(9);
         }
     }
 
-    /// T-0307: an event release 0.1.28 wrote (no marker, the 96-byte block, then its text), read back
-    /// through the journal beside one written now: both whole, the old one's account and time 0.
+    /// ADR 065 (T-0310): a command log holding an entry an older release wrote (without the schema
+    /// version) is refused, naming its directory to move away.
     @Test
-    @DisplayName("the event journal reads a version 9 entry with its text beside a new one")
-    void theEventJournalReadsAVersion9EntryWithItsTextBesideANewOne() {
-        RfqEventCodec codec = new RfqEventCodec();
-        RfqEventCodec.Journaled old = new RfqEventCodec.Journaled(RfqEvent.ENDED_RECORD, 0, 0, 42L, 7L, 9, 1,
-                101_000_000_000L, 5_000L, 102_000_000_000L, 0L, 0L, 0L, -1, 0L, 12, 0L, "Venue restarted", 0, 0L);
-        Path events = dir.resolve("events-v9");
-        try (ChronicleQueue queue = ChronicleQueue.singleBuilder(events).rollCycle(LegacyRollCycles.DAILY).build()) {
-            UnsafeBuffer encoded = new UnsafeBuffer(new byte[RfqEventCodec.MAX_LENGTH]);
-            int length = codec.encode(old, encoded, 0);
-            int text = RfqEventCodec.PREFIX_LENGTH
-                    + com.soliscode.market.transport.codec.sbe.generated.RfqEventEncoder.BLOCK_LENGTH;
+    @DisplayName("the command log refuses an entry of an older release naming its directory")
+    void theCommandLogRefusesAnEntryOfAnOlderReleaseNamingItsDirectory() {
+        Path commands = dir.resolve("commands-old");
+        try (ChronicleQueue queue = ChronicleQueue.singleBuilder(commands).rollCycle(LegacyRollCycles.DAILY).build()) {
+            // As versions 9 to 18 wrote an entry: the block from its first byte, the command type.
+            UnsafeBuffer encoded = new UnsafeBuffer(new byte[RfqCommandCodec.EMPTY_LENGTH]);
+            RfqCommandCodec.Logged plain = new RfqCommandCodec.Logged(1, 3, 0, 0, 1, 1L, 0L, 1, 0L, 0L, 0L, 0L,
+                    10L, 0L, 0, 0L, 11, 0L, 0L, 0, List.of(), 0);
+            int length = new RfqCommandCodec().encode(plain, 1L, 1_000L, encoded, 0);
             try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
-                dc.wire().bytes().write(encoded.byteArray(), RfqEventCodec.PREFIX_LENGTH,
-                        RfqEventCodec.VERSION_9_BLOCK_LENGTH);
-                dc.wire().bytes().write(encoded.byteArray(), text, length - text);
+                dc.wire().bytes().write(encoded.byteArray(), RfqCommandCodec.PREFIX_LENGTH,
+                        length - RfqCommandCodec.PREFIX_LENGTH);
             }
         }
+        try (ChronicleRfqCommandLog log = new ChronicleRfqCommandLog(commands)) {
+            assertThatThrownBy(log::lastSeqNo).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("without a schema version")
+                    .hasMessageContaining(commands.toString());
+            assertThatThrownBy(() -> log.read(c -> { })).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    /// ADR 065 (T-0310): an event journal holding an entry of another schema version is refused, naming
+    /// its directory, after the entries before it are read.
+    @Test
+    @DisplayName("the event journal refuses an entry of another version naming its directory")
+    void theEventJournalRefusesAnEntryOfAnotherVersionNamingItsDirectory() {
+        RfqEventCodec codec = new RfqEventCodec();
+        Path events = dir.resolve("events-old");
         try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(events)) {
-            journal.append(event(2));
-            try (RfqEventReader reader = journal.readerAfter(0L)) {
-                RfqEvent then = reader.poll();
-                assertThat(then).usingRecursiveComparison().ignoringFields("schemaVersion").isEqualTo(old);
-                assertThat(then).extracting(RfqEvent::schemaVersion).isEqualTo(9);
-                RfqEvent now = reader.poll();
-                assertThat(now).isNotNull();
-                assertThat(now.accountId()).isEqualTo(5);
-                assertThat(now.transactTimeMs()).isEqualTo(1_700_000_000_000L);
-                assertThat(now.rfqId()).isEqualTo(2L);
+            journal.append(event(1));
+        }
+        try (ChronicleQueue queue = ChronicleQueue.singleBuilder(events).rollCycle(LegacyRollCycles.DAILY).build()) {
+            UnsafeBuffer encoded = new UnsafeBuffer(new byte[RfqEventCodec.MAX_LENGTH]);
+            int length = codec.encode(event(2), encoded, 0);
+            encoded.putByte(1, (byte) 18);
+            try (DocumentContext dc = queue.acquireAppender().writingDocument()) {
+                dc.wire().bytes().write(encoded.byteArray(), 0, length);
             }
+        }
+        try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(events);
+             RfqEventReader reader = journal.readerAfter(0L)) {
+            RfqEvent first = reader.poll();
+            assertThat(first).isNotNull();
+            assertThat(first.rfqId()).isEqualTo(1L);
+            assertThatThrownBy(reader::poll).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("schema version 18")
+                    .hasMessageContaining(events.toString());
         }
     }
 

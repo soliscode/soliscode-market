@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturedEvent;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingRfqEventPublisher;
@@ -36,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   - Requester cancel from OPEN: produces an RFQ_CANCELLED transition
 ///       (AC-RFQ-40).
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqEngineEndToEndTest {
 
     private static final int REQUESTER_SESSION = 1;
@@ -44,7 +46,7 @@ class RfqEngineEndToEndTest {
 
     private CapturingRfqEventPublisher publisher;
     private RfqProcessorPool pool;
-    private RfqEngine engine;
+    private TestRfqEngine engine;
 
     @BeforeEach
     void setUp() {
@@ -54,7 +56,7 @@ class RfqEngineEndToEndTest {
         engine = newEngineWithPool(pool);
     }
 
-    private RfqEngine newEngineWithPool(final RfqProcessorPool poolArg) {
+    private TestRfqEngine newEngineWithPool(final RfqProcessorPool poolArg) {
         // FirstResponseStrategy → window closes on first quote so HIT_LIFT can fire
         // without needing a timer thread.
         FirstResponseStrategy windowStrategy = new FirstResponseStrategy(/* maxTimerSeconds */ 60);
@@ -74,7 +76,7 @@ class RfqEngineEndToEndTest {
         RfqCommandConsumer commandConsumer = new RfqCommandConsumer(
                 new org.jctools.queues.MpscArrayQueue<>(16));
 
-        return new RfqEngine(
+        return new TestRfqEngine(
                 poolArg,
                 commandConsumer,
                 publisher,
@@ -82,7 +84,7 @@ class RfqEngineEndToEndTest {
                 selectionStrategy,
                 dealerRouter,
                 tradeReporter,
-                /* leaseHolder */ null, // never read by RfqEngine itself
+                /* leaseHolder */ null, // never read by TestRfqEngine itself
                 timerPublisher,
                 new QuoteTypeEnforcer(false, 1),
                 /* maxConcurrentRfqs */ 4,
@@ -360,7 +362,7 @@ class RfqEngineEndToEndTest {
     void shouldExpireRfqOnSelectionTimeoutTimer() {
         RfqProcessorPool pool2 = new RfqProcessorPool(4, 8,
                 new QuoteTypeEnforcer(false, 1));
-        RfqEngine engineWithTimeout = new RfqEngine(
+        TestRfqEngine engineWithTimeout = new TestRfqEngine(
                 pool2,
                 new RfqCommandConsumer(new org.jctools.queues.MpscArrayQueue<>(16)),
                 publisher,
@@ -439,7 +441,7 @@ class RfqEngineEndToEndTest {
         RfqProcessorPool autoBestPool = new RfqProcessorPool(4, 8,
                 new QuoteTypeEnforcer(false, 1));
         CapturingRfqEventPublisher autoBestPublisher = new CapturingRfqEventPublisher();
-        RfqEngine autoBestEngine = new RfqEngine(
+        TestRfqEngine autoBestEngine = new TestRfqEngine(
                 autoBestPool,
                 new RfqCommandConsumer(new org.jctools.queues.MpscArrayQueue<>(16)),
                 autoBestPublisher,

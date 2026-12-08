@@ -1,6 +1,8 @@
 # ADR 048 — RFQ through a command log and an event journal of its own: numbered commands, journaled events, ExecIDs and one trade id derived from them, durable RFQ ids, and an RFQ open at a restart ended by setting
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes RFQ's command log and event journal, which a cluster log replaces (step 7, T-0310). Until that merges, this ADR describes the venue as it is.
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes RFQ's command log and event journal, which a cluster log replaces (step 7b, T-0614). Until that merges, this ADR describes the venue as it is.
+
+> **Changed by [ADR 065](065-rfq-engine-replayable.md) (T-0310, ADR 054 step 7a; built 2026-12-07).** Section 4 is replaced: an RFQ participant is its CompID, numbered by the engine in log order (not `ParticipantIdAllocator`'s id), the engine gives the RFQ, quote and response ids from counters a replay rebuilds, and the clients' own ids travel in the command-log entries and are journaled as `RFQ_CONTEXT` records; the RFQ context log is gone. Section 5: every start replays the command log against the journal (a difference refuses the start), then logs the start command, which under `END` ends what was open and under `REBUILD` (built) keeps it; the journal scan of `END` and the lone-leg repair go. Section 7: the RFQ schema is version 19, a command-log entry starts with `0xFF` and the version too, and the log and journal of any other version are refused, not read. Section 8 is done. Sections 1 to 3 and 6 stand.
 
 **Status:** Accepted (2026-11-03, T-0306, RQ-6 of the RFQ roadmap). Decisions 5 and 6 were taken by
 the user; the rest were made in T-0306 (#306). Extends ADR 010 (sequencing) and ADR 045 (the event
@@ -117,6 +119,9 @@ the RFQ response poller reads it from its own position, as matching's poller rea
 
 ### 4. Durable ids: the participant id, and the session layer's RFQ context log
 
+*(T-0310, ADR 065 section 4: replaced. The participant is its CompID, numbered by the engine; the
+context log is gone, the clients' ids carried in the command log and journaled as context records.)*
+
 **The participant id** is the identity across runs. With persistence it is the venue's
 `ParticipantIdAllocator`'s (ADR 023), the same for a CompID in every run, with a lookup back to
 the CompID; without, `RfqIds` numbers CompIDs in memory as now. Every `RfqCommand` carries its
@@ -181,6 +186,8 @@ is none.
 
 **`REBUILD`**: the open RFQs restored from the RFQ command log, their timers re-armed. Listed in the
 settings catalog, refused at start-up ("not built: RQ-10, #310") until #310 builds it.
+*(T-0310, ADR 065 section 5: built. The open RFQs go on after the start's replay, their requesters and
+dealers known by participant number, no disconnect rule applied, their timers re-armed.)*
 
 Without persistence (Topology A) nothing survives a restart; the setting has no effect, and
 `REBUILD` is refused there too.
@@ -203,6 +210,8 @@ rule). From version 9 the RFQ log and journal are stored data: later changes ext
 (new fields at the end, `sinceVersion`), as for matching's.
 
 ### 8. What a rebuild still needs (#310)
+
+*(T-0310, ADR 065: built, each item below.)*
 
 `REBUILD`, and the standby #310 builds, need a deterministic replay of the log of 1, which needs
 more than this ADR logs: the engine's decisions reading the logged time rather than the clock;

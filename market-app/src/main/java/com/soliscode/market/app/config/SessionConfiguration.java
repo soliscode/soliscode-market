@@ -16,7 +16,6 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Predicate;
@@ -164,19 +163,6 @@ public class SessionConfiguration {
         OrderContextStore store = new OrderContextStore();
         store.retention(contextRetention.toMillis(), contextMax, clOrdIdRetention.toMillis(), clOrdIdMax);
         return store;
-    }
-
-    /// Shared map from dealer TargetCompID to stable dealer ID.
-    /// Created here (no dependencies) to break the circular chain
-    /// marketAcceptor → DealerListLoader → membershipBootstrap → marketAcceptor.
-    /// Both `marketAcceptor` and `DealerListLoader` (via RfqConfiguration) inject
-    /// this map; DealerListLoader populates it at bean-creation time and
-    /// MarketAcceptor reads it at logon/logoff time.
-    ///
-    /// @return shared dealer-ID map
-    @Bean
-    public ConcurrentHashMap<String, Integer> dealerIdMap() {
-        return new ConcurrentHashMap<>();
     }
 
     /// Creates the last trade price cache, pre-loaded from reference prices.
@@ -513,21 +499,15 @@ public class SessionConfiguration {
     // sessionLayerAdminCommandHandler bean is defined in AdminConfiguration
     // (canonical location) — do not duplicate here.
 
-    /// T-0301: the RFQ ids, the clients' own and the venue's, shared by the translator (which
-    /// claims them) and the RFQ response poller (which puts each client's own ids on its messages).
+    /// T-0301, ADR 065 (T-0310, section 4): the RFQ ids, shared by the translator (which resolves the
+    /// venue's ids clients name and remembers the ids each session sent) and the RFQ response poller (which
+    /// takes in the journal's participant and context records, and puts each client's own ids on its
+    /// messages).
     ///
-    /// ADR 048 (T-0306): with persistence, a participant's id is the venue's (ADR 023), the same for a
-    /// CompID in every run, so the RFQ engine's records of it survive a restart.
-    ///
-    /// @param participantIdAllocator the venue's participant ids (absent without persistence)
     /// @return the RFQ id store
     @Bean
-    public RfqIds rfqIds(final @Autowired(required = false) @Nullable ParticipantIdAllocator participantIdAllocator) {
-        RfqIds ids = new RfqIds(RfqIds.REMEMBERED_RFQS);
-        if (participantIdAllocator != null) {
-            ids.setParticipantIds(participantIdAllocator::allocateOrGet, participantIdAllocator::compIdOf);
-        }
-        return ids;
+    public RfqIds rfqIds() {
+        return new RfqIds(RfqIds.REMEMBERED_RFQS);
     }
 
     /// T-0129 slice 4b — Artio FIX translator used by [ArtioMarketAcceptor]
@@ -711,7 +691,6 @@ public class SessionConfiguration {
     /// @param featureSet enabled-feature holder
     /// @param matchingTransport matching transport
     /// @param rateLimitContextFactory per-session rate-limit context factory (nullable)
-    /// @param dealerIdMap shared CompID → dealer-id map
     /// @param sessionStore session-store properties (mass-cancel semantics)
     /// @param massCancelTimeoutExecutor scheduler for mass-cancel timeout fallback
     /// @param participantIdAllocator participant-id allocator (null in Topology A)
@@ -736,7 +715,6 @@ public class SessionConfiguration {
             final FeatureSetHolder featureSet,
             final Transport<MatchingCommand, MatchingEvent> matchingTransport,
             final @Autowired(required = false) SessionRateLimitContextFactory rateLimitContextFactory,
-            final ConcurrentHashMap<String, Integer> dealerIdMap,
             final SessionStoreProperties sessionStore,
             final ScheduledExecutorService massCancelTimeoutExecutor,
             final @Autowired(required = false) ParticipantIdAllocator participantIdAllocator,
@@ -779,7 +757,6 @@ public class SessionConfiguration {
                 matchingTransport,
                 rateLimitContextFactory,
                 recovered,
-                dealerIdMap,
                 massCancelSemantics,
                 massCancelTimeoutSeconds,
                 massCancelTimeoutExecutor,

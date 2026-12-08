@@ -59,13 +59,12 @@ final class ArtioQuoteResponseTranslator {
     /// @param offset start offset
     /// @param length body length
     /// @param sessionId session identifier
-    /// @param dealerId the id the RFQ engine knows the session by as a dealer
     /// @param firmId the session's firm, 0 for none
     /// @param rateLimitCtx the session's rate-limit state, or `null`
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected
     @Nullable RfqCommand translate(final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final int firmId,
+            final int sessionId, final int firmId,
             final @Nullable SessionRateLimitContext rateLimitCtx,
             final ArtioFixTranslator.RejectionCallback rejectCallback) {
         try {
@@ -76,7 +75,7 @@ final class ArtioQuoteResponseTranslator {
 
             // T-0357: a dealer's answer to a counter on its own quote ([#translateDealerAnswer]).
             if (isDealerAnswer(a, sessionId)) {
-                return translateDealerAnswer(a, sessionId, dealerId, firmId, rateLimitCtx, rejectCallback);
+                return translateDealerAnswer(a, sessionId, firmId, rateLimitCtx, rejectCallback);
             }
 
             if (!translator.rfqRole(sessionId).mayRequest()) {
@@ -96,12 +95,13 @@ final class ArtioQuoteResponseTranslator {
             if (translator.preTradeValidator().rateLimitStep("AJ", rateLimitCtx) != null) {
                 return null; // throttled (Feature 027): its reply is the session layer's
             }
-            // Claimed last, so that a refused response does not use up its id.
-            if (!quoteRespId.isEmpty() && !claimQuoteRespId(sessionId, quoteRespId, rfq.rfqId())) {
-                translator.rejectWithCause(rejectCallback, 0, RejectCause.DUPLICATE_CLORDID,
-                        "QuoteRespID " + quoteRespId + " has already been used");
+            // ADR 065 (section 4): the engine refuses a QuoteRespID used again; one id space with the ClOrdIDs.
+            String idProblem = quoteRespIdProblem(quoteRespId);
+            if (idProblem != null) {
+                translator.rejectWithCause(rejectCallback, 0, RejectCause.DUPLICATE_CLORDID, idProblem);
                 return null;
             }
+            translator.rfqIds().sent(sessionId, quoteRespId);
             return requesterCommand(a, sessionId, rfq, quoteId);
         } catch (final Exception e) {
             LOG.error("Failed to translate QuoteResponse", e);
@@ -133,13 +133,15 @@ final class ArtioQuoteResponseTranslator {
         lineNamed = false;
         String quoteReqId = a.quoteReqId();
         String quoteRespId = a.quoteRespId();
-        RfqIds.RfqList list = quoteReqId.isEmpty() ? null : translator.rfqIds().requesterList(sessionId, quoteReqId);
+        String participant = translator.participant(sessionId);
+        RfqIds.RfqList list = quoteReqId.isEmpty() ? null
+                : translator.rfqIds().requesterList(participant, quoteReqId);
         if (list != null) {
             return respondedLine(list, sessionId, namedQuoteId, quoteRespId, rejectCallback);
         }
         RfqIds.Rfq rfq;
         if (!quoteReqId.isEmpty()) {
-            rfq = translator.rfqIds().requesterRfq(sessionId, quoteReqId);
+            rfq = translator.rfqIds().requesterRfq(participant, quoteReqId);
             if (rfq == null) {
                 rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteRespId,
                         "Unknown QuoteReqID: " + quoteReqId);
@@ -283,13 +285,19 @@ final class ArtioQuoteResponseTranslator {
         return quote.quoteId();
     }
 
-    /// T-0301: claims a QuoteRespID for the session (one id space with its ClOrdIDs and QuoteIDs).
+    /// T-0301, ADR 065: why a QuoteRespID cannot go to the engine: used already as a ClOrdID of the
+    /// session's (one id space), or more than the command log holds. A QuoteRespID used again as one is
+    /// the engine's to refuse.
     ///
-    /// @return `false` when the id has been used already
-    private boolean claimQuoteRespId(final int sessionId, final String quoteRespId, final long rfqId) {
-        return !translator.isClOrdIdUsed(quoteRespId)
-                && translator.rfqIds().claimQuoteRespId(sessionId, translator.participant(sessionId), quoteRespId,
-                        rfqId);
+    /// @return the refusal's text, or `null` when it may go
+    private @Nullable String quoteRespIdProblem(final String quoteRespId) {
+        if (quoteRespId.isEmpty()) {
+            return null;
+        }
+        if (translator.isClOrdIdUsed(quoteRespId)) {
+            return "QuoteRespID " + quoteRespId + " has already been used";
+        }
+        return RfqIds.clientIdRefusal(quoteRespId, "QuoteRespID (693)");
     }
 
     /// The command for a requester's response that passed every check.
@@ -302,15 +310,13 @@ final class ArtioQuoteResponseTranslator {
         // The engine's codes: 0 hit/lift, 1 counter, 6 pass.
         int engineSide = pass ? QUOTE_RESP_PASS : counter ? 1 : 0;
         // T-0303: the fill or the refusal that answers a hit echoes its own QuoteRespID; T-0357: and every
-        // report about a counter, the fill the dealer's accept makes and a re-quote shown.
-        long responseRef = !pass && !quoteRespId.isEmpty()
-                ? translator.rfqIds().registerResponse(quoteRespId) : 0L;
-
+        // report about a counter, the fill the dealer's accept makes and a re-quote shown. ADR 065: by the
+        // reference the engine gives, its context record naming the QuoteRespID.
         int tradeSide = tradeSide(a, rfq.side());
         MutableRfqCommand cmd = new MutableRfqCommand();
         cmd.commandType(4)
                 .sessionId(sessionId)
-                .participantId(translator.rfqIds().participantId(translator.participant(sessionId)))
+                .clientId(quoteRespId)
                 .rfqId(rfq.rfqId())
                 .instrumentId(rfq.instrumentId())
                 .quoteId(quoteId)
@@ -319,8 +325,7 @@ final class ArtioQuoteResponseTranslator {
                 .askPrice(responseOffer(a, counter, tradeSide))
                 .quantity(a.orderQtySet ? a.orderQty : 0L)
                 // T-0312: the side the hit or counter named (FIX's 1 or 2), checked above; 0 when none.
-                .responseSide(!pass && a.sideSet ? a.side : RfqCommand.RESPONSE_SIDE_NONE)
-                .requestRef(responseRef);
+                .responseSide(!pass && a.sideSet ? a.side : RfqCommand.RESPONSE_SIDE_NONE);
         return cmd;
     }
 
@@ -361,8 +366,9 @@ final class ArtioQuoteResponseTranslator {
             return false;
         }
         String quoteReqId = a.quoteReqId();
-        return quoteReqId.isEmpty() || (translator.rfqIds().requesterRfq(sessionId, quoteReqId) == null
-                && translator.rfqIds().requesterList(sessionId, quoteReqId) == null);
+        String participant = translator.participant(sessionId);
+        return quoteReqId.isEmpty() || (translator.rfqIds().requesterRfq(participant, quoteReqId) == null
+                && translator.rfqIds().requesterList(participant, quoteReqId) == null);
     }
 
     /// T-0357 (design "Counters"): a dealer's answer to a counter on its own quote: QuoteResponse 1
@@ -372,7 +378,7 @@ final class ArtioQuoteResponseTranslator {
     /// suspended is refused (Rule RK-2), by QuoteStatusReport 5 about its quote, as every refusal of its
     /// answer is.
     private @Nullable RfqCommand translateDealerAnswer(final QuoteResponseAcceptor a, final int sessionId,
-            final int dealerId, final int firmId, final @Nullable SessionRateLimitContext rateLimitCtx,
+            final int firmId, final @Nullable SessionRateLimitContext rateLimitCtx,
             final ArtioFixTranslator.RejectionCallback rejectCallback) {
         RfqIds ids = translator.rfqIds();
         String participant = translator.participant(sessionId);
@@ -389,31 +395,29 @@ final class ArtioQuoteResponseTranslator {
         if (translator.throttled("AJ", rateLimitCtx)) {
             return null; // throttled (Feature 027): its reply is the session layer's
         }
-        if (!quoteRespId.isEmpty() && !claimQuoteRespId(sessionId, quoteRespId, own.rfqId())) {
-            rejectCallback.rejectQuote(quoteReqId, own.dealerQuoteId(), QUOTE_STATUS_REJECTED,
-                    "QuoteRespID " + quoteRespId + " has already been used");
+        String idProblem = quoteRespIdProblem(quoteRespId);
+        if (idProblem != null) {
+            rejectCallback.rejectQuote(quoteReqId, own.dealerQuoteId(), QUOTE_STATUS_REJECTED, idProblem);
             return null;
         }
-        return dealerCommand(a, dealerId, participant, own);
+        translator.rfqIds().sent(sessionId, quoteRespId);
+        return dealerCommand(a, sessionId, own);
     }
 
     /// The command for a dealer's answer that passed every check.
-    private RfqCommand dealerCommand(final QuoteResponseAcceptor a, final int dealerId, final String participant,
-            final RfqIds.Quote own) {
+    private RfqCommand dealerCommand(final QuoteResponseAcceptor a, final int sessionId, final RfqIds.Quote own) {
         RfqIds ids = translator.rfqIds();
-        String quoteRespId = a.quoteRespId();
         boolean accept = a.quoteRespType == QUOTE_RESP_HIT_LIFT;
-        long responseRef = accept && !quoteRespId.isEmpty() ? ids.registerResponse(quoteRespId) : 0L;
         RfqIds.Rfq rfq = ids.rfq(own.rfqId());
         MutableRfqCommand cmd = new MutableRfqCommand();
         cmd.commandType(4)
-                .sessionId(dealerId).participantId(ids.participantId(participant))
+                .sessionId(sessionId)
+                .clientId(a.quoteRespId())
                 .rfqId(own.rfqId())
                 .instrumentId(rfq != null ? rfq.instrumentId() : 0)
                 .quoteId(own.quoteId())
                 .side(accept ? RfqCommand.RESPONSE_DEALER_ACCEPTS : RfqCommand.RESPONSE_DEALER_DECLINES)
-                .bidPrice(accept && a.priceSet ? a.price : 0L)
-                .requestRef(responseRef);
+                .bidPrice(accept && a.priceSet ? a.price : 0L);
         return cmd;
     }
 

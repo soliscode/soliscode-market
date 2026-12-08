@@ -46,7 +46,7 @@ class RfqProcessorPoolDispatchTest {
     private CapturingRfqEventPublisher publisher;
     private RfqProcessorPool pool;
     private RfqRegistry observableRegistry;
-    private RfqEngine engine;
+    private TestRfqEngine engine;
 
     @BeforeEach
     void setUp() {
@@ -54,7 +54,7 @@ class RfqProcessorPoolDispatchTest {
         pool = new RfqProcessorPool(POOL_SIZE, /* maxDealers */ 4,
                 new QuoteTypeEnforcer(false, /* default Tradeable */ 1));
         observableRegistry = new RfqRegistry(8);
-        engine = new RfqEngine(
+        engine = new TestRfqEngine(
                 new RecordingPool(pool, observableRegistry),
                 new RfqCommandConsumer(new org.jctools.queues.MpscArrayQueue<>(16)),
                 publisher,

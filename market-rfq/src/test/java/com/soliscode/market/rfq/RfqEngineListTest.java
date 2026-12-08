@@ -12,6 +12,7 @@ import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.VenueClock;
@@ -30,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// kept; under `invitation: WHOLE_LIST` each dealer's invitations follow every acknowledgement as one
 /// group in line order. The list's window and selection timeout, and commands naming a list's id.
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqEngineListTest {
 
     private static final int REQUESTER = 1;
@@ -53,15 +55,15 @@ class RfqEngineListTest {
     private final CapturingTransport timers = new CapturingTransport();
     private final RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(timers);
     private final RfqProcessorPool pool = new RfqProcessorPool(POOL, 8, new QuoteTypeEnforcer(false, 1));
-    private final RfqEngine engine = engine();
+    private final TestRfqEngine engine = engine();
 
-    private RfqEngine engine() {
+    private TestRfqEngine engine() {
         DealerRouter dealerRouter = new DealerRouter(Map.of(
                 TWO_DEALERS, new int[] {DEALER, OTHER_DEALER},
                 CLOSED, new int[] {DEALER, OTHER_DEALER},
                 ONE_DEALER, new int[] {DEALER}),
                 new int[] {DEALER, OTHER_DEALER});
-        RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        TestRfqEngine e = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), new BestPriceStrategy(),
                 dealerRouter, RfqTradeReporter.none(), null, timerPublisher,
                 new QuoteTypeEnforcer(false, 1), POOL, true, false, 0, 0, 0, 0, 120, clock);

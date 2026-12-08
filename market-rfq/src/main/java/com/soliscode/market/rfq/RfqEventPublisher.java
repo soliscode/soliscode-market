@@ -13,6 +13,7 @@ import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventJournal;
+import com.soliscode.market.api.RfqEventReader;
 
 /// Publishes `RfqEvent` messages to the RFQ event journal, read by the session layer's RFQ response
 /// poller, which sends the FIX message each stands for (T-0302, api-contracts "RFQ over FIX 4.4").
@@ -65,6 +66,18 @@ public class RfqEventPublisher {
     private IntPredicate awayDealer = target -> false;
     /// ADR 048: a target's participant id (0 when not known), stamped on every event.
     private IntUnaryOperator participantOf = target -> 0;
+    /// ADR 065 (T-0310): the session an event's target is live on, by the participant the engine names; the
+    /// identity unless the engine sets it (a processor driven alone names its targets by session).
+    private IntUnaryOperator targetOf = participant -> participant;
+    /// ADR 065 (section 5): while a start replays the command log, the journal's events in order, each
+    /// compared with the one the replay makes instead of appending; `null` otherwise.
+    private @Nullable RfqEventReader replayJournal;
+    private RfqEventComparator comparator = RfqEventComparator.FIELDS;
+    /// ADR 065: how many events the replay compared, and how many it wrote past the journal's end.
+    private long replayCompared;
+    private long replayWritten;
+    /// ADR 065: the replay ran past the journal's end; what it makes from then on is appended.
+    private boolean replayPastEnd;
     /// ADR 048: the number of the RFQ command being applied, and the trades it has made.
     private long commandSeqNo;
     private long tradesInCommand;
@@ -82,6 +95,13 @@ public class RfqEventPublisher {
             final LeaseManager leaseManagerArg) {
         this.journal = journalArg;
         this.leaseManager = leaseManagerArg;
+    }
+
+    /// The journal written to; for tests.
+    ///
+    /// @return the journal
+    RfqEventJournal journal() {
+        return journal;
     }
 
     /// ADR 048: the RFQ command with this number is being applied; the trades it makes are numbered
@@ -108,6 +128,14 @@ public class RfqEventPublisher {
     /// @return epoch milliseconds, 0 before any command
     public long commandTimeMs() {
         return commandTimeMs;
+    }
+
+    /// ADR 065 (T-0310, section 6): applies an effect that waited for a risk answer at its own logged time;
+    /// the command's number and its trades are not changed.
+    ///
+    /// @param timeMs the effect's logged time, epoch milliseconds
+    void applyAt(final long timeMs) {
+        this.commandTimeMs = timeMs;
     }
 
     /// T-0308: whether events are published (the engine holds the lease); a standby's are suppressed.
@@ -140,6 +168,99 @@ public class RfqEventPublisher {
     /// @param participantOfArg a target's participant id, or 0
     public void setParticipantOf(final IntUnaryOperator participantOfArg) {
         this.participantOf = participantOfArg;
+    }
+
+    /// ADR 065 (T-0310): how to find the live session of a participant the engine names as an event's
+    /// target; 0 when it has none (the event is routed by its participant).
+    ///
+    /// @param targetOfArg a participant's live session, or 0
+    public void setTargetOf(final IntUnaryOperator targetOfArg) {
+        this.targetOf = targetOfArg;
+    }
+
+    /// ADR 065: the live session an event to `participant` goes to; 0 when it has none.
+    ///
+    /// @param participant the participant, as the engine names it
+    /// @return the session, or 0
+    public int targetOf(final int participant) {
+        return targetOf.applyAsInt(participant);
+    }
+
+    /// ADR 065 (section 5): from now until [#endReplay], every event the engine makes is compared with the
+    /// journal's next one (`journalArg` reads it from its start) instead of being appended; once the journal
+    /// has no more, the events made are appended (the last run stopped before journaling them).
+    ///
+    /// @param journalArg a reader from the journal's start
+    /// @param comparatorArg how two events are compared
+    public void beginReplay(final RfqEventReader journalArg, final RfqEventComparator comparatorArg) {
+        this.replayJournal = journalArg;
+        this.comparator = comparatorArg;
+        this.replayCompared = 0L;
+        this.replayWritten = 0L;
+        this.replayPastEnd = false;
+    }
+
+    /// ADR 065: ends the replay begun by [#beginReplay].
+    ///
+    /// @throws RfqReplayMismatchException when the journal holds events past the replay's end (the log lost
+    ///     commands whose events were journaled)
+    public void endReplay() {
+        RfqEventReader journal0 = replayJournal;
+        replayJournal = null;
+        if (journal0 != null && !replayPastEnd && journal0.poll() != null) {
+            throw new RfqReplayMismatchException("The RFQ event journal holds events past the replay of the "
+                + "command log, from position " + journal0.position() + " (after command " + commandSeqNo
+                + "): the command log lost commands whose events were journaled");
+        }
+    }
+
+    /// ADR 065: whether a replay is under way ([#beginReplay]).
+    ///
+    /// @return `true` while replaying
+    public boolean replaying() {
+        return replayJournal != null;
+    }
+
+    /// ADR 065: the events the last replay compared with the journal's.
+    ///
+    /// @return the count
+    public long replayCompared() {
+        return replayCompared;
+    }
+
+    /// ADR 065: the events the last replay wrote past the journal's end.
+    ///
+    /// @return the count
+    public long replayWritten() {
+        return replayWritten;
+    }
+
+    /// ADR 065 (T-0310): the first time the engine numbers a CompID, journal-only ([RfqEvent#PARTICIPANT]).
+    ///
+    /// @param participant the RFQ participant number
+    /// @param compId the CompID
+    public void publishParticipant(final int participant, final String compId) {
+        if (!leaseManager.isHeld() && replayJournal == null) {
+            return; // standby -- suppress output
+        }
+        emit(new RecordEvent(RfqEvent.PARTICIPANT, participant, compId, 0L, 0L, 0, 0L));
+    }
+
+    /// ADR 065: the client's id behind a command, journal-only ([RfqEvent#RFQ_CONTEXT]), before the first
+    /// event that echoes it.
+    ///
+    /// @param participant the sender's participant number
+    /// @param clientIdKind which id the client sent, a `CLIENT_ID_` code
+    /// @param clientId the client's id
+    /// @param venueId the venue id the command was given, or 0
+    /// @param rfqId the RFQ, when known, or 0
+    public void publishContext(final int participant, final int clientIdKind, final String clientId,
+                               final long venueId, final long rfqId) {
+        if (!leaseManager.isHeld() && replayJournal == null) {
+            return; // standby -- suppress output
+        }
+        emit(new RecordEvent(RfqEvent.RFQ_CONTEXT, participant, clientId, commandSeqNo, venueId, clientIdKind,
+            rfqId));
     }
 
     /// T-0313: a target's participant id, as the engine knows it: for a dealer, the one kept for its
@@ -457,25 +578,57 @@ public class RfqEventPublisher {
     public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
             final int instrumentId, final int side, final long price, final long quantity, final long responseRef,
             final long tradeId, final int accountId, final int counterparty) {
-        publish(new Event(RfqEvent.TRADE_EXECUTED, targetSessionId, 0, rfqId, quoteId, instrumentId, side, price,
-                quantity, 0, 0, 0, 0, -1, "", responseRef, 0, tradeId, accountId, commandTimeMs, 0, 0, counterparty));
+        publishTradeExecuted(targetSessionId, rfqId, quoteId, instrumentId, side, price, quantity, responseRef,
+                tradeId, accountId, counterparty, 0L);
     }
 
-    /// T-0307 (ADR 049): a lone leg's partner, journaled at start-up from what the command log holds;
-    /// it carries the lone leg's trade id and time, not the current command's.
+    /// ADR 065 (T-0310): as [#publishTradeExecuted(int, long, long, int, int, long, long, long, long, int, int)],
+    /// the leg carrying the risk check its trade passed.
     ///
-    /// @param targetSessionId the dealer
-    /// @param participantId the dealer's participant id
-    /// @param lone the requester's leg the journal ended with
-    /// @param accountId the dealer's account
-    public void publishRepairedLeg(final int targetSessionId, final int participantId, final RfqEvent lone,
-            final int accountId) {
-        // T-0313: the requester's leg names the dealer only when the RFQ disclosed at the trade; the
-        // dealer's leg then names the requester, the lone leg's participant.
-        int counterparty = lone.counterpartyId() != 0 ? lone.participantId() : 0;
-        publish(new Event(RfqEvent.TRADE_EXECUTED, targetSessionId, 0, lone.rfqId(), lone.quoteId(),
-                lone.instrumentId(), lone.side() == 0 ? 1 : 0, lone.price(), lone.quantity(), 0, 0, 0, 0, -1, "", 0L,
-                participantId, lone.tradeId(), accountId, lone.transactTimeMs(), 0, 0, counterparty));
+    /// @param targetSessionId the requester or the dealer
+    /// @param rfqId the RFQ
+    /// @param quoteId the venue's id of the quote traded
+    /// @param instrumentId the instrument
+    /// @param side the target's side (0 buy, 1 sell)
+    /// @param price the price
+    /// @param quantity the quantity
+    /// @param responseRef the reference of the acceptance, or 0
+    /// @param tradeId the trade's id, the same on both legs
+    /// @param accountId the target's account, 0 when none
+    /// @param counterparty the other side's participant id, or 0 to name no one
+    /// @param checkId the risk check the trade passed, or 0
+    public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
+            final int instrumentId, final int side, final long price, final long quantity, final long responseRef,
+            final long tradeId, final int accountId, final int counterparty, final long checkId) {
+        publish(new Event(RfqEvent.TRADE_EXECUTED, targetSessionId, 0, rfqId, quoteId, instrumentId, side, price,
+                quantity, 0, 0, 0, 0, -1, "", responseRef, 0, tradeId, accountId, commandTimeMs, 0, 0, counterparty,
+                0L, checkId));
+    }
+
+    /// ADR 065 (T-0310, section 6): the engine asks the requester's gateway to check a trade it holds,
+    /// journal-only ([RfqEvent#RISK_CHECK]): never sent to a client, its target 0.
+    ///
+    /// @param check the check: its id, RFQ, quote and instrument
+    /// @param requester the requester's leg
+    /// @param dealer the dealer's leg
+    public void publishRiskCheck(final RiskCheckIds check, final RiskLeg requester, final RiskLeg dealer) {
+        if (!leaseManager.isHeld() && replayJournal == null) {
+            return; // standby -- suppress output
+        }
+        emit(new RiskEvent(RfqEvent.RISK_CHECK, check.checkId(), check.rfqId(), check.quoteId(),
+            check.instrumentId(), 0, requester, dealer));
+    }
+
+    /// ADR 065 (T-0310, section 6): a pending risk check ended, journal-only ([RfqEvent#RISK_RESOLVED]).
+    ///
+    /// @param checkId the check
+    /// @param rfqId its RFQ
+    /// @param outcome [RfqEvent#RISK_TRADED], [RfqEvent#RISK_REFUSED] or [RfqEvent#RISK_ENDED]
+    public void publishRiskResolved(final long checkId, final long rfqId, final int outcome) {
+        if (!leaseManager.isHeld() && replayJournal == null) {
+            return; // standby -- suppress output
+        }
+        emit(new RiskEvent(RfqEvent.RISK_RESOLVED, checkId, rfqId, 0L, 0, outcome, RiskLeg.NONE, RiskLeg.NONE));
     }
 
     /// T-0307 (ADR 049): the end of a business date, journal-only: settlement dates RFQ trades by it.
@@ -784,11 +937,11 @@ public class RfqEventPublisher {
     ///
     /// @param view the record
     public void publishBestExecution(final RfqBestExecutionView view) {
-        if (!leaseManager.isHeld()) {
+        if (!leaseManager.isHeld() && replayJournal == null) {
             return; // standby -- suppress output
         }
         bestExecutionEvent.view = view;
-        journal.append(bestExecutionEvent);
+        emit(bestExecutionEvent);
     }
 
     /// T-0305 (api-contracts "RFQ over FIX 4.4", 10): which targets are dealers that are away. No RFQ
@@ -800,7 +953,7 @@ public class RfqEventPublisher {
     }
 
     private void publish(final Event event) {
-        if (!leaseManager.isHeld()) {
+        if (!leaseManager.isHeld() && replayJournal == null) {
             return; // standby -- suppress output
         }
         int type = event.eventType();
@@ -810,8 +963,39 @@ public class RfqEventPublisher {
             return;
         }
         // ADR 048: the journal never drops; the writer waits only when a reader is a whole ring behind.
-        journal.append(event.participantId() != 0 ? event
-                : event.withParticipant(participantOf.applyAsInt(event.targetSessionId())));
+        // ADR 065: the target named is the engine's participant; the event goes to its live session.
+        int named = event.targetSessionId();
+        int participant = event.participantId() != 0 ? event.participantId() : participantOf.applyAsInt(named);
+        int target = named != 0 ? targetOf.applyAsInt(named) : 0;
+        emit(participant == event.participantId() && target == named ? event
+                : event.withTarget(target, participant));
+    }
+
+    /// ADR 065 (section 5): every event goes here: appended, or while a replay is under way compared with the
+    /// journal's next event (appended once the journal has no more).
+    private void emit(final RfqEvent event) {
+        RfqEventReader replay = replayJournal;
+        if (replay != null && !replayPastEnd) {
+            RfqEvent journaled = replay.poll();
+            if (journaled != null) {
+                replayCompared++;
+                if (!comparator.same(event, journaled)) {
+                    throw new RfqReplayMismatchException("The replay of RFQ command " + commandSeqNo
+                        + " made event type " + event.eventType() + " (RFQ " + event.rfqId() + ") where the journal "
+                        + "holds event type " + journaled.eventType() + " (RFQ " + journaled.rfqId()
+                        + ") at position " + replay.position());
+                }
+                return;
+            }
+            replayPastEnd = true;
+        }
+        if (!leaseManager.isHeld()) {
+            return; // standby: a replay compares, but writes nothing
+        }
+        if (replay != null) {
+            replayWritten++;
+        }
+        journal.append(event);
     }
 
     /// T-0309: the reused [RfqEvent#BEST_EXECUTION] event: the record's RFQ, instrument and end, the
@@ -830,6 +1014,76 @@ public class RfqEventPublisher {
         @Override public long quantity() { return 0L; }
         @Override public long transactTimeMs() { return view != null ? view.endTimeMs() : 0L; }
         @Override public @Nullable RfqBestExecutionView bestExecution() { return view; }
+    }
+
+    /// ADR 065: a journal-only record of the engine's ([RfqEvent#PARTICIPANT], [RfqEvent#RFQ_CONTEXT]): never
+    /// sent, so its target is 0.
+    ///
+    /// @param eventType the record's type
+    /// @param participantId the participant number
+    /// @param text the CompID, or the client's id
+    /// @param commandSeqNo the command's number (a context record), or 0
+    /// @param venueId the venue id the command was given, or 0
+    /// @param clientIdKind which id the client sent, or 0
+    /// @param rfqId the RFQ, or 0
+    record RecordEvent(int eventType, int participantId, String text, long commandSeqNo, long venueId,
+                       int clientIdKind, long rfqId) implements RfqEvent {
+        @Override public int targetSessionId() { return 0; }
+        @Override public int status() { return 0; }
+        @Override public long quoteId() { return 0L; }
+        @Override public int instrumentId() { return 0; }
+        @Override public int side() { return 0; }
+        @Override public long price() { return 0L; }
+        @Override public long quantity() { return 0L; }
+    }
+
+    /// ADR 065: what names a risk check on its record.
+    ///
+    /// @param checkId the check's id
+    /// @param rfqId the RFQ
+    /// @param quoteId the quote the trade is on
+    /// @param instrumentId the instrument
+    record RiskCheckIds(long checkId, long rfqId, long quoteId, int instrumentId) { }
+
+    /// ADR 065: one leg of a trade a risk check is asked about.
+    ///
+    /// @param participant the side's RFQ participant number
+    /// @param firmId its firm, 0 when none
+    /// @param accountId its account, 0 when none
+    /// @param side the side it takes, 0 buy or 1 sell
+    /// @param price the price, fixed-point
+    /// @param quantity the quantity
+    record RiskLeg(int participant, int firmId, int accountId, int side, long price, long quantity) {
+        /// No leg.
+        static final RiskLeg NONE = new RiskLeg(0, 0, 0, 0, 0L, 0L);
+    }
+
+    /// ADR 065: a journal-only risk record ([RfqEvent#RISK_CHECK], [RfqEvent#RISK_RESOLVED]); never sent, so
+    /// its target is 0. The requester's leg in the main fields, the dealer's in the counterparty fields.
+    ///
+    /// @param eventType the record's type
+    /// @param checkId the check
+    /// @param rfqId the RFQ
+    /// @param quoteId the quote, or 0
+    /// @param instrumentId the instrument, or 0
+    /// @param status a resolution's outcome, or 0
+    /// @param requester the requester's leg
+    /// @param dealer the dealer's leg
+    record RiskEvent(int eventType, long checkId, long rfqId, long quoteId, int instrumentId, int status,
+                     RiskLeg requester, RiskLeg dealer) implements RfqEvent {
+        @Override public int targetSessionId() { return 0; }
+        @Override public int side() { return requester.side(); }
+        @Override public long price() { return requester.price(); }
+        @Override public long quantity() { return requester.quantity(); }
+        @Override public int participantId() { return requester.participant(); }
+        @Override public int firmId() { return requester.firmId(); }
+        @Override public int accountId() { return requester.accountId(); }
+        @Override public int counterpartySide() { return dealer.side(); }
+        @Override public long counterpartyPrice() { return dealer.price(); }
+        @Override public long counterpartyQuantity() { return dealer.quantity(); }
+        @Override public int counterpartyId() { return dealer.participant(); }
+        @Override public int counterpartyFirmId() { return dealer.firmId(); }
+        @Override public int counterpartyAccountId() { return dealer.accountId(); }
     }
 
     /// One event, as published.
@@ -858,6 +1112,7 @@ public class RfqEventPublisher {
     /// @param groupSize its group's size (T-0355), 0 when not grouped
     /// @param counterpartyId the counterparty the message names (T-0313), 0 when none
     /// @param counterPrice a counter's price on a dealer's status answer (T-0357), 0 when none
+    /// @param checkId the risk check a fill's trade passed (ADR 065), 0 when none
     record Event(
             int eventType,
             int targetSessionId,
@@ -882,7 +1137,22 @@ public class RfqEventPublisher {
             int groupIndex,
             int groupSize,
             int counterpartyId,
-            long counterPrice) implements RfqEvent {
+            long counterPrice,
+            long checkId) implements RfqEvent {
+
+        /// An event carrying no risk check (ADR 065).
+        Event(final int eventTypeArg, final int targetSessionIdArg, final int statusArg, final long rfqIdArg,
+              final long quoteIdArg, final int instrumentIdArg, final int sideArg, final long priceArg,
+              final long quantityArg, final long offerPriceArg, final long bidSizeArg, final long offerSizeArg,
+              final long expireTimeMsArg, final int quoteTypeArg, final String textArg, final long requestRefArg,
+              final int participantIdArg, final long tradeIdArg, final int accountIdArg,
+              final long transactTimeMsArg, final int groupIndexArg, final int groupSizeArg,
+              final int counterpartyIdArg, final long counterPriceArg) {
+            this(eventTypeArg, targetSessionIdArg, statusArg, rfqIdArg, quoteIdArg, instrumentIdArg, sideArg,
+                    priceArg, quantityArg, offerPriceArg, bidSizeArg, offerSizeArg, expireTimeMsArg, quoteTypeArg,
+                    textArg, requestRefArg, participantIdArg, tradeIdArg, accountIdArg, transactTimeMsArg,
+                    groupIndexArg, groupSizeArg, counterpartyIdArg, counterPriceArg, 0L);
+        }
 
         /// An event carrying no counter's price (T-0357).
         Event(final int eventTypeArg, final int targetSessionIdArg, final int statusArg, final long rfqIdArg,
@@ -923,10 +1193,10 @@ public class RfqEventPublisher {
                     textArg, requestRefArg, participantIdArg, tradeIdArg, accountIdArg, transactTimeMsArg, 0, 0, 0);
         }
 
-        Event withParticipant(final int participant) {
-            return new Event(eventType, targetSessionId, status, rfqId, quoteId, instrumentId, side, price, quantity,
+        Event withTarget(final int target, final int participant) {
+            return new Event(eventType, target, status, rfqId, quoteId, instrumentId, side, price, quantity,
                     offerPrice, bidSize, offerSize, expireTimeMs, quoteType, text, requestRef, participant, tradeId,
-                    accountId, transactTimeMs, groupIndex, groupSize, counterpartyId, counterPrice);
+                    accountId, transactTimeMs, groupIndex, groupSize, counterpartyId, counterPrice, checkId);
         }
     }
 }

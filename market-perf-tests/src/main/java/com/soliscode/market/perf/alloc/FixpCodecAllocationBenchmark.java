@@ -14,7 +14,6 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
@@ -138,7 +137,7 @@ public class FixpCodecAllocationBenchmark {
                 SbeReportEncoder::new);
         FixpAcceptor a = new FixpAcceptor(settings, sessions, new FixpAuthenticator(new PasswordAuthenticator(),
                 new AuthFailureThrottler(3, Duration.ofMinutes(1), Duration.ofMinutes(5))),
-                new LogonGates(true, new PendingCancelAllRegistry(), Map.of()), VenueClock.SYSTEM, System::nanoTime,
+                new LogonGates(true, new PendingCancelAllRegistry()), VenueClock.SYSTEM, System::nanoTime,
                 entry, new FixpSessionListener() {
                     @Override
                     public void onEstablished(final FixpSession session) {

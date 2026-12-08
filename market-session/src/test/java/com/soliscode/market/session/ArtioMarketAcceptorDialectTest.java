@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -94,7 +93,7 @@ class ArtioMarketAcceptorDialectTest {
                 mock(SessionDispatcher.class), rfq, mock(DropCopyService.class),
                 mock(CancelOnDisconnectHandler.class), translator, mock(ArtioExecutionReportBuilder.class),
                 new PendingCancelAllRegistry(), null, new FeatureSetHolder(MarketFeatureSet.empty()), Map.of(),
-                matching, null, true, new ConcurrentHashMap<>(), MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
+                matching, null, true, MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
                 null, oe);
     }
 

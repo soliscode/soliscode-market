@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.rfq;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
@@ -17,10 +19,11 @@ import org.jspecify.annotations.Nullable;
 /// Thread safety: single-threaded access from the RFQ consumer thread.
 public class RfqProcessorPool {
 
-    private final RfqProcessor[] pool;
+    private RfqProcessor[] pool;
     /// T-0309: every processor of the pool, claimed or not.
-    private final RfqProcessor[] all;
+    private RfqProcessor[] all;
     private int top;
+    private final QuoteTypeEnforcer quoteTypeEnforcer;
 
     /// Creates a pool of pre-allocated processors.
     ///
@@ -35,6 +38,38 @@ public class RfqProcessorPool {
         }
         this.all = pool.clone();
         this.top = maxConcurrentRfqs;
+        this.quoteTypeEnforcer = enforcer;
+    }
+
+    /// ADR 065 (T-0310, section 3): at a start (a run's start command, or one replayed), the pool holds at
+    /// least `maxConcurrentRfqs` processors with at least `maxDealers` dealer slots: it grows, and a free
+    /// processor with fewer slots is replaced. Never called while trading, so the live path allocates nothing.
+    ///
+    /// @param maxConcurrentRfqs the run's `market.rfq.max-concurrent-rfqs`
+    /// @param maxDealers the run's `market.rfq.max-dealers`
+    public void ensureCapacity(final int maxConcurrentRfqs, final int maxDealers) {
+        List<RfqProcessor> every = Arrays.asList(all);
+        for (int i = 0; i < top; i++) {
+            if (maxDealers > 0 && pool[i].dealerCapacity() < maxDealers) {
+                RfqProcessor bigger = new RfqProcessor(maxDealers, quoteTypeEnforcer);
+                all[every.indexOf(pool[i])] = bigger;
+                pool[i] = bigger;
+            }
+        }
+        int grow = maxConcurrentRfqs - all.length;
+        if (grow <= 0) {
+            return;
+        }
+        int slots = Math.max(maxDealers, all.length > 0 ? all[0].dealerCapacity() : 1);
+        RfqProcessor[] grownAll = Arrays.copyOf(all, maxConcurrentRfqs);
+        RfqProcessor[] grownPool = Arrays.copyOf(pool, maxConcurrentRfqs);
+        for (int i = all.length; i < maxConcurrentRfqs; i++) {
+            RfqProcessor added = new RfqProcessor(slots, quoteTypeEnforcer);
+            grownAll[i] = added;
+            grownPool[top++] = added;
+        }
+        this.all = grownAll;
+        this.pool = grownPool;
     }
 
     /// Claims a pre-allocated processor from the pool.
@@ -62,6 +97,13 @@ public class RfqProcessorPool {
         for (final RfqProcessor processor : all) {
             action.accept(processor);
         }
+    }
+
+    /// ADR 065: the number of processors claimed.
+    ///
+    /// @return claimed processor count
+    public int claimed() {
+        return all.length - top;
     }
 
     /// Returns the number of available processors in the pool.

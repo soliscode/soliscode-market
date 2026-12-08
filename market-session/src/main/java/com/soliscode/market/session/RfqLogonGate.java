@@ -23,7 +23,7 @@ public final class RfqLogonGate {
     static final long DEFAULT_MAX_WAIT_NANOS = 10_000_000_000L;
     private static final Logger LOG = LoggerFactory.getLogger(RfqLogonGate.class);
 
-    private final Map<Integer, Long> pendingSince = new ConcurrentHashMap<>();
+    private final Map<String, Long> pendingSince = new ConcurrentHashMap<>();
     private final long maxWaitNanos;
 
     /// Creates an empty gate that opens by itself after 10 s.
@@ -40,32 +40,32 @@ public final class RfqLogonGate {
 
     /// The dealer's quotes are being withdrawn.
     ///
-    /// @param dealerId the id the RFQ engine knows the dealer by
-    public void withdrawing(final int dealerId) {
-        pendingSince.put(dealerId, System.nanoTime());
+    /// @param dealerCompId the dealer's CompID
+    public void withdrawing(final String dealerCompId) {
+        pendingSince.put(dealerCompId, System.nanoTime());
     }
 
     /// The engine has withdrawn the dealer's quotes.
     ///
-    /// @param dealerId the id the RFQ engine knows the dealer by
-    public void withdrawn(final int dealerId) {
-        pendingSince.remove(dealerId);
+    /// @param dealerCompId the dealer's CompID
+    public void withdrawn(final String dealerCompId) {
+        pendingSince.remove(dealerCompId);
     }
 
     /// Whether the dealer must wait to log on.
     ///
-    /// @param dealerId the id the RFQ engine knows the dealer by
+    /// @param dealerCompId the dealer's CompID
     /// @return `true` while its quotes are being withdrawn, at most the gate's longest wait
-    public boolean isPending(final int dealerId) {
-        Long since = pendingSince.get(dealerId);
+    public boolean isPending(final String dealerCompId) {
+        Long since = pendingSince.get(dealerCompId);
         if (since == null) {
             return false;
         }
         if (System.nanoTime() - since < maxWaitNanos) {
             return true;
         }
-        pendingSince.remove(dealerId, since);
-        LOG.warn("RFQ logon gate opened without the engine's report for dealer {}", dealerId);
+        pendingSince.remove(dealerCompId, since);
+        LOG.warn("RFQ logon gate opened without the engine's report for dealer {}", dealerCompId);
         return false;
     }
 }

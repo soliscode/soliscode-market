@@ -11,6 +11,7 @@ import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqQuoteLife;
@@ -31,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// default) and refused under END_AT_CLOSE; the quote then expiring after the close, both sides told;
 /// its timer armed at most `max-timer-seconds` ahead.
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqEngineClientTimersTest {
 
     private static final int REQUESTER = 1;
@@ -55,12 +57,12 @@ class RfqEngineClientTimersTest {
     private final RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(timers);
     private final RfqProcessorPool pool = new RfqProcessorPool(4, 8, new QuoteTypeEnforcer(false, 1));
     private final QuoteLifePolicy policy = new QuoteLifePolicy(RfqQuoteLife.PAST_CLOSE);
-    private final RfqEngine engine = engine();
+    private final TestRfqEngine engine = engine();
 
-    private RfqEngine engine() {
+    private TestRfqEngine engine() {
         int[] both = {DEALER, OTHER_DEALER};
         DealerRouter dealerRouter = new DealerRouter(Map.of(INSTRUMENT, both, OTHER_INSTRUMENT, both), both);
-        RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        TestRfqEngine e = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), new BestPriceStrategy(),
                 dealerRouter, RfqTradeReporter.none(), null, timerPublisher,
                 new QuoteTypeEnforcer(false, 1), 4, true, false, 0, 0, 0, 0, MAX_TIMER_SECONDS, clock);

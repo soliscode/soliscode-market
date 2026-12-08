@@ -54,8 +54,6 @@ class ArtioFixTranslatorRfqTest {
     private static final int DEALER_ONLY = 5;
     /// T-0353: the dealer's session after it has logged on again (DEALER1 under a new session id).
     private static final int DEALER_AGAIN = 12;
-    /// The id the engine knows the dealer by.
-    private static final int DEALER_ID = 0x10000001;
     /// T-0303: UTC timestamps for ExpireTime and ValidUntilTime.
     private static final String FUTURE = "20991231-00:00:00";
     private static final String PAST = "20000101-00:00:00";
@@ -68,6 +66,9 @@ class ArtioFixTranslatorRfqTest {
     private final KillSwitchRegistry killSwitch = new KillSwitchRegistry();
     private final InMemoryMembershipService membershipService = new InMemoryMembershipService();
     private int lastOrdRejReason = -1;
+    /// ADR 065: the engine's ids, and the journal's records the poller takes in.
+    @SuppressWarnings("NullAway")
+    private RfqEngineEcho echo;
 
     @BeforeEach
     void setUp() {
@@ -106,6 +107,7 @@ class ArtioFixTranslatorRfqTest {
                 instrumentService, membershipService, sessionRegistry,
                 new OrderContextStore(), preTradeValidator,
                 new ArtioStubMatchingCommandFactory());
+        echo = new RfqEngineEcho(translator.rfqIds(), sessionRegistry);
     }
 
     private static void register(final SessionRegistry registry, final int sessionId, final String compId,
@@ -128,7 +130,10 @@ class ArtioFixTranslatorRfqTest {
         assertThat(cmd.instrumentId()).isEqualTo(INSTRUMENT_ID);
         assertThat(cmd.quantity()).isEqualTo(10L);
         assertThat(cmd.side()).as("buy").isEqualTo(0);
-        assertThat(translator.rfqIds().rfq(cmd.rfqId())).isNotNull()
+        // ADR 065: the engine gives the RFQ id; the entry carries the client's own.
+        assertThat(cmd.rfqId()).isZero();
+        assertThat(cmd.clientId().toString()).isEqualTo(QUOTE_REQ_ID);
+        assertThat(translator.rfqIds().rfq(echo.idOf(cmd))).isNotNull()
                 .extracting(RfqIds.Rfq::quoteReqId).isEqualTo(QUOTE_REQ_ID);
     }
 
@@ -151,7 +156,7 @@ class ArtioFixTranslatorRfqTest {
         assertThat(callQuoteRequest(REQUESTER, counter)).isNull();
         assertThat(rejections).singleElement().asString()
                 .isEqualTo("AG:99:QuoteType (537) must be 0 (Indicative) or 1 (Tradeable): 3");
-        assertThat(translator.rfqIds().requesterRfq(REQUESTER, "QR-T3")).as("its QuoteReqID not taken").isNull();
+        assertThat(translator.rfqIds().requesterRfq("CLIENT1", "QR-T3")).as("its QuoteReqID not taken").isNull();
     }
 
     /// T-0311 (RQ-11): the dealer firms a request names (Parties, PartyRole 35, PartyIDSource D) reach
@@ -201,7 +206,7 @@ class ArtioFixTranslatorRfqTest {
                 "AG:99:PartyID (448) of a named dealer must be a firm id: DEALER2",
                 "AG:99:PartyID (448) of a named dealer must be a firm id: 2147483648",
                 "AG:99:PartyRole (452) is required on each Parties entry");
-        assertThat(translator.rfqIds().requesterRfq(REQUESTER, "QR-B1")).as("its QuoteReqID not taken").isNull();
+        assertThat(translator.rfqIds().requesterRfq("CLIENT1", "QR-B1")).as("its QuoteReqID not taken").isNull();
     }
 
     /// T-0311: naming more dealer firms than the venue may invite is refused 658=8.
@@ -231,12 +236,15 @@ class ArtioFixTranslatorRfqTest {
     }
 
     @Test
-    @DisplayName("a quote req id is per session and a duplicate is refused")
+    @DisplayName("a repeated quote req id is the engine's to refuse; one too long for its log is refused here")
     void aQuoteReqIdIsPerSessionAndADuplicateIsRefused() {
         seedRfq(REQUESTER, QUOTE_REQ_ID);
 
-        assertThat(callQuoteRequest(REQUESTER, quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L))).isNull();
-        assertThat(rejections).singleElement().asString().startsWith("AG:99:").contains("Duplicate QuoteReqID");
+        assertThat(callQuoteRequest(REQUESTER, quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L)))
+                .as("ADR 065: the engine checks it").isNotNull();
+        assertThat(callQuoteRequest(REQUESTER, quoteRequest("R".repeat(70), "AAPL", '1', 5L))).isNull();
+        assertThat(rejections).singleElement().asString().startsWith("AG:99:")
+                .contains("QuoteReqID (131) is longer than 64 characters");
         rejections.clear();
 
         assertThat(callQuoteRequest(OTHER, quoteRequest(QUOTE_REQ_ID, "AAPL", '1', 5L)))
@@ -264,8 +272,10 @@ class ArtioFixTranslatorRfqTest {
         assertThat(rejections).isEmpty();
         assertThat(cmd.commandType()).isEqualTo(2);
         assertThat(cmd.rfqId()).isEqualTo(rfqId);
-        assertThat(cmd.sessionId()).as("the engine's id for the dealer").isEqualTo(DEALER_ID);
-        assertThat(translator.rfqIds().quote(cmd.quoteId())).isNotNull()
+        assertThat(cmd.sessionId()).as("ADR 065: the session; the engine knows its participant").isEqualTo(DEALER);
+        assertThat(cmd.clientId().toString()).isEqualTo("DLR-Q-1");
+        assertThat(cmd.quoteId()).as("the engine gives the quote its id").isZero();
+        assertThat(translator.rfqIds().quote(echo.idOf(cmd))).isNotNull()
                 .extracting(RfqIds.Quote::dealerQuoteId).isEqualTo("DLR-Q-1");
     }
 
@@ -278,13 +288,23 @@ class ArtioFixTranslatorRfqTest {
         assertThat(rejections).singleElement().asString().contains("Unknown QuoteReqID");
     }
 
+    /// ADR 065 (section 4): the engine refuses a QuoteID used again; the gateway sends it on.
     @Test
-    void aDealerMayNotReuseAQuoteId() {
+    void aReusedQuoteIdGoesToTheEngineWhichRefusesIt() {
         long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
         Objects.requireNonNull(callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
 
-        assertThat(callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "99", "101", 10L, 10L))).isNull();
-        assertThat(rejections).singleElement().asString().contains("has already been used");
+        assertThat(callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "99", "101", 10L, 10L))).isNotNull();
+        assertThat(rejections).isEmpty();
+    }
+
+    /// ADR 065 (section 4): a QuoteID longer than the command log holds, or not ASCII, is refused here.
+    @Test
+    void aQuoteIdTooLongForTheLogIsRefusedHere() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        assertThat(callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "Q".repeat(65), "100", "101", 10L, 10L)))
+                .isNull();
+        assertThat(rejections).containsExactly("QUOTE:5:QuoteID (117) is longer than 64 characters");
     }
 
     @Test
@@ -309,27 +329,31 @@ class ArtioFixTranslatorRfqTest {
         sessionRegistry.bindSessionId(DEALER_AGAIN, Objects.requireNonNull(sessionRegistry.get("MARKET", "DEALER1")));
 
         assertThat(callQuote(DEALER_AGAIN, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "99", "101", 10L, 10L)))
-                .as("a QuoteID of the quote that survived").isNull();
-        assertThat(rejections).containsExactly("QUOTE:5:QuoteID DLR-Q-1 has already been used");
+                .as("a QuoteID of the quote that survived: the engine's to refuse").isNotNull();
+        assertThat(rejections).isEmpty();
+        assertThat(translator.rfqIds().isUsed(DEALER_AGAIN, "DEALER1", "DLR-Q-1"))
+                .as("no ClOrdID of the new logon's may take it").isTrue();
         assertThat(translator.rfqIds().dealerQuote("DEALER1", "DLR-Q-1")).isNotNull()
                 .extracting(RfqIds.Quote::quoteId).as("the surviving quote is unaffected")
-                .isEqualTo(quoted.quoteId());
+                .isEqualTo(echo.idOf(quoted));
 
+        // ADR 065: the engine finds the dealer's own quote by its QuoteID, whichever logon sent it.
         RfqCommand status = Objects.requireNonNull(
                 callStatus(DEALER_AGAIN, statusRequest("SR-1", "AAPL", "DLR-Q-1")));
-        assertThat(status.quoteId()).isEqualTo(quoted.quoteId());
-        assertThat(status.dealerId()).isEqualTo(DEALER_ID);
+        assertThat(status.quoteClientId().toString()).isEqualTo("DLR-Q-1");
+        assertThat(status.quoteId()).isZero();
+        assertThat(status.sessionId()).isEqualTo(DEALER_AGAIN);
 
         RfqCommand cancel = Objects.requireNonNull(
                 callQuoteCancel(DEALER_AGAIN, quoteCancel(RfqIds.venueRfqId(rfqId), "DLR-Q-1", 1)));
-        assertThat(cancel.quoteId()).isEqualTo(quoted.quoteId());
-        assertThat(cancel.sessionId()).isEqualTo(DEALER_ID);
+        assertThat(cancel.quoteClientId().toString()).isEqualTo("DLR-Q-1");
+        assertThat(cancel.sessionId()).isEqualTo(DEALER_AGAIN);
 
         RfqCommand fresh = Objects.requireNonNull(
                 callQuote(DEALER_AGAIN, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-2", "99", "101", 10L, 10L)));
-        assertThat(fresh.quoteId()).as("a new QuoteID on the new logon").isNotEqualTo(quoted.quoteId());
+        assertThat(echo.idOf(fresh)).as("a new quote on the new logon").isNotEqualTo(echo.idOf(quoted));
         assertThat(callQuoteCancel(OTHER, quoteCancel(RfqIds.venueRfqId(rfqId), "DLR-Q-2", 1)))
-                .as("still the dealer's alone").isNull();
+                .as("the engine knows the QuoteID as the dealer's alone").isNotNull();
     }
 
     // ---------------------------------------------------------------- QuoteCancel
@@ -344,18 +368,33 @@ class ArtioFixTranslatorRfqTest {
                 callQuoteCancel(DEALER, quoteCancel(RfqIds.venueRfqId(rfqId), "DLR-Q-1", 1)));
 
         assertThat(cmd.commandType()).isEqualTo(3);
-        assertThat(cmd.rfqId()).isEqualTo(rfqId);
-        assertThat(cmd.quoteId()).isEqualTo(quoted.quoteId());
-        assertThat(cmd.sessionId()).isEqualTo(DEALER_ID);
+        assertThat(echo.idOf(quoted)).isPositive();
+        // ADR 065 (section 4): by the dealer's own QuoteID, which the engine resolves (even one just sent).
+        assertThat(cmd.quoteClientId().toString()).isEqualTo("DLR-Q-1");
+        assertThat(cmd.rfqId()).isZero();
+        assertThat(cmd.quoteId()).isZero();
+        assertThat(cmd.sessionId()).isEqualTo(DEALER);
     }
 
     @Test
-    void aDealerCannotWithdrawAnotherDealersQuote() {
+    void aQuoteCancelIsTheDealersAndNamesAnRfqTheGatewayKnows() {
+        long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
+        assertThat(callQuoteCancel(REQUESTER, quoteCancel(QUOTE_REQ_ID, "X", 1))).as("its own RFQ").isNull();
+        assertThat(callQuoteCancel(REQUESTER_ONLY, quoteCancel(RfqIds.venueRfqId(rfqId), "X", 1))).isNull();
+        assertThat(callQuoteCancel(DEALER, quoteCancel("R999", "X", 4))).isNull();
+        assertThat(rejections).extracting(r -> r.substring(0, 6)).containsExactly("BMR:6:", "BMR:6:", "QUOTE:");
+        assertThat(rejections.get(2)).isEqualTo("QUOTE:9:Unknown QuoteReqID: R999");
+    }
+
+    /// ADR 065: the engine knows each dealer's QuoteIDs; another dealer's goes to it, which refuses it.
+    @Test
+    void aDealerNamingAnotherDealersQuoteGoesToTheEngine() {
         long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
         Objects.requireNonNull(callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
 
-        assertThat(callQuoteCancel(OTHER, quoteCancel(RfqIds.venueRfqId(rfqId), "DLR-Q-1", 1))).isNull();
-        assertThat(rejections).singleElement().asString().startsWith("QUOTE:9:");
+        assertThat(callQuoteCancel(OTHER, quoteCancel(RfqIds.venueRfqId(rfqId), "DLR-Q-1", 1))).isNotNull();
+        assertThat(callQuoteCancel(OTHER, quoteCancel(RfqIds.venueRfqId(rfqId), "Z".repeat(65), 1))).isNull();
+        assertThat(rejections).containsExactly("QUOTE:9:QuoteID (117) is longer than 64 characters");
     }
 
     @Test
@@ -414,7 +453,7 @@ class ArtioFixTranslatorRfqTest {
         long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
         RfqCommand quoted = Objects.requireNonNull(
                 callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
-        String venueQuoteId = RfqIds.venueQuoteId(quoted.quoteId());
+        String venueQuoteId = RfqIds.venueQuoteId(echo.idOf(quoted));
         membershipService.applyFirmSuspended(new Firm(1, "firm1", false, true, 0L, 1L), Principal.SYSTEM, "test");
 
         assertThat(callQuoteResponse(REQUESTER, 1, quoteResponse(QUOTE_REQ_ID, "RESP-1", venueQuoteId, 1))).isNull();
@@ -436,7 +475,7 @@ class ArtioFixTranslatorRfqTest {
         killSwitch.blockSession(REQUESTER);
 
         assertThat(callQuoteResponse(REQUESTER, 0,
-                quoteResponse(QUOTE_REQ_ID, "RESP-1", RfqIds.venueQuoteId(quoted.quoteId()), 6))).isNotNull();
+                quoteResponse(QUOTE_REQ_ID, "RESP-1", RfqIds.venueQuoteId(echo.idOf(quoted)), 6))).isNotNull();
         assertThat(rejections).isEmpty();
     }
 
@@ -461,11 +500,11 @@ class ArtioFixTranslatorRfqTest {
                 callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
 
         RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(REQUESTER,
-                quoteResponse(QUOTE_REQ_ID, "RESP-1", RfqIds.venueQuoteId(quoted.quoteId()), 1)));
+                quoteResponse(QUOTE_REQ_ID, "RESP-1", RfqIds.venueQuoteId(echo.idOf(quoted)), 1)));
 
         assertThat(cmd.commandType()).isEqualTo(4);
         assertThat(cmd.rfqId()).isEqualTo(rfqId);
-        assertThat(cmd.quoteId()).isEqualTo(quoted.quoteId());
+        assertThat(cmd.quoteId()).isEqualTo(echo.idOf(quoted));
         assertThat(cmd.side()).as("hit/lift").isEqualTo(0);
     }
 
@@ -487,7 +526,7 @@ class ArtioFixTranslatorRfqTest {
         long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
         RfqCommand quoted = Objects.requireNonNull(
                 callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
-        QuoteResponseEncoder enc = quoteResponse(QUOTE_REQ_ID, "RESP-2", RfqIds.venueQuoteId(quoted.quoteId()), 2);
+        QuoteResponseEncoder enc = quoteResponse(QUOTE_REQ_ID, "RESP-2", RfqIds.venueQuoteId(echo.idOf(quoted)), 2);
         enc.offerPx(1005L, 1); // T-0357: the requester buys, so the counter's price is its offer
         translator.setAllowNegotiation(true);
 
@@ -516,11 +555,15 @@ class ArtioFixTranslatorRfqTest {
         long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
         RfqCommand quoted = Objects.requireNonNull(
                 callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
-        String venueQuoteId = RfqIds.venueQuoteId(quoted.quoteId());
+        String venueQuoteId = RfqIds.venueQuoteId(echo.idOf(quoted));
         Objects.requireNonNull(callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "RESP-1", venueQuoteId, 1)));
 
-        assertThat(callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "RESP-1", venueQuoteId, 1))).isNull();
-        assertThat(rejections).singleElement().asString().contains("QuoteRespID RESP-1 has already been used");
+        assertThat(callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "RESP-1", venueQuoteId, 1)))
+                .as("ADR 065: the engine refuses it").isNotNull();
+        assertThat(rejections).isEmpty();
+        assertThat(callQuoteResponse(REQUESTER, quoteResponse(QUOTE_REQ_ID, "X".repeat(65), venueQuoteId, 1)))
+                .isNull();
+        assertThat(rejections).singleElement().asString().contains("QuoteRespID (693) is longer than 64 characters");
     }
 
     @Test
@@ -570,13 +613,14 @@ class ArtioFixTranslatorRfqTest {
                 callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
 
         RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(REQUESTER,
-                standardResponse("RESP-1", RfqIds.venueQuoteId(quoted.quoteId()), 1)));
+                standardResponse("RESP-1", RfqIds.venueQuoteId(echo.idOf(quoted)), 1)));
 
         assertThat(rejections).isEmpty();
         assertThat(cmd.rfqId()).isEqualTo(rfqId);
-        assertThat(cmd.quoteId()).isEqualTo(quoted.quoteId());
+        assertThat(cmd.quoteId()).isEqualTo(echo.idOf(quoted));
         assertThat(cmd.side()).as("hit/lift").isEqualTo(0);
-        assertThat(cmd.requestRef()).as("the fill echoes its QuoteRespID").isPositive();
+        assertThat(cmd.clientId().toString()).as("the fill echoes its QuoteRespID").isEqualTo("RESP-1");
+        assertThat(echo.idOf(cmd)).as("by the engine's reference").isPositive();
     }
 
     /// T-0351: a pass names a quote it was shown, by QuoteID alone.
@@ -588,7 +632,7 @@ class ArtioFixTranslatorRfqTest {
                 callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
 
         RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(REQUESTER,
-                standardResponse("PASS-1", RfqIds.venueQuoteId(quoted.quoteId()), 6)));
+                standardResponse("PASS-1", RfqIds.venueQuoteId(echo.idOf(quoted)), 6)));
 
         assertThat(cmd.rfqId()).isEqualTo(rfqId);
         assertThat(cmd.side()).as("the engine's pass").isEqualTo(6);
@@ -602,7 +646,7 @@ class ArtioFixTranslatorRfqTest {
         long rfqId = seedRfq(REQUESTER, QUOTE_REQ_ID);
         RfqCommand quoted = Objects.requireNonNull(
                 callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
-        String venueQuoteId = RfqIds.venueQuoteId(quoted.quoteId());
+        String venueQuoteId = RfqIds.venueQuoteId(echo.idOf(quoted));
 
         assertThat(callQuoteResponse(OTHER, standardResponse("O-1", venueQuoteId, 1))).isNull();
         assertThat(callQuoteResponse(REQUESTER, standardResponse("R-1", "Q999", 1))).isNull();
@@ -627,7 +671,7 @@ class ArtioFixTranslatorRfqTest {
                 callQuote(DEALER, quote(RfqIds.venueRfqId(otherRfq), "DLR-Q-1", "100", "101", 10L, 10L)));
 
         assertThat(callQuoteResponse(REQUESTER,
-                quoteResponse(QUOTE_REQ_ID, "RESP-1", RfqIds.venueQuoteId(quoted.quoteId()), 1))).isNull();
+                quoteResponse(QUOTE_REQ_ID, "RESP-1", RfqIds.venueQuoteId(echo.idOf(quoted)), 1))).isNull();
         assertThat(rejections).singleElement().asString().startsWith("BMR:1:Unknown QuoteID");
         assertThat(rfqId).isNotEqualTo(otherRfq);
     }
@@ -640,9 +684,9 @@ class ArtioFixTranslatorRfqTest {
                 callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-9", "100", "101", 10L, 10L)));
 
         RfqCommand hit = Objects.requireNonNull(callQuoteResponse(REQUESTER,
-                quoteResponse(QUOTE_REQ_ID, "HIT-1", RfqIds.venueQuoteId(quoted.quoteId()), 1)));
+                quoteResponse(QUOTE_REQ_ID, "HIT-1", RfqIds.venueQuoteId(echo.idOf(quoted)), 1)));
         // T-0303: each acceptance carries its own reference; its answer echoes its own QuoteRespID.
-        assertThat(translator.rfqIds().response(hit.requestRef())).isEqualTo("HIT-1");
+        assertThat(translator.rfqIds().response(echo.idOf(hit))).isEqualTo("HIT-1");
         assertThat(hit.instrumentId()).isEqualTo(INSTRUMENT_ID);
     }
 
@@ -695,7 +739,7 @@ class ArtioFixTranslatorRfqTest {
 
         RfqCommand pass = Objects.requireNonNull(callPass(DEALER, pass(RfqIds.venueRfqId(rfqId), 10)));
         assertThat(pass.commandType()).isEqualTo(6);
-        assertThat(pass.sessionId()).as("the dealer id").isEqualTo(DEALER_ID);
+        assertThat(pass.sessionId()).as("the dealer's session").isEqualTo(DEALER);
         assertThat(pass.rfqId()).isEqualTo(rfqId);
 
         assertThat(callPass(DEALER, pass(RfqIds.venueRfqId(rfqId), 1))).isNull();
@@ -714,18 +758,41 @@ class ArtioFixTranslatorRfqTest {
         RfqCommand own = Objects.requireNonNull(callStatus(DEALER, statusRequest("SR-1", "AAPL", "DLR-S-1")));
         assertThat(own.commandType()).isEqualTo(10);
         assertThat(own.instrumentId()).isEqualTo(INSTRUMENT_ID);
-        assertThat(own.quoteId()).isEqualTo(quoted.quoteId());
-        assertThat(own.dealerId()).isEqualTo(DEALER_ID);
-        assertThat(translator.rfqIds().statusRequest(own.requestRef())).isEqualTo("SR-1");
+        assertThat(echo.idOf(quoted)).isPositive();
+        assertThat(own.quoteClientId().toString()).as("ADR 065: the engine finds it").isEqualTo("DLR-S-1");
+        assertThat(own.quoteId()).isZero();
+        assertThat(own.clientId().toString()).isEqualTo("SR-1");
+        assertThat(translator.rfqIds().statusRequest(echo.idOf(own))).isEqualTo("SR-1");
 
         RfqCommand shown = Objects.requireNonNull(callStatus(REQUESTER,
-                statusRequest("SR-2", "AAPL", RfqIds.venueQuoteId(quoted.quoteId()))));
-        assertThat(shown.quoteId()).isEqualTo(quoted.quoteId());
+                statusRequest("SR-2", "AAPL", RfqIds.venueQuoteId(echo.idOf(quoted)))));
+        assertThat(shown.quoteId()).isEqualTo(echo.idOf(quoted));
 
-        assertThat(callStatus(REQUESTER, statusRequest("SR-3", "AAPL", "NOPE"))).isNull();
+        // ADR 065: an id the gateway does not know may be one of the session's own QuoteIDs: the engine's.
+        assertThat(Objects.requireNonNull(callStatus(REQUESTER, statusRequest("SR-3", "AAPL", "NOPE")))
+                .quoteClientId().toString()).isEqualTo("NOPE");
         assertThat(callStatus(REQUESTER, statusRequest("SR-4", "ZZZZ", ""))).isNull();
-        assertThat(rejections).extracting(r -> r.substring(0, r.indexOf(':', 5)))
-                .containsExactly("QSR9:SR-3", "QSR9:SR-4");
+        assertThat(callStatus(REQUESTER, statusRequest("SR-5", "AAPL", "N".repeat(65)))).isNull();
+        assertThat(callStatus(REQUESTER, statusRequest("S".repeat(65), "AAPL", ""))).isNull();
+        assertThat(rejections).extracting(r -> r.substring(0, Math.min(r.length(), 10)))
+                .containsExactly("QSR9:SR-4:", "QSR9:SR-5:", "QSR5:SSSSS");
+    }
+
+    /// ADR 065: the QuoteID each status request named travels in its command and is echoed by the engine's
+    /// reference for that request, so two requests with one QuoteStatusReqID keep their own, and a later
+    /// one naming none inherits nothing.
+    @Test
+    @DisplayName("status requests with one status req id each echo the quote id they named")
+    void statusRequestsWithOneStatusReqIdEachEchoTheQuoteIdTheyNamed() {
+        seedRfq(REQUESTER, QUOTE_REQ_ID);
+        RfqCommand first = Objects.requireNonNull(callStatus(DEALER, statusRequest("SR-1", "AAPL", "NOPE-1")));
+        RfqCommand second = Objects.requireNonNull(callStatus(DEALER, statusRequest("SR-1", "AAPL", "NOPE-2")));
+        RfqCommand none = Objects.requireNonNull(callStatus(DEALER, statusRequest("SR-1", "AAPL", "")));
+
+        RfqIds ids = translator.rfqIds();
+        assertThat(ids.statusRequestQuoteId(echo.idOf(first))).isEqualTo("NOPE-1");
+        assertThat(ids.statusRequestQuoteId(echo.idOf(second))).isEqualTo("NOPE-2");
+        assertThat(ids.statusRequestQuoteId(echo.idOf(none))).isNull();
     }
 
     /// T-0363: every way FIX 4.4 asks: by the RFQ's id, by quote, by instrument, or every instrument
@@ -746,7 +813,7 @@ class ArtioFixTranslatorRfqTest {
                 statusRequest("SR-2", RfqIds.NO_SYMBOL, RfqIds.venueRfqId(rfqId))));
         assertThat(byRfq.rfqId()).isEqualTo(rfqId);
         assertThat(byRfq.quoteId()).isZero();
-        assertThat(translator.rfqIds().statusRequestQuoteId(byRfq.requestRef())).isEqualTo("R" + rfqId);
+        assertThat(translator.rfqIds().statusRequestQuoteId(echo.idOf(byRfq))).isEqualTo("R" + rfqId);
 
         QuoteStatusRequestEncoder withParties = statusRequest("SR-3", "AAPL", "");
         withParties.parties().partyIDsGroup(1).partyID("1").partyIDSource('D').partyRole(13);
@@ -764,32 +831,29 @@ class ArtioFixTranslatorRfqTest {
         QuoteStatusRequestEncoder unknown = statusRequest("SR-6", "AAPL", "");
         unknown.subscriptionRequestType('9');
         assertThat(callStatus(REQUESTER, unknown)).isNull();
-        assertThat(callStatus(REQUESTER, statusRequest("SR-7", RfqIds.NO_SYMBOL, "R999999"))).isNull();
+        // ADR 065: an RFQ id the gateway has not read is the engine's to answer (QuoteStatus 9).
+        assertThat(Objects.requireNonNull(callStatus(REQUESTER, statusRequest("SR-7", RfqIds.NO_SYMBOL, "R999999")))
+                .rfqId()).isEqualTo(999_999L);
         assertThat(rejections).containsExactly(
                 "QSR5:SR-5:" + ArtioRfqInboundTranslator.NO_SUBSCRIPTION,
-                "QSR5:SR-6:" + ArtioRfqInboundTranslator.BAD_SUBSCRIPTION,
-                "QSR9:SR-7:Unknown QuoteID: R999999");
+                "QSR5:SR-6:" + ArtioRfqInboundTranslator.BAD_SUBSCRIPTION);
 
-        // The participant: the same for the dealer's two logons, another for another CompID.
+        // The session: the engine knows its participant from its logon.
         RfqCommand dealer = Objects.requireNonNull(callStatus(DEALER, statusRequest("SR-8", "AAPL", "")));
-        sessionRegistry.unbindSessionId(DEALER);
-        sessionRegistry.bindSessionId(DEALER_AGAIN, Objects.requireNonNull(sessionRegistry.get("MARKET", "DEALER1")));
-        RfqCommand again = Objects.requireNonNull(callStatus(DEALER_AGAIN, statusRequest("SR-9", "AAPL", "")));
-        assertThat(dealer.participantId()).isPositive().isEqualTo(again.participantId())
-                .isEqualTo(translator.rfqIds().participantId("DEALER1"))
-                .isNotEqualTo(all.participantId());
+        assertThat(dealer.sessionId()).isEqualTo(DEALER);
+        assertThat(dealer.participantId()).as("none: the logon names it").isZero();
     }
 
     private @Nullable RfqCommand callPass(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteRequestReject(f.buffer(), f.offset(), f.length(), sessionId,
-                dealerIdOf(sessionId), rejectCallback());
+        return echo.sent(translator.translateQuoteRequestReject(f.buffer(), f.offset(), f.length(), sessionId,
+                rejectCallback()));
     }
 
     private @Nullable RfqCommand callStatus(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteStatusRequest(f.buffer(), f.offset(), f.length(), sessionId,
-                dealerIdOf(sessionId), rejectCallback());
+        return echo.sent(translator.translateQuoteStatusRequest(f.buffer(), f.offset(), f.length(), sessionId,
+                rejectCallback()));
     }
 
     private static QuoteRequestRejectEncoder pass(final String quoteReqId, final int reason) {
@@ -816,11 +880,11 @@ class ArtioFixTranslatorRfqTest {
     /// A counter on DEALER's quote "DLR-Q-1" on the requester's buy: its venue QuoteID.
     private String counteredQuote() {
         seedRfq(REQUESTER, QUOTE_REQ_ID);
-        long rfqId = Objects.requireNonNull(translator.rfqIds().requesterRfq(REQUESTER, QUOTE_REQ_ID)).rfqId();
+        long rfqId = Objects.requireNonNull(translator.rfqIds().requesterRfq("CLIENT1", QUOTE_REQ_ID)).rfqId();
         RfqCommand quoted = Objects.requireNonNull(
                 callQuote(DEALER, quote(RfqIds.venueRfqId(rfqId), "DLR-Q-1", "100", "101", 10L, 10L)));
         translator.setAllowNegotiation(true);
-        return RfqIds.venueQuoteId(quoted.quoteId());
+        return RfqIds.venueQuoteId(echo.idOf(quoted));
     }
 
     @Test
@@ -839,7 +903,7 @@ class ArtioFixTranslatorRfqTest {
         assertThat(a.side()).isEqualTo(RfqCommand.RESPONSE_COUNTER);
         assertThat(a.askPrice()).as("the requester buys: its offer").isPositive().isEqualTo(b.askPrice());
         assertThat(a.bidPrice()).isZero();
-        assertThat(translator.rfqIds().response(a.requestRef())).as("the counter's QuoteRespID").isEqualTo("C-1");
+        assertThat(translator.rfqIds().response(echo.idOf(a))).as("the counter's QuoteRespID").isEqualTo("C-1");
     }
 
     @Test
@@ -872,9 +936,9 @@ class ArtioFixTranslatorRfqTest {
         RfqCommand opened = Objects.requireNonNull(
                 callQuoteRequest(REQUESTER, quoteRequest("QR-S", "AAPL", '2', 5L)));
         RfqCommand quoted = Objects.requireNonNull(
-                callQuote(DEALER, quote(RfqIds.venueRfqId(opened.rfqId()), "DLR-Q-9", "100", "101", 10L, 10L)));
+                callQuote(DEALER, quote(RfqIds.venueRfqId(echo.idOf(opened)), "DLR-Q-9", "100", "101", 10L, 10L)));
         translator.setAllowNegotiation(true);
-        QuoteResponseEncoder enc = standardResponse("C-S", RfqIds.venueQuoteId(quoted.quoteId()), 2);
+        QuoteResponseEncoder enc = standardResponse("C-S", RfqIds.venueQuoteId(echo.idOf(quoted)), 2);
         enc.bidPx(995L, 1);
 
         RfqCommand cmd = Objects.requireNonNull(callQuoteResponse(REQUESTER, enc));
@@ -888,9 +952,9 @@ class ArtioFixTranslatorRfqTest {
         RfqCommand opened = Objects.requireNonNull(
                 callQuoteRequest(REQUESTER, quoteRequest(quoteReqId, "AAPL", side, 5L)));
         RfqCommand quoted = Objects.requireNonNull(callQuote(DEALER,
-                quote(RfqIds.venueRfqId(opened.rfqId()), "DLR-" + quoteReqId, "100", "101", 10L, 10L)));
+                quote(RfqIds.venueRfqId(echo.idOf(opened)), "DLR-" + quoteReqId, "100", "101", 10L, 10L)));
         translator.setAllowNegotiation(true);
-        return RfqIds.venueQuoteId(quoted.quoteId());
+        return RfqIds.venueQuoteId(echo.idOf(quoted));
     }
 
     @Test
@@ -976,17 +1040,17 @@ class ArtioFixTranslatorRfqTest {
         RfqCommand opened = Objects.requireNonNull(
                 callQuoteRequest(REQUESTER, quoteRequest("QR-S", "AAPL", '\0', 5L)));
         RfqCommand quoted = Objects.requireNonNull(callQuote(DEALER,
-                quote(RfqIds.venueRfqId(opened.rfqId()), "DLR-S", "100", "101", 10L, 4L)));
+                quote(RfqIds.venueRfqId(echo.idOf(opened)), "DLR-S", "100", "101", 10L, 4L)));
         assertThat(quoted.quantity()).as("no OrderQty: not the larger size").isZero();
         assertThat(quoted.bidQuantity()).isEqualTo(10L);
         assertThat(quoted.askQuantity()).isEqualTo(4L);
 
-        QuoteEncoder withQty = quote(RfqIds.venueRfqId(opened.rfqId()), "DLR-S2", "100", "101", 10L, 4L);
+        QuoteEncoder withQty = quote(RfqIds.venueRfqId(echo.idOf(opened)), "DLR-S2", "100", "101", 10L, 4L);
         withQty.orderQtyData().orderQty(5L, 0);
         assertThat(Objects.requireNonNull(callQuote(DEALER, withQty)).quantity()).isEqualTo(5L);
 
         RfqCommand zero = Objects.requireNonNull(callQuote(DEALER,
-                quote(RfqIds.venueRfqId(opened.rfqId()), "DLR-S3", "100", "101", 0L, 4L)));
+                quote(RfqIds.venueRfqId(echo.idOf(opened)), "DLR-S3", "100", "101", 0L, 4L)));
         assertThat(zero.bidQuantity()).as("a 0 sent, apart from none sent").isEqualTo(-1L);
     }
 
@@ -1058,12 +1122,13 @@ class ArtioFixTranslatorRfqTest {
 
         assertThat(rejections).isEmpty();
         assertThat(accepted.side()).isEqualTo(RfqCommand.RESPONSE_DEALER_ACCEPTS);
-        assertThat(accepted.sessionId()).as("the dealer's id").isEqualTo(DEALER_ID);
+        assertThat(accepted.sessionId()).as("the dealer's session").isEqualTo(DEALER);
+        assertThat(accepted.clientId().toString()).isEqualTo("D-1");
         assertThat(RfqIds.venueQuoteId(accepted.quoteId())).isEqualTo(venueQuoteId);
         assertThat(accepted.bidPrice()).as("its Price").isPositive();
-        assertThat(translator.rfqIds().response(accepted.requestRef())).isEqualTo("D-1");
+        assertThat(translator.rfqIds().response(echo.idOf(accepted))).isEqualTo("D-1");
         assertThat(declined.side()).isEqualTo(RfqCommand.RESPONSE_DEALER_DECLINES);
-        assertThat(declined.requestRef()).isZero();
+        assertThat(declined.requestRef()).as("ADR 065: the engine gives the reference").isZero();
     }
 
     @Test
@@ -1072,7 +1137,7 @@ class ArtioFixTranslatorRfqTest {
         counteredQuote();
         assertThat(callAnswer(DEALER, standardResponse("D-1", "DLR-Q-1", 2))).isNull();
         assertThat(callAnswer(DEALER, quoteResponse("R999", "D-2", "DLR-Q-1", 1))).isNull();
-        long rfqId = Objects.requireNonNull(translator.rfqIds().requesterRfq(REQUESTER, QUOTE_REQ_ID)).rfqId();
+        long rfqId = Objects.requireNonNull(translator.rfqIds().requesterRfq("CLIENT1", QUOTE_REQ_ID)).rfqId();
         assertThat(callAnswer(DEALER, quoteResponse(RfqIds.venueRfqId(rfqId), "D-3", "DLR-Q-1", 6))).isNotNull();
 
         assertThat(rejections).containsExactly(
@@ -1085,16 +1150,18 @@ class ArtioFixTranslatorRfqTest {
     void aDealersAnswerNeedsANewQuoteRespId() {
         counteredQuote();
         assertThat(callAnswer(DEALER, standardResponse("D-2", "DLR-Q-1", 6))).isNotNull();
-        assertThat(callAnswer(DEALER, standardResponse("D-2", "DLR-Q-1", 6))).as("D-2 again").isNull();
+        assertThat(callAnswer(DEALER, standardResponse("D-2", "DLR-Q-1", 6))).as("D-2 again: the engine's")
+                .isNotNull();
+        assertThat(callAnswer(DEALER, standardResponse("D".repeat(65), "DLR-Q-1", 6))).isNull();
 
-        assertThat(rejections).containsExactly("QUOTE:5:QuoteRespID D-2 has already been used");
+        assertThat(rejections).containsExactly("QUOTE:5:QuoteRespID (693) is longer than 64 characters");
     }
 
     @Test
     @DisplayName("a dealer only session may answer a counter")
     void aDealerOnlySessionMayAnswerACounter() {
         seedRfq(REQUESTER, QUOTE_REQ_ID);
-        long rfqId = Objects.requireNonNull(translator.rfqIds().requesterRfq(REQUESTER, QUOTE_REQ_ID)).rfqId();
+        long rfqId = Objects.requireNonNull(translator.rfqIds().requesterRfq("CLIENT1", QUOTE_REQ_ID)).rfqId();
         Objects.requireNonNull(callQuote(DEALER_ONLY, quote(RfqIds.venueRfqId(rfqId), "S-Q-1", "100", "101", 10L,
                 10L)));
 
@@ -1109,13 +1176,13 @@ class ArtioFixTranslatorRfqTest {
     void aQuoteIdBothReadingsResolveIsRefusedUnlessAQuoteReqIdSettlesIt() {
         // DEALER requests RFQ Y and is shown OTHER's quote on it, venue QuoteID Qn.
         Objects.requireNonNull(callQuoteRequest(DEALER, quoteRequest("QR-Y", "AAPL", '1', 5L)));
-        long y = Objects.requireNonNull(translator.rfqIds().requesterRfq(DEALER, "QR-Y")).rfqId();
+        long y = Objects.requireNonNull(translator.rfqIds().requesterRfq("DEALER1", "QR-Y")).rfqId();
         RfqCommand shown = Objects.requireNonNull(
                 callQuote(OTHER, quote(RfqIds.venueRfqId(y), "O-Q-1", "100", "101", 10L, 10L)));
-        String qn = RfqIds.venueQuoteId(shown.quoteId());
+        String qn = RfqIds.venueQuoteId(echo.idOf(shown));
         // DEALER, as a dealer on REQUESTER's RFQ X, uses that same string as its own QuoteID.
         seedRfq(REQUESTER, QUOTE_REQ_ID);
-        long x = Objects.requireNonNull(translator.rfqIds().requesterRfq(REQUESTER, QUOTE_REQ_ID)).rfqId();
+        long x = Objects.requireNonNull(translator.rfqIds().requesterRfq("CLIENT1", QUOTE_REQ_ID)).rfqId();
         Objects.requireNonNull(callQuote(DEALER, quote(RfqIds.venueRfqId(x), qn, "100", "101", 10L, 10L)));
         rejections.clear();
 
@@ -1174,20 +1241,20 @@ class ArtioFixTranslatorRfqTest {
 
     private @Nullable RfqCommand callQuoteRequest(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteRequest(
-                f.buffer(), f.offset(), f.length(), sessionId, 0, "CLIENT1", null, rejectCallback());
+        return echo.sent(translator.translateQuoteRequest(
+                f.buffer(), f.offset(), f.length(), sessionId, 0, "CLIENT1", null, rejectCallback()));
     }
 
     private @Nullable RfqCommand callQuote(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuote(f.buffer(), f.offset(), f.length(), sessionId,
-                dealerIdOf(sessionId), 0, null, rejectCallback());
+        return echo.sent(translator.translateQuote(f.buffer(), f.offset(), f.length(), sessionId, 0, null,
+                rejectCallback()));
     }
 
     private @Nullable RfqCommand callQuoteCancel(final int sessionId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteCancel(f.buffer(), f.offset(), f.length(), sessionId,
-                dealerIdOf(sessionId), null, rejectCallback());
+        return echo.sent(translator.translateQuoteCancel(f.buffer(), f.offset(), f.length(), sessionId, null,
+                rejectCallback()));
     }
 
     private @Nullable RfqCommand callQuoteResponse(final int sessionId, final Encoder enc) {
@@ -1196,32 +1263,25 @@ class ArtioFixTranslatorRfqTest {
 
     private @Nullable RfqCommand callQuoteResponse(final int sessionId, final int firmId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), sessionId, firmId,
-                null, rejectCallback());
+        return echo.sent(translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), sessionId, firmId,
+                null, rejectCallback()));
     }
 
-    /// T-0357: a QuoteResponse from a session, with its dealer id, as the acceptor sends it.
+    /// T-0357: a QuoteResponse from a session, as the acceptor sends it.
     private @Nullable RfqCommand callAnswer(final int sessionId, final Encoder enc) {
-        ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuoteResponse(f.buffer(), f.offset(), f.length(), sessionId,
-                dealerIdOf(sessionId), 0, null, rejectCallback());
+        return callQuoteResponse(sessionId, 0, enc);
     }
 
     private @Nullable RfqCommand callQuote(final int sessionId, final int firmId, final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuote(f.buffer(), f.offset(), f.length(), sessionId,
-                dealerIdOf(sessionId), firmId, null, rejectCallback());
-    }
-
-    /// The id the engine knows a session by as a dealer: DEALER1's on each of its logons.
-    private static int dealerIdOf(final int sessionId) {
-        return sessionId == DEALER || sessionId == DEALER_AGAIN ? DEALER_ID : sessionId;
+        return echo.sent(translator.translateQuote(f.buffer(), f.offset(), f.length(), sessionId, firmId, null,
+                rejectCallback()));
     }
 
     private long seedRfq(final int sessionId, final String quoteReqId) {
         RfqCommand cmd = Objects.requireNonNull(callQuoteRequest(sessionId, quoteRequest(quoteReqId, "AAPL", '1', 5L)));
         rejections.clear();
-        return cmd.rfqId();
+        return echo.idOf(cmd);
     }
 
     private ArtioFixTranslator.RejectionCallback rejectCallback() {

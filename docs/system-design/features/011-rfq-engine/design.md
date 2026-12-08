@@ -202,7 +202,9 @@ the venue's QuoteIDs for the requester, the venue's RFQ id and the dealer's own 
 dealer. A fill's ClOrdID is the requester's hit QuoteRespID, or the dealer's QuoteID. A dealer's
 QuoteIDs are kept by dealer (its CompID), not by logon, so a quote that survives a reconnect is
 still named by its QuoteID on the dealer's next logon, and the QuoteID cannot be taken again
-(T-0353). The engine already knows a dealer by its dealer id, the same on every logon.
+(T-0353). The engine already knows a dealer by its dealer id, the same on every logon. *(T-0310:
+by its RFQ participant number; the engine gives the ids and journals the clients' ids as context
+records, from which the poller builds them: "The engine replayable from its log".)*
 
 **The lifecycle (T-0303).** Each RFQ is a state machine that the engine runs; after each command
 the engine acts on the state it is left in:
@@ -243,12 +245,17 @@ from the instrument, its group and then the venue, as other group-able settings 
 
 ## The command log, the event journal and a restart (T-0306, ADR 048)
 
+> **Replaced in part by T-0310 (ADR 065):** the session layer's RFQ context log, the start-up's
+> journal scan (`recover`) and the clock read at numbering are gone. The start replays the command
+> log against the journal, and the gateway's ids come from the journal's records. See
+> [The engine replayable from its log](#the-engine-replayable-from-its-log-t-0310-adr-065). What
+> follows is T-0306's design, kept for its history.
+
 As built (RQ-6, Feature 011 Rule RS):
 
 ```mermaid
 flowchart LR
-    T[Translator - library thread] -->|context record first| C[(rfq/context)]
-    T -->|RfqCommand| Q[inbound queue]
+    T[Translator - library thread] -->|RfqCommand| Q[inbound queue]
     TM[timer thread] -->|TIMER_EXPIRY| Q
     Q --> E[RFQ engine]
     E -->|number, venue time, then apply| L[(rfq/commands)]
@@ -274,11 +281,65 @@ flowchart LR
   invited dealer by participant id; (4) the poller sends everything after its reported position to
   each participant's session held offline (`ArtioRfqResponsePoller.catchUp`); (5) the session
   layer's recovery opens logons.
-- **What it does not do yet** (RQ-10, #310): rebuild open RFQs from the command log (`REBUILD`,
-  refused at start-up). That needs the decisions to read the logged time, timers re-armed but not
-  fired on replay, and the configuration an RFQ opened under logged with it (since T-0311 that
-  includes its dealer bounds, the relationships and the dealer-to-firm map; since T-0313 its
-  disclosure model and anonymous minimum; since T-0314 its dealer-feedback level).
+- **What it did not do** (RQ-10, #310): rebuild open RFQs from the command log (`REBUILD`). That
+  needed the decisions to read the logged time, timers re-armed but not fired on replay, and the
+  configuration an RFQ opened under logged with it. T-0310 built it: "The engine replayable from its
+  log", below, which replaces this section's start-up steps (1) to (3) and the participant ids.
+
+## The engine replayable from its log (T-0310, ADR 065)
+
+As built (ADR 065, which has the decision and its departures). What changes from the sections above:
+
+```mermaid
+flowchart LR
+    T[Translator - library thread] -->|RfqCommand with the RFQ's facts and the client's id| O[session outbox]
+    O --> Q[inbound queue]
+    TM[timer thread] -->|TIMER_EXPIRY with its deadline| Q
+    R[risk answers - poller thread] -->|RISK_ANSWER| Q
+    Q --> E[RFQ engine]
+    E -->|number, logged time, then apply| L[(rfq/commands)]
+    E -->|events, PARTICIPANT, RFQ_CONTEXT, RISK_CHECK, RISK_RESOLVED| J[(rfq/events)]
+    J --> P[RFQ response poller]
+    P -->|RISK_CHECK| R
+    P --> S[FIX sessions, live or held offline]
+```
+
+- **The logged time.** Every decision reads the command's logged time, never a clock. A timer's
+  expiry carries its deadline and is applied only when the RFQ still holds that deadline.
+- **The RFQ's facts in its entry.** The session layer resolves, when it sends a QuoteRequest, the
+  instrument's values (disclosure, dealer feedback, size shown, minimum quote size, quote life, the
+  dealer bounds, the window and presentation), its dealer list as CompIDs (sorted, so dealers are
+  invited in CompID order), each named or listed firm's facts and the requester's relationships,
+  and carries them in the command. The engine decides and refuses from them as before, and reads no
+  resolver. A logon (`SESSION_UP`, now sent for requesters too) carries the participant's CompID,
+  firm and whether it deals. The run's venue settings travel in the start command.
+- **Participants and ids.** The engine numbers each CompID the first time a logon names it (the RFQ
+  participant number) and gives the RFQ id, quote id and response reference from its own counters.
+  The clients' ids (QuoteReqID, QuoteID, QuoteRespID, QuoteStatusReqID, at most 64 ASCII
+  characters) travel in the commands; the engine refuses repeats and finds a dealer's quote by its
+  own QuoteID, and journals `PARTICIPANT` and `RFQ_CONTEXT` records, from which the poller builds what
+  it echoes. The dealer id and the session layer's RFQ context log are gone. The session layer keeps,
+  for one run, the QuoteIDs and QuoteRespIDs each session sent (for the ClOrdID check) and the QuoteID
+  each QuoteStatusRequest named.
+- **The start.** Every start replays the command log from its start against the journal, byte for
+  byte, writing nothing (a difference, or a journal longer than the replay, refuses the start);
+  events past the journal's end are written, unprinted, which replaces the lone-leg repair. Then the
+  start command (`VENUE_RESTARTED`, logged at every start) clears the run before's sessions and,
+  under `END`, ends what was open; under `REBUILD` it goes on, its timers armed again. The poller
+  then reads the journal from its start for the context records, delivering nothing, and delivers
+  from its reported position. Logons wait for both.
+- **Risk** ("Risk for both sides"). The engine holds the trade, journals a `RISK_CHECK` with both
+  legs and arms a timer (`market.rfq.risk.answer-timeout`, 2 s); the poller checks both legs with
+  `RfqPreTradeRisk` on its own thread and answers with a `RISK_ANSWER` command; a `RISK_RESOLVED`
+  record ends every check. While a check is pending, later effects on the RFQ wait and are applied in
+  order after the answer; an `EOD_CUT` waits for the selections under way.
+- **Never dropped.** No command to the engine is dropped for a full queue but a client's: each sender
+  keeps what the queue refuses and offers it again, in order (the poller's thread flushes the
+  library thread's, the risk answers' and the venue's; the timer thread its own). While the library
+  thread keeps a session command, a client's RFQ command from it is refused "Venue busy".
+- **Versions.** The RFQ schema is version 19; a command-log entry starts with `0xFF` and the version,
+  as a journal entry does; RFQ directories of another version are refused at start, naming the one
+  to move away.
 
 ## Dealer selection (T-0311, RQ-11)
 
@@ -390,6 +451,9 @@ sessions, not firms. Two sessions of one firm can meet it.
   - an instrument's minimum and maximum, from its resolved configuration.
 
   It is called on the RFQ engine thread and doesn't allocate per command (NFR N-10):
+  *(T-0310: the policy is built from the request's entry: the firms' facts and the relationships
+  travel in the QuoteRequest command, and a dealer's firm comes from its logon. The maps below and
+  the dealer ids are gone.)*
   - **Dealer id → firm** is a primitive map filled on a miss. Dealer ids are given out lazily, at
     a dealer's first logon or when a list naming it is first resolved (`DealerListLoader.dealerIdFor`),
     not by the session registry. So the first time the policy meets an id, it finds the id's CompID
@@ -825,6 +889,8 @@ counter is outstanding. A line's own selection timeout is its counters' reply wi
   the checks in the order above, and reserves the QuoteReqID and the list's and lines' ids in
   `RfqIds` (`openList`), writing the list to the RFQ context log before the command is sent: a new
   record type carrying the list's id, the invitation mode it was opened under, and its lines.
+  (T-0310: the engine gives the list's and lines' ids, and the gateway learns the list from the
+  journal; the context log is gone.)
   `RfqIds` keeps a list as one unit: the requester's QuoteReqID names the list, each line's record
   names the list, a line is found by the list's id and its instrument, and the list's lines are
   forgotten together, when the oldest of them would be.
@@ -3020,7 +3086,11 @@ only that its quote was removed.
 
 **Firms and sessions.** The engine knows a requester by its session id and a dealer by its dealer
 id. The requester's firm comes with the check, from its QuoteRequest (`RfqCommand.firmId`, held on
-the RFQ). `market-app` gives `RfqPreTradeRisk` a dealer's firm and session id from its dealer id:
+the RFQ). *(T-0310: the check is asked of the requester's gateway through the log, both legs in the
+`RISK_CHECK` record with each party's participant, firm and account; the poller finds the sessions
+from the CompIDs. `RfqRiskCheck` leaves the engine, and the in-flight tally is keyed by check id,
+released on the check's `RISK_RESOLVED`. "The engine replayable from its log".)*
+`market-app` gives `RfqPreTradeRisk` a dealer's firm and session id from its dealer id:
 the firm as `RfqDealerPolicy.firmOf` finds it, the session through the shared dealer-id map and
 `SessionRegistry.sessionIdForCompId`, whose index is concurrent since T-0308. Nothing is read from
 the registry's session-id indexes, which only the acceptor's thread may read. A dealer with no
@@ -3090,6 +3160,14 @@ it allocates per RFQ trade, not per order.
 The engine's check reads live state (the stores, the kill switch) on the engine thread. ADR 048 §8
 already lists what a replayable engine must log; the check's answer joins that list, logged with
 the command that executed or refused (#310).
+
+*(T-0310, ADR 065 section 6: built as "the engine asks, the gateway answers". The engine holds the
+trade it would make (`RISK_PENDING`), journals a `RISK_CHECK`, and applies the `RISK_ANSWER` in log
+order: a pass executes the held trade, a refusal takes the refusal path above, and the blocked
+dealer's quotes (its session, firm or account, as the answer names) are withdrawn on every RFQ, by
+the logon's firm and each quote's account; `BlockedDealers` and the end-of-command sweep are gone.
+A timeout refuses the trade, "Risk check unavailable", as a requester's limit, so AUTO_BEST tries the
+next quote. A new acceptance or counter on the pending RFQ is refused, "Selection in progress".)*
 
 ### Settings
 
@@ -3167,7 +3245,9 @@ API exports it for one RFQ or for a date. Decided with the user on 2026-11-08 (#
    cover is always listed, and the record says how many were left out.
 4. **Export as JSON**, a record or `{date, records}` (a page of them, see below).
 5. **An RFQ a restart ends** gets a partial record, marked incomplete, until RQ-10 (#310) rebuilds
-   open RFQs.
+   open RFQs. *(T-0310: every start replays the command log, so the record of an RFQ a restart
+   ends is complete, and a record a crash lost is written by the replay; the engine writes no partial
+   record, and the crash rule below is gone.)*
 
 *As built (T-0309).* Where the build settles what the design left open:
 

@@ -4,7 +4,6 @@
  */
 package com.soliscode.market.session;
 
-import java.util.function.IntUnaryOperator;
 
 import org.jspecify.annotations.Nullable;
 
@@ -13,23 +12,27 @@ import com.soliscode.market.api.Firm;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.Notional;
 import com.soliscode.market.api.NotionalBasis;
+import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqRiskCheck;
 
-/// T-0308 (Feature 011 Rule RK, RQ-8): the venue's [RfqRiskCheck]. Both sides of an RFQ trade meet the
+/// T-0308 (Feature 011 Rule RK, RQ-8), ADR 065 (T-0310, section 6): the risk check of an RFQ trade, made by
+/// the requester's gateway when the RFQ engine asks ([com.soliscode.market.api.RfqEvent#RISK_CHECK]): the RFQ
+/// response poller checks both legs here and answers with a `RISK_ANSWER` command. Both sides meet the
 /// limits an order meets ([PreTradeValidator#validate] steps 23, 25 and 26), resolved for each side's
-/// account as [LimitResolver] resolves them for an order, on the instrument's notional basis (T-0289),
-/// with the RFQ trades not yet counted in the stores added ([RfqTradesInFlight]). The kill switch and
-/// suspension come first, the requester's side before the dealer's.
+/// account as [LimitResolver] resolves them for an order, on the instrument's notional basis (T-0289), with
+/// the RFQ trades not yet counted in the stores added ([RfqTradesInFlight], keyed by check id). The kill
+/// switch and suspension come first, the requester's side before the dealer's; a dealer that cannot trade
+/// is refused with the scope the block names ([#blockedScopeKind]).
 ///
 /// The texts are the order's, so the session layer gives a refusal the order's OrdRejReason
 /// ([ValidationCauses#infer]).
 ///
-/// Thread safety: [#check], [#refusal], [#dealerBlocked] and [#executing] on the RFQ engine thread;
-/// [#settled] on the RFQ response poller's. The stores, the limits and the kill switch are read safely
-/// from any thread.
-public final class RfqPreTradeRisk implements RfqRiskCheck {
+/// Thread safety: [#check], [#refusal], [#blockedScopeKind], [#blockedScopeId], [#executing] and [#settled]
+/// on the RFQ response poller's thread. The stores, the limits and the kill switch are read safely from any
+/// thread.
+public final class RfqPreTradeRisk {
 
-    /// The id of no session, for a dealer whose session is not found.
+    /// The id of no session, for a party whose session is not found.
     public static final int NO_SESSION = 0;
 
     private final KillSwitchRegistry killSwitch;
@@ -38,12 +41,12 @@ public final class RfqPreTradeRisk implements RfqRiskCheck {
     private final PositionStore positions;
     private final DailyVolumeStore dailyVolume;
     private final RfqTradesInFlight inFlight;
-    private final IntUnaryOperator dealerFirm;
-    private final IntUnaryOperator dealerSession;
     private volatile @Nullable EffectiveConfigLookup notionalBases;
 
     private final RfqTradesInFlight.Sums sums = new RfqTradesInFlight.Sums();
     private String refusal = "";
+    private int scopeKind = RfqCommand.BLOCKED_SCOPE_NONE;
+    private int scopeId;
     /// Run between the in-flight read and the store reads; a test sets it to settle a trade there.
     private Runnable betweenReads = () -> { };
 
@@ -55,20 +58,15 @@ public final class RfqPreTradeRisk implements RfqRiskCheck {
     /// @param positionsArg the positions
     /// @param dailyVolumeArg the daily volume
     /// @param inFlightArg the RFQ trades not yet counted in the stores
-    /// @param dealerFirmArg a dealer's firm from its dealer id (0 for none)
-    /// @param dealerSessionArg a dealer's session id from its dealer id ([#NO_SESSION] when not found)
     public RfqPreTradeRisk(final KillSwitchRegistry killSwitchArg, final MembershipService membershipArg,
                            final @Nullable LimitResolver limitsArg, final PositionStore positionsArg,
-                           final DailyVolumeStore dailyVolumeArg, final RfqTradesInFlight inFlightArg,
-                           final IntUnaryOperator dealerFirmArg, final IntUnaryOperator dealerSessionArg) {
+                           final DailyVolumeStore dailyVolumeArg, final RfqTradesInFlight inFlightArg) {
         this.killSwitch = killSwitchArg;
         this.membership = membershipArg;
         this.limits = limitsArg;
         this.positions = positionsArg;
         this.dailyVolume = dailyVolumeArg;
         this.inFlight = inFlightArg;
-        this.dealerFirm = dealerFirmArg;
-        this.dealerSession = dealerSessionArg;
     }
 
     /// Sets each instrument's notional basis; without it every instrument counts per unit, × 1.
@@ -78,59 +76,128 @@ public final class RfqPreTradeRisk implements RfqRiskCheck {
         this.notionalBases = lookup;
     }
 
-    @Override
-    public int check(final int instrumentId, final int requesterId, final int requesterFirmId,
-                     final int requesterAccountId, final int requesterSide, final int dealerId,
-                     final int dealerAccountId, final long price, final long quantity) {
+    /// Checks a trade, the requester's side first: whether it can trade and its limits, then the dealer's.
+    ///
+    /// @param instrumentId the instrument
+    /// @param requesterSession the requester's session id, [#NO_SESSION] when it has none
+    /// @param requesterFirmId the requester's firm, 0 for none
+    /// @param requesterAccountId the account its QuoteRequest named, 0 for none
+    /// @param requesterSide the side the requester takes (0 buy, 1 sell); the dealer takes the other
+    /// @param dealerSession the dealer's session id, [#NO_SESSION] when it has none
+    /// @param dealerFirmId the dealer's firm, 0 for none
+    /// @param dealerAccountId the account the dealer's quote named, 0 for none
+    /// @param price the execution price, fixed-point
+    /// @param quantity the execution quantity
+    /// @return [RfqCommand#RISK_PASS], or the kind of refusal (an [RfqCommand] `RISK_` code)
+    public int check(final int instrumentId, final int requesterSession, final int requesterFirmId,
+                     final int requesterAccountId, final int requesterSide, final int dealerSession,
+                     final int dealerFirmId, final int dealerAccountId, final long price, final long quantity) {
+        scopeKind = RfqCommand.BLOCKED_SCOPE_NONE;
+        scopeId = 0;
         // The requester's side first, whether it can trade and then its limits, so that it is told of
         // its own refusal before anything of the dealer's.
-        String blocked = blocked(requesterId, requesterFirmId, requesterAccountId);
+        String blocked = blocked(requesterSession, requesterFirmId, requesterAccountId);
         if (blocked != null) {
             refusal = blocked;
-            return REQUESTER_BLOCKED;
+            return RfqCommand.RISK_REQUESTER_BLOCKED;
         }
         long notional = notional(instrumentId, price, quantity);
         String limit = limit(requesterAccountId, requesterFirmId, instrumentId, requesterSide, quantity, notional);
         if (limit != null) {
             refusal = limit;
-            return REQUESTER_LIMIT;
+            return RfqCommand.RISK_REQUESTER_LIMIT;
         }
-        if (dealerBlocked(dealerId, dealerAccountId)) {
-            refusal = DEALER_BLOCKED_TEXT;
-            return DEALER_BLOCKED;
+        if (dealerBlocked(dealerSession, dealerFirmId, dealerAccountId)) {
+            refusal = RfqRiskCheck.DEALER_BLOCKED_TEXT;
+            return RfqCommand.RISK_DEALER_BLOCKED;
         }
-        if (limit(dealerAccountId, dealerFirm.applyAsInt(dealerId), instrumentId, requesterSide == 0 ? 1 : 0,
-                quantity, notional) != null) {
-            refusal = DEALER_LIMIT_TEXT;
-            return DEALER_LIMIT;
+        if (limit(dealerAccountId, dealerFirmId, instrumentId, requesterSide == 0 ? 1 : 0, quantity,
+                notional) != null) {
+            refusal = RfqRiskCheck.DEALER_LIMIT_TEXT;
+            return RfqCommand.RISK_DEALER_LIMIT;
         }
         refusal = "";
-        return PASS;
+        return RfqCommand.RISK_PASS;
     }
 
-    @Override
+    /// The text of the last refusal [#check] returned.
+    ///
+    /// @return the text for the requester
     public String refusal() {
         return refusal;
     }
 
-    @Override
-    public boolean dealerBlocked(final int dealerId, final int dealerAccountId) {
-        return blocked(dealerSession.applyAsInt(dealerId), dealerFirm.applyAsInt(dealerId), dealerAccountId) != null;
+    /// ADR 065 (Rule RK-5): on the last [RfqCommand#RISK_DEALER_BLOCKED], what blocks the dealer, as the
+    /// block names it: [RfqCommand#BLOCKED_SCOPE_FIRM] (its firm suspended or killed),
+    /// [RfqCommand#BLOCKED_SCOPE_PARTICIPANT] (its session killed) or [RfqCommand#BLOCKED_SCOPE_ACCOUNT];
+    /// [RfqCommand#BLOCKED_SCOPE_NONE] otherwise.
+    ///
+    /// @return the scope's kind
+    public int blockedScopeKind() {
+        return scopeKind;
     }
 
-    @Override
-    public void executing(final long tradeId, final int instrumentId, final int requesterAccountId,
+    /// The blocked scope's id: the firm or the account; 0 for a session (the caller names its participant).
+    ///
+    /// @return the id
+    public int blockedScopeId() {
+        return scopeId;
+    }
+
+    /// Whether a dealer can no longer trade (its firm suspended, or a kill switch on its session, firm or
+    /// account), its scope kept for [#blockedScopeKind].
+    private boolean dealerBlocked(final int sessionId, final int firmId, final int accountId) {
+        if (firmId != 0) {
+            Firm firm = membership.findFirm(firmId).orElse(null);
+            if ((firm != null && firm.suspended()) || killSwitch.isFirmBlocked(firmId)) {
+                return blockedBy(RfqCommand.BLOCKED_SCOPE_FIRM, firmId);
+            }
+        }
+        if (sessionId != NO_SESSION && killSwitch.isSessionBlocked(sessionId)) {
+            return blockedBy(RfqCommand.BLOCKED_SCOPE_PARTICIPANT, 0);
+        }
+        if (accountId != 0 && killSwitch.isAccountBlocked(accountId)) {
+            return blockedBy(RfqCommand.BLOCKED_SCOPE_ACCOUNT, accountId);
+        }
+        return false;
+    }
+
+    private boolean blockedBy(final int kind, final int id) {
+        scopeKind = kind;
+        scopeId = id;
+        return true;
+    }
+
+    /// ADR 065: a trade the engine asked about has passed: it counts toward later checks, under its check
+    /// id, until the engine's `RISK_RESOLVED` for the check ([#settled]).
+    ///
+    /// @param checkId the check's id
+    /// @param instrumentId the instrument
+    /// @param requesterAccountId the requester's account, 0 for none
+    /// @param requesterSide the side the requester takes (0 buy, 1 sell)
+    /// @param dealerAccountId the dealer's account, 0 for none
+    /// @param price the execution price, fixed-point
+    /// @param quantity the execution quantity
+    public void executing(final long checkId, final int instrumentId, final int requesterAccountId,
                           final int requesterSide, final int dealerAccountId, final long price,
                           final long quantity) {
-        inFlight.add(tradeId, instrumentId, requesterAccountId, requesterSide, dealerAccountId, quantity,
+        inFlight.add(checkId, instrumentId, requesterAccountId, requesterSide, dealerAccountId, quantity,
                 notional(instrumentId, price, quantity));
     }
 
-    /// The trade has been counted in positions and daily volume ([RfqTradeDownstream]).
+    /// ADR 065: the check has been resolved (`RISK_RESOLVED`, whatever its outcome); after a trade it follows
+    /// both legs, which the poller has counted in positions and daily volume by then.
     ///
-    /// @param tradeId the trade's id
-    public void settled(final long tradeId) {
-        inFlight.settle(tradeId);
+    /// @param checkId the check's id
+    public void settled(final long checkId) {
+        inFlight.settle(checkId);
+    }
+
+    /// How many trades are in flight; for tests.
+    ///
+    /// @return the count
+    int inFlight() {
+        return inFlight.size();
     }
 
     /// For a test: what runs between the in-flight read and the store reads, to settle a trade there.

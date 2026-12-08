@@ -13,6 +13,7 @@ import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturedEvent;
@@ -30,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// reject mode, "Line k" the line's place in the request; a refusal that depends on the line's
 /// instrument's list or on who is logged on refuses that line only; an ask-all list decides by line.
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqEngineListDealersTest {
 
     private static final int REQUESTER = 1;
@@ -55,9 +57,9 @@ class RfqEngineListDealersTest {
     };
     private final CapturingRfqEventPublisher publisher = new CapturingRfqEventPublisher();
     private final RfqProcessorPool pool = new RfqProcessorPool(POOL, 8, new QuoteTypeEnforcer(false, 1));
-    private final RfqEngine engine = engine();
+    private final TestRfqEngine engine = engine();
 
-    private RfqEngine engine() {
+    private TestRfqEngine engine() {
         int[] every = {D2, D3, D5};
         Map<Integer, int[]> lists = new HashMap<>();
         for (final int instrument : new int[] {ALL, MAX_TWO, MIN_THREE, FIRST_RESPONSE, ALL_TOO}) {
@@ -65,7 +67,7 @@ class RfqEngineListDealersTest {
         }
         lists.put(NO_FIVE, new int[] {D2, D3});
         RfqTimerCommandPublisher timers = new RfqTimerCommandPublisher(new CapturingTransport());
-        RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        TestRfqEngine e = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(60, null, clock), new BestPriceStrategy(),
                 new DealerRouter(lists, every), RfqTradeReporter.none(), null, timers,
                 new QuoteTypeEnforcer(false, 1), POOL, true, false, 0, 0, 0, 0, 120, clock);

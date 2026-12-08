@@ -13,7 +13,6 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -293,11 +292,12 @@ abstract class JdbcSchemaContract {
         try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
             st.execute("INSERT INTO rfq_dealer_allowlist (instrument_id, dealer_comp_id) VALUES (2, 'DEALER1')");
         }
-        DealerListLoader loader = new DealerListLoader(registry, new HashMap<>());
+        DealerListLoader loader = new DealerListLoader(registry);
         try (Connection conn = ds.getConnection()) {
             loader.loadFromJdbc(conn);
         }
         assertThat(loader.buildInstrumentDealerMap()).containsOnlyKeys(2);
+        assertThat(loader.buildInstrumentDealerMap().get(2)).containsExactly("DEALER1");
     }
 
     /// Feature 041 RD-8: an instrument edited at runtime has its edit after a restart; its halted

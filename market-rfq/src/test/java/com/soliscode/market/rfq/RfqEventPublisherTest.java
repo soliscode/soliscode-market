@@ -262,25 +262,94 @@ class RfqEventPublisherTest {
         });
     }
 
-    /// T-0313: a dealer's leg repaired at a restart names the requester when the lone requester's leg
-    /// named the dealer, and no one when it named no one.
+    // --- ADR 065 (T-0310) ---------------------------------------------------------------------------
+
     @Test
-    @DisplayName("a repaired leg names the requester only when the lone leg named the dealer")
-    void aRepairedLegNamesTheRequesterOnlyWhenTheLoneLegNamedTheDealer() {
+    @DisplayName("an event names the engine's participant and goes to its live session or to none")
+    void anEventNamesTheEnginesParticipantAndGoesToItsLiveSessionOrToNone() {
+        publisher.setParticipantOf(p -> p);
+        publisher.setTargetOf(p -> p == 3 ? 40 : 0);
+
+        publisher.publishRfqEnded(3, RFQ_ID, 7, "x");
+        publisher.publishRfqEnded(4, RFQ_ID, 7, "y");
+
+        assertThat(drain()).extracting(RfqEvent::targetSessionId, RfqEvent::participantId)
+                .containsExactly(tuple(40, 3), tuple(0, 4));
+    }
+
+    @Test
+    @DisplayName("participant and context records are journal only with what they record")
+    void participantAndContextRecordsAreJournalOnlyWithWhatTheyRecord() {
+        publisher.beginCommand(12L, 5L);
+        publisher.publishParticipant(2, "DEALER-A");
+        publisher.publishContext(2, RfqEvent.CLIENT_ID_QUOTE_ID, "q-1", 9L, RFQ_ID);
+
+        List<RfqEvent> events = drain();
+        assertThat(events.get(0)).satisfies(e -> {
+            assertThat(e.eventType()).isEqualTo(RfqEvent.PARTICIPANT);
+            assertThat(e.participantId()).isEqualTo(2);
+            assertThat(e.text()).isEqualTo("DEALER-A");
+            assertThat(e.targetSessionId()).isZero();
+        });
+        assertThat(events.get(1)).satisfies(e -> {
+            assertThat(e.eventType()).isEqualTo(RfqEvent.RFQ_CONTEXT);
+            assertThat(e.commandSeqNo()).isEqualTo(12L);
+            assertThat(e.venueId()).isEqualTo(9L);
+            assertThat(e.clientIdKind()).isEqualTo(RfqEvent.CLIENT_ID_QUOTE_ID);
+            assertThat(e.text()).isEqualTo("q-1");
+            assertThat(e.rfqId()).isEqualTo(RFQ_ID);
+            assertThat(e.quoteId()).isZero();
+            assertThat(e.price()).isZero();
+        });
+    }
+
+    @Test
+    @DisplayName("a replay compares each event with the journal's appending none until the journal ends")
+    void aReplayComparesEachEventWithTheJournalsAppendingNoneUntilTheJournalEnds() {
+        publisher.publishEodCut(1L);
+        publisher.publishEodCut(2L);
+        int written = queue.all().size();
+
+        publisher.beginReplay(queue.readerAfter(0), RfqEventComparator.FIELDS);
+        publisher.publishEodCut(1L);
+        assertThat(publisher.replaying()).isTrue();
+        publisher.publishEodCut(2L);
+        publisher.publishEodCut(3L);
+        publisher.endReplay();
+
+        assertThat(publisher.replaying()).isFalse();
+        assertThat(publisher.replayCompared()).isEqualTo(2L);
+        assertThat(publisher.replayWritten()).isEqualTo(1L);
+        assertThat(queue.all()).hasSize(written + 1);
+        assertThat(queue.all().get(written).price()).isEqualTo(3L);
+    }
+
+    @Test
+    @DisplayName("a replay refuses an event that differs and a journal longer than it")
+    void aReplayRefusesAnEventThatDiffersAndAJournalLongerThanIt() {
+        publisher.publishEodCut(1L);
+        publisher.publishEodCut(2L);
+
+        publisher.beginReplay(queue.readerAfter(0), RfqEventComparator.FIELDS);
+        publisher.beginCommand(4L, 0L);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> publisher.publishEodCut(9L))
+                .isInstanceOf(RfqReplayMismatchException.class).hasMessageContaining("RFQ command 4");
+
+        publisher.beginReplay(queue.readerAfter(0), RfqEventComparator.FIELDS);
+        publisher.publishEodCut(1L);
+        org.assertj.core.api.Assertions.assertThatThrownBy(publisher::endReplay)
+                .isInstanceOf(RfqReplayMismatchException.class).hasMessageContaining("past the replay");
+    }
+
+    @Test
+    @DisplayName("the field comparator compares every field and the record")
+    void theFieldComparatorComparesEveryFieldAndTheRecord() {
         publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, 1L, 0, 902);
-        publisher.publishTradeExecuted(SESSION_ID, RFQ_ID + 1, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, 2L, 0, 0);
-        List<RfqEvent> lone = drain();
-        RfqEvent named = new RfqEventPublisher.Event(RfqEvent.TRADE_EXECUTED, SESSION_ID, 0, RFQ_ID, 9L,
-                INSTRUMENT_ID, 0, 100L, 10L, 0L, 0L, 0L, 0L, -1, "", 0L, 900, 1L, 0, 0L, 0, 0,
-                lone.get(0).counterpartyId());
-        RfqEvent anonymous = new RfqEventPublisher.Event(RfqEvent.TRADE_EXECUTED, SESSION_ID, 0, RFQ_ID + 1, 9L,
-                INSTRUMENT_ID, 0, 100L, 10L, 0L, 0L, 0L, 0L, -1, "", 0L, 900, 2L, 0, 0L, 0, 0,
-                lone.get(1).counterpartyId());
+        publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, 1L, 0, 903);
+        publisher.publishTradeExecuted(SESSION_ID, RFQ_ID, 9L, INSTRUMENT_ID, 0, 100L, 10L, 0L, 1L, 0, 902);
+        List<RfqEvent> events = drain();
 
-        publisher.publishRepairedLeg(0x10000002, 902, named, 0);
-        publisher.publishRepairedLeg(0x10000002, 902, anonymous, 0);
-
-        assertThat(drain()).extracting(RfqEvent::participantId, RfqEvent::counterpartyId)
-                .containsExactly(tuple(902, 900), tuple(902, 0));
+        assertThat(RfqEventComparator.sameFields(events.get(0), events.get(2))).isTrue();
+        assertThat(RfqEventComparator.sameFields(events.get(0), events.get(1))).isFalse();
     }
 }

@@ -1,6 +1,8 @@
 # ADR 049 — RFQ trades downstream: every consumer reads the RFQ event journal, the end of day cuts it too, the trade event names its account and time, and the marks are the venue's to set
 
-> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes where consumers read RFQ trades: RFQ's output (steps 6 and 7, T-0524 and T-0310), and the end-of-day cut of RFQ's journal (step 5, T-0523). Until that merges, this ADR describes the venue as it is.
+> **To be changed by [ADR 054](054-shard-log-only-truth.md) (accepted 2026-12-01, not built).** It changes where consumers read RFQ trades: RFQ's output (steps 6 and 7, T-0524 and T-0614), and the end-of-day cut of RFQ's journal (step 5, T-0523). Until that merges, this ADR describes the venue as it is.
+
+> **Changed by [ADR 065](065-rfq-engine-replayable.md) (T-0310, ADR 054 step 7a; built 2026-12-07).** Before an RFQ trade executes, the engine holds it and journals a `RISK_CHECK`; the requester's gateway (the RFQ response poller) checks both legs and answers through the log, and a `RISK_RESOLVED` record follows every check (after a trade, both legs), on which the poller releases the trade's in-flight count. Section 2: an `EOD_CUT` applied while a selection is under way is held until it ends, so a trade selected before the cut is journaled before its marker. Section 3's lone-leg repair is replaced by the start's replay, which writes the events the last run logged a command for but did not journal. The rest stands.
 
 **Status:** Accepted (2026-11-04, T-0307, RQ-7 of the RFQ roadmap; proposed 2026-11-03). Decisions 4 (its scope), 6, 7, 8 and 9 and the lone-leg repair (§3) were
 taken by the user (#307, 2026-11-03 and 04); the rest were made in T-0307. Builds on ADR 045 (the event
@@ -92,7 +94,8 @@ is read by its length into a zeroed buffer, as T-0311 does.
 A crash between a trade's two appends leaves the requester's leg alone at the journal's end (ADR 048
 writes them one by one). With persistence, the engine's start-up read journals the dealer's leg from
 the logged QUOTE command that leg names, before anything else reads the journal, so every consumer,
-and the dealer, gets both.
+and the dealer, gets both. *(T-0310, ADR 065 section 5: replaced. The start replays the command log
+and writes, unprinted, every event past the journal's end, the lone leg's partner among them.)*
 
 ### 4. Audit trade records are built, for every trade, in every topology (user)
 
@@ -116,7 +119,7 @@ sources:
 
 RFQ does not run in an orchestrated (`ROLE_DRIVEN`) deployment yet (no RFQ transport is wired
 there), so there the recorder records order-book trades only; RFQ on the orchestrated topologies
-comes with #310. A first start with no kept position starts at the queue's end. An orchestrated `audit` role with no
+comes with T-0614 (ADR 054 step 7b; #310 was split, 2026-12-07). A first start with no kept position starts at the queue's end. An orchestrated `audit` role with no
 queue to tail logs a WARN and records nothing; the session process records.
 
 ### 5. Market data: a second channel into the pump, and one listener method
@@ -190,7 +193,7 @@ covers order-book fills, busts and corrections as well, not RFQ alone, in every 
   for matching.
 - `LastTradePriceCache`, `DailyVolumeStore` and `PositionStore` get a second writer thread; their
   maps become copy-on-write (a lock on a miss only), so the order path reads them without a lock.
-- RFQ on the orchestrated cluster stays #310.
+- RFQ on the orchestrated cluster stays T-0614 (#310 was split, 2026-12-07).
 
 ## Rejected
 

@@ -47,7 +47,6 @@ class ArtioMarketAcceptorRfqTest {
     private static final String SENDER = "MARKET";
     private static final String DEALER = "DEALER1";
     private static final String COMPOSITE_KEY = "FIX.4.4:MARKET->DEALER1";
-    private static final int DEALER_ID = 0x10000001;
 
     private final List<RfqCommand> sent = new ArrayList<>();
     private boolean refuse;
@@ -89,7 +88,6 @@ class ArtioMarketAcceptorRfqTest {
                 mock(Transport.class),
                 null,
                 true,
-                new java.util.concurrent.ConcurrentHashMap<>(Map.of(DEALER, DEALER_ID)),
                 MassCancelTotalAffectedSemantics.DISPATCHED, 5, null,
                 null,
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
@@ -109,17 +107,17 @@ class ArtioMarketAcceptorRfqTest {
     @Test
     @DisplayName("a dealers logon is refused while its quotes are being withdrawn")
     void aDealersLogonIsRefusedWhileItsQuotesAreBeingWithdrawn() {
-        gate.withdrawing(DEALER_ID);
+        gate.withdrawing(DEALER);
 
         acceptor.onSessionStart(mockSession(100L));
         assertThat(acceptor.loggedInSessionIds()).as("refused").isEmpty();
 
-        gate.withdrawn(DEALER_ID);
+        gate.withdrawn(DEALER);
         acceptor.onSessionStart(mockSession(101L));
         assertThat(acceptor.loggedInSessionIds()).containsExactly(COMPOSITE_KEY);
         assertThat(sent).singleElement().satisfies(c -> {
             assertThat(c.commandType()).as("SESSION_UP").isEqualTo(8);
-            assertThat(c.dealerId()).isEqualTo(DEALER_ID);
+            assertThat(c.compId().toString()).isEqualTo(DEALER);
         });
     }
 
@@ -149,7 +147,7 @@ class ArtioMarketAcceptorRfqTest {
 
         assertThat(sent).singleElement().satisfies(c -> {
             assertThat(c.commandType()).as("SESSION_UP").isEqualTo(8);
-            assertThat(c.dealerId()).isEqualTo(DEALER_ID);
+            assertThat(c.compId().toString()).isEqualTo(DEALER);
         });
     }
 
@@ -165,7 +163,7 @@ class ArtioMarketAcceptorRfqTest {
         acceptor.onSessionStart(back);
 
         assertThat(sent).singleElement().satisfies(c -> assertThat(c.commandType()).isEqualTo(8));
-        assertThat(acceptor.idToSessionMap().get(DEALER_ID)).as("the dealer's route").isSameAs(back);
+        assertThat(acceptor.idToSessionMap().get(sent.get(0).sessionId())).as("the session's route").isSameAs(back);
     }
 
     /// T-0342: the participant's logon on a session registered away, through a new object, is not a
@@ -179,7 +177,7 @@ class ArtioMarketAcceptorRfqTest {
         Session back = mockSession(96L);
         when(back.state()).thenReturn(SessionState.ACTIVE);
         acceptor.onSessionStart(back);
-        acceptor.quoted(DEALER_ID);
+        acceptor.quoted(DEALER);
         sent.clear();
 
         acceptor.onDisconnect(0, back, DisconnectReason.REMOTE_DISCONNECT);
@@ -187,9 +185,9 @@ class ArtioMarketAcceptorRfqTest {
         assertThat(sent).singleElement().satisfies(c -> {
             assertThat(c.commandType()).as("SESSION_DOWN").isEqualTo(7);
             assertThat(c.side()).as("withdraw").isEqualTo(1);
-            assertThat(c.dealerId()).isEqualTo(DEALER_ID);
+            assertThat(c.sessionId()).as("ADR 065: the session; the engine knows its participant").isPositive();
         });
-        assertThat(gate.isPending(DEALER_ID)).isTrue();
+        assertThat(gate.isPending(DEALER)).isTrue();
         verify(cancelOnDisconnect).onDisconnect(anyInt(), eq(SENDER), eq(DEALER));
     }
 
@@ -219,7 +217,7 @@ class ArtioMarketAcceptorRfqTest {
         acceptor.onSessionStart(first);
         Session second = mockSession(95L);
         acceptor.onSessionStart(second);
-        acceptor.quoted(DEALER_ID);
+        acceptor.quoted(DEALER);
         sent.clear();
 
         acceptor.onDisconnect(0, second, DisconnectReason.REMOTE_DISCONNECT);
@@ -233,7 +231,7 @@ class ArtioMarketAcceptorRfqTest {
     void aDealersDisconnectWithdrawsItsQuotesAndShutsTheGate() {
         Session session = mockSession(102L);
         acceptor.onSessionStart(session);
-        acceptor.quoted(DEALER_ID);
+        acceptor.quoted(DEALER);
         sent.clear();
 
         acceptor.onDisconnect(0, session, DisconnectReason.REMOTE_DISCONNECT);
@@ -241,9 +239,9 @@ class ArtioMarketAcceptorRfqTest {
         assertThat(sent).singleElement().satisfies(c -> {
             assertThat(c.commandType()).as("SESSION_DOWN").isEqualTo(7);
             assertThat(c.side()).as("withdraw").isEqualTo(1);
-            assertThat(c.dealerId()).isEqualTo(DEALER_ID);
+            assertThat(c.sessionId()).as("ADR 065: the session; the engine knows its participant").isPositive();
         });
-        assertThat(gate.isPending(DEALER_ID)).isTrue();
+        assertThat(gate.isPending(DEALER)).isTrue();
     }
 
     @Test
@@ -263,7 +261,7 @@ class ArtioMarketAcceptorRfqTest {
         acceptor.markDisplacement(COMPOSITE_KEY);
         acceptor.onDisconnect(0, displaced, DisconnectReason.REMOTE_DISCONNECT);
         assertThat(sent).singleElement().satisfies(c -> assertThat(c.side()).isZero());
-        assertThat(gate.isPending(DEALER_ID)).isFalse();
+        assertThat(gate.isPending(DEALER)).isFalse();
     }
 
     /// T-0304: a session that may quote but has not has nothing to withdraw, so its next logon is
@@ -278,7 +276,7 @@ class ArtioMarketAcceptorRfqTest {
         acceptor.onDisconnect(0, session, DisconnectReason.REMOTE_DISCONNECT);
 
         assertThat(sent).singleElement().satisfies(c -> assertThat(c.side()).as("withdraw").isZero());
-        assertThat(gate.isPending(DEALER_ID)).isFalse();
+        assertThat(gate.isPending(DEALER)).isFalse();
     }
 
     @Test
@@ -287,7 +285,7 @@ class ArtioMarketAcceptorRfqTest {
         register(false);
         Session session = mockSession(105L);
         acceptor.onSessionStart(session);
-        acceptor.quoted(DEALER_ID);
+        acceptor.quoted(DEALER);
         sent.clear();
 
         assertThat(acceptor.disconnectSession(SENDER, DEALER, "removed")).isTrue();
@@ -297,16 +295,45 @@ class ArtioMarketAcceptorRfqTest {
     }
 
     @Test
-    @DisplayName("a session down the queue refuses leaves the gate open")
-    void aSessionDownTheQueueRefusesLeavesTheGateOpen() {
+    @DisplayName("ADR 065: a session down a full queue refuses is kept, offered again in order, never dropped")
+    void aSessionDownTheQueueRefusesIsKept() {
         Session session = mockSession(106L);
         acceptor.onSessionStart(session);
-        acceptor.quoted(DEALER_ID);
+        acceptor.quoted(DEALER);
         refuse = true;
 
         acceptor.onDisconnect(0, session, DisconnectReason.REMOTE_DISCONNECT);
+        acceptor.onSessionStart(mockSession(108L));
 
-        assertThat(gate.isPending(DEALER_ID)).as("no report will come to open it").isFalse();
+        assertThat(gate.isPending(DEALER)).as("the engine will report the withdrawal").isTrue();
+        assertThat(acceptor.rfqSessionCommands().keptNow()).isEqualTo(1).as("the logon refused at the gate");
+        refuse = false;
+        assertThat(acceptor.rfqSessionCommands().flush()).isTrue();
+        assertThat(sent).extracting(RfqCommand::commandType).containsExactly(8, 7);
+    }
+
+    @Test
+    @DisplayName("ADR 065: a session's logon carries its CompID, its firm and whether it deals")
+    void aLogonCarriesTheParticipantsFacts() {
+        acceptor.onSessionStart(mockSession(109L));
+        assertThat(sent).singleElement().satisfies(c -> {
+            assertThat(c.commandType()).isEqualTo(8);
+            assertThat(c.compId().toString()).isEqualTo(DEALER);
+            assertThat(c.firmId()).isEqualTo(7);
+            assertThat(c.firmDeals()).isTrue();
+            assertThat(c.accountId()).isZero();
+        });
+    }
+
+    @Test
+    @DisplayName("ADR 065: a requester-only session logs on to RFQ too, as no dealer")
+    void aRequesterOnlySessionLogsOnAsNoDealer() {
+        register(true, RfqRole.REQUESTER);
+        acceptor.onSessionStart(mockSession(110L));
+        assertThat(sent).singleElement().satisfies(c -> {
+            assertThat(c.commandType()).isEqualTo(8);
+            assertThat(c.firmDeals()).isFalse();
+        });
     }
 
     private static Session mockSession(final long sessionId) {
@@ -322,7 +349,7 @@ class ArtioMarketAcceptorRfqTest {
         return session;
     }
 
-    /// T-0363: a translator mock with an RFQ id store, which the acceptor asks for a participant id at
+    /// T-0363, ADR 065: a translator mock with an RFQ id store, whose session's sent ids the acceptor forgets at
     /// each disconnect.
     private static ArtioFixTranslator translatorMock() {
         ArtioFixTranslator translator = MockTranslators.translator();

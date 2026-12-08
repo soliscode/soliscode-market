@@ -4,119 +4,52 @@
  */
 package com.soliscode.market.rfq;
 
-import java.util.PriorityQueue;
-
-import com.soliscode.market.api.VenueClock;
-
-/// Arms a per-RFQ timer on entering `QUOTES_PRESENTED` state.
+/// The venue's selection timeout (Feature 011 Rule TE-8): how long a requester has to choose a quote once
+/// they are presented.
 ///
-/// When `selection-timeout-seconds > 0` and the timer fires,
-/// submits a synthetic `SELECTION_TIMEOUT` command via
-/// `RfqTimerCommandPublisher`. The `RfqProcessor` state machine
-/// transitions to `EXPIRED` if it is still in `QUOTES_PRESENTED`
-/// at that point.
+/// ADR 065 (T-0310): the deadline is a function of logged values, the arming command's logged time
+/// (`nowMs`) and the timeout the RFQ opened under; the monitor reads no clock and arms nothing: the RFQ
+/// holds the deadline with its selection generation, and the engine arms it (none while a start replays).
 ///
-/// Thread safety: called from the RFQ timer thread only.
+/// Thread safety: called from the RFQ consumer thread only.
 public class SelectionTimeoutMonitor {
 
-    /// The venue clock (T-0218).
-    private final VenueClock clock;
+    private long selectionTimeoutMs;
 
-    private final RfqTimerCommandPublisher timerPublisher;
-    private final long selectionTimeoutMs;
-    private final PriorityQueue<TimeoutEntry> timeoutQueue;
-
-    /// Creates a monitor with the given timeout.
+    /// Creates the monitor.
     ///
-    /// @param timerPublisherArg publisher for synthetic timer commands
-    /// @param selectionTimeoutSeconds timeout in seconds (0 disables)
-    public SelectionTimeoutMonitor(final RfqTimerCommandPublisher timerPublisherArg,
-                                   final int selectionTimeoutSeconds) {
-        this(timerPublisherArg, selectionTimeoutSeconds, VenueClock.SYSTEM);
+    /// @param selectionTimeoutSeconds the venue's selection timeout, seconds (0 disables)
+    public SelectionTimeoutMonitor(final int selectionTimeoutSeconds) {
+        setTimeoutSeconds(selectionTimeoutSeconds);
     }
 
-    /// As the constructor without a clock, on the given venue clock (T-0218).
+    /// ADR 065: sets the venue's selection timeout for the run (the start command's).
     ///
-    /// @param timerPublisherArg see the constructor without a clock
-    /// @param selectionTimeoutSeconds see the constructor without a clock
-    /// @param clockArg the venue clock
-    public SelectionTimeoutMonitor(final RfqTimerCommandPublisher timerPublisherArg,
-                                   final int selectionTimeoutSeconds,
-                                   final VenueClock clockArg) {
-        this.timerPublisher = timerPublisherArg;
-        this.selectionTimeoutMs = (long) selectionTimeoutSeconds * 1000;
-        this.timeoutQueue = new PriorityQueue<>();
-        this.clock = clockArg;
+    /// @param seconds the timeout, seconds (0 disables)
+    public void setTimeoutSeconds(final int seconds) {
+        this.selectionTimeoutMs = Math.max(0, seconds) * 1000L;
     }
 
-    /// Returns whether selection timeout is enabled.
+    /// Whether the venue arms a selection timeout.
     ///
-    /// @return `true` if timeout is positive
+    /// @return `true` when the timeout is above 0
     public boolean isEnabled() {
         return selectionTimeoutMs > 0;
     }
 
-    /// T-0357: the venue's selection timeout, in milliseconds; 0 when none.
+    /// The venue's selection timeout, milliseconds; 0 when none.
     ///
     /// @return the timeout
     public long timeoutMs() {
         return selectionTimeoutMs;
     }
 
-    /// T-0357 (Feature 011 design "Counters"): arms a selection timeout of `timeoutMs` for the RFQ's
-    /// selection generation `generation`, which the timer's command carries.
+    /// The deadline of a selection timer armed at `nowMs` for `timeoutMs`; 0 when `timeoutMs` arms none.
     ///
-    /// @param rfqId the RFQ identifier
-    /// @param timeoutMs the timeout; 0 or less arms none
-    /// @param generation the RFQ's selection generation
-    public void arm(final long rfqId, final long timeoutMs, final long generation) {
-        if (timeoutMs <= 0) {
-            return;
-        }
-        long deadline = clock.millis() + timeoutMs;
-        timeoutQueue.add(new TimeoutEntry(deadline, rfqId));
-        timerPublisher.scheduleSelectionTimeout(rfqId, deadline, generation);
-    }
-
-    /// Arms a selection timeout for the given RFQ. Called when the window closes
-    /// (transition to QUOTES_PRESENTED).
-    ///
-    /// @param rfqId the RFQ identifier
-    public void arm(final long rfqId) {
-        if (selectionTimeoutMs <= 0) {
-            return;
-        }
-        long deadline = clock.millis() + selectionTimeoutMs;
-        timeoutQueue.add(new TimeoutEntry(deadline, rfqId));
-        timerPublisher.scheduleSelectionTimeout(rfqId, deadline);
-    }
-
-    /// T-0355 (Feature 011 Rule LS-4): arms the selection timeout of a line of an RFQ list, which has
-    /// its own (`market.rfq.list.selection-timeout-seconds`); none when it is 0 or less.
-    ///
-    /// @param rfqId the line's RFQ id
-    /// @param timeoutMs the timeout in milliseconds
-    public void arm(final long rfqId, final long timeoutMs) {
-        if (timeoutMs <= 0) {
-            return;
-        }
-        long deadline = clock.millis() + timeoutMs;
-        timeoutQueue.add(new TimeoutEntry(deadline, rfqId));
-        timerPublisher.scheduleSelectionTimeout(rfqId, deadline);
-    }
-
-    /// Cancels a pending selection timeout (RFQ reached terminal state).
-    ///
-    /// @param rfqId the RFQ identifier
-    public void cancel(final long rfqId) {
-        timeoutQueue.removeIf(e -> e.rfqId() == rfqId);
-    }
-
-    private record TimeoutEntry(long deadlineMs, long rfqId)
-            implements Comparable<TimeoutEntry> {
-        @Override
-        public int compareTo(final TimeoutEntry o) {
-            return Long.compare(deadlineMs, o.deadlineMs);
-        }
+    /// @param nowMs the arming command's logged time, epoch ms
+    /// @param timeoutMs the timeout, ms
+    /// @return the deadline, or 0
+    public static long deadline(final long nowMs, final long timeoutMs) {
+        return timeoutMs > 0 ? nowMs + timeoutMs : 0L;
     }
 }

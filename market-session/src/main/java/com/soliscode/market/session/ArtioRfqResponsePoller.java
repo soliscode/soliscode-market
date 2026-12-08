@@ -75,6 +75,14 @@ import uk.co.real_logic.artio.session.Session;
 /// sent as far as it got if it is refusals. Every message to a dealer about a line of a `WHOLE_LIST`
 /// list names it by the list's id; a `PER_LINE` invitation carries the list's id in RFQReqID (644).
 ///
+/// **ADR 065 (T-0310).** The ids it echoes come from the journal: each `PARTICIPANT` and `RFQ_CONTEXT`
+/// record is taken into [RfqIds] as it is read ([RfqIds#onJournaled]), and an event names its target by the
+/// RFQ participant number, routed to the participant's live session or, by its CompID, to the session held
+/// for it offline. Its start reads the journal from its first record to its end for those records,
+/// delivering nothing ([#takeInContext]), then delivers from its reported position. It answers the engine's
+/// risk checks ([RfqRiskAnswers]) and offers again, at each pass, the commands its senders keep for a full
+/// queue ([#addOutbox]).
+///
 /// Thread safety: single-threaded consumer of the MPSC queue. Outbound
 /// session.trySend calls happen on this thread.
 public final class ArtioRfqResponsePoller implements Runnable {
@@ -134,8 +142,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private volatile RfqLogonGate rfqLogonGate = new RfqLogonGate();
     /// T-0303: where an RFQ ExecutionReport for a participant that is away goes; see [#setOfflineRoute].
     private volatile @Nullable Function<String, @Nullable Session> offlineSessions;
-    private volatile IntFunction<@Nullable String> dealerCompIds = id -> null;
     private volatile Function<String, @Nullable Session> liveSessions = compId -> null;
+    /// ADR 065: the risk checks' answers, where the venue checks RFQ risk; the outboxes offered again.
+    private @Nullable RfqRiskAnswers riskAnswers;
+    private final List<RfqCommandOutbox> outboxes = new CopyOnWriteArrayList<>();
     /// T-0302: the instruments (Symbol and reference data), the venue clock, the trading dates.
     private volatile @Nullable InstrumentService instruments;
     private volatile VenueClock clock = VenueClock.SYSTEM;
@@ -163,6 +173,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
     // T-0305: RFQ ExecutionReports whose participant has no session yet, retried for up to 5 s
     // (api-contracts "RFQ over FIX 4.4", 10). No other RFQ message waits here.
     private final Deque<PendingEvent> pendingEvents = new ArrayDeque<>();
+    /// The refused QuoteRespID of the parked report being delivered: resolved when it was parked, since
+    /// the one refused-id slot it came from is cleared by the next event read (T-0310 review).
+    private @Nullable String parkedRefusedEcho;
     private long offlineRetryNanos = OFFLINE_RETRY_NANOS;
 
     /// T-0355: the events of the group being held, in order; the reported position stays before the
@@ -177,7 +190,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// @param journalArg a reader of the RFQ event journal, after the position last reported
     /// @param sessionIdToFixSessionArg maps int sessionId to Artio Session
     /// @param sessionRegistryArg participant metadata (no longer read: T-0301 routes by the
-    ///     target's session or dealer id only)
+    ///     target's session, or its participant's CompID)
     /// @param oeSenderArg sends each message in its session's dialect
     public ArtioRfqResponsePoller(
             final RfqEventReader journalArg,
@@ -220,35 +233,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
             readBefore = lastRead;
             position = journal.position();
             lastRead = position;
-            int type = event.eventType();
-            try {
-                downstream(event);
-            } catch (final RuntimeException e) {
-                LOG.warn("Error telling the downstream consumers of RFQ event type={} rfqId={} at start-up", type,
-                        event.rfqId(), e);
-            }
-            if (grouped(event, true)) {
-                advanceReported();
-                continue;
-            }
-            if (type != RfqEvent.ENDED_RECORD && type != RfqEvent.WITHDRAWALS_DONE
-                    && type != RfqEvent.STATUS_REPORT && type != RfqEvent.EOD_CUT
-                    && type != RfqEvent.BEST_EXECUTION) {
-                Session session = sessionIdToFixSession.get(event.targetSessionId());
-                if (session == null || event.targetSessionId() == 0) {
-                    session = offlineSessionOf(event);
-                }
-                if (session != null) {
-                    try {
-                        dispatch(event, session);
-                        sent++;
-                    } catch (final RuntimeException e) {
-                        LOG.warn("Error sending RFQ event type={} rfqId={} at start-up", type, event.rfqId(), e);
-                    }
-                } else {
-                    LOG.warn("RFQ event type={} rfqId={} not sent at start-up: no session for participant {}",
-                            type, event.rfqId(), event.participantId());
-                }
+            if (catchUpOne(event)) {
+                sent++;
             }
             advanceReported();
         }
@@ -257,8 +243,117 @@ public final class ArtioRfqResponsePoller implements Runnable {
             cutShort(true);
             advanceReported();
         }
+        RfqRiskAnswers risk = riskAnswers;
+        if (risk != null) {
+            risk.answerWaiting();
+        }
         LOG.info("RFQ start-up: {} event(s) of the last run sent, reported position {}", sent, reported);
         return sent;
+    }
+
+    /// ADR 065 (T-0310, section 4): the start's first pass, before anything is delivered: the journal read
+    /// from its first record to its end, every `PARTICIPANT` and `RFQ_CONTEXT` record (and what each event
+    /// says of its RFQ) taken into the ids, nothing delivered and no risk check answered. A notice or fill
+    /// after the reported position so finds its participant and the client id it echoes, however long
+    /// before its context records are.
+    ///
+    /// @param fromStart a reader of the journal from its first record; read to its end, not closed
+    /// @return the number of events read
+    public long takeInContext(final RfqEventReader fromStart) {
+        long read = 0L;
+        RfqEvent event;
+        while ((event = fromStart.poll()) != null) {
+            rfqIds.onJournaled(event);
+            read++;
+        }
+        LOG.info("RFQ start-up: {} journal record(s) read for the participants and the clients' ids", read);
+        return read;
+    }
+
+    /// ADR 065: the engine's journal-only records, never sent.
+    private static boolean isRecord(final int type) {
+        return type == RfqEvent.ENDED_RECORD || type == RfqEvent.EOD_CUT || type == RfqEvent.BEST_EXECUTION
+                || type == RfqEvent.PARTICIPANT || type == RfqEvent.RFQ_CONTEXT || type == RfqEvent.RISK_CHECK
+                || type == RfqEvent.RISK_RESOLVED;
+    }
+
+    /// ADR 065 (section 6): sets who answers the engine's risk checks; its outbox is offered again at each
+    /// pass.
+    ///
+    /// @param answers the answers
+    public void setRiskAnswers(final RfqRiskAnswers answers) {
+        this.riskAnswers = answers;
+        addOutbox(answers.outbox());
+    }
+
+    /// ADR 065 (section 2): an outbox whose kept commands this poller offers again at each pass (a sender
+    /// that runs no loop of its own: the library thread's session commands, the venue's instrument and
+    /// end-of-day commands).
+    ///
+    /// @param outbox the outbox
+    public void addOutbox(final RfqCommandOutbox outbox) {
+        if (!outboxes.contains(outbox)) {
+            outboxes.add(outbox);
+        }
+    }
+
+    /// Offers the outboxes' kept commands again.
+    ///
+    /// @return whether any was kept before
+    boolean flushOutboxes() {
+        boolean any = false;
+        for (final RfqCommandOutbox outbox : outboxes) {
+            if (outbox.keptNow() > 0) {
+                any = true;
+                outbox.flush();
+            }
+        }
+        return any;
+    }
+
+    /// One event of the start-up's catch-up: taken into the ids, told downstream, its risk check kept, and
+    /// sent to its participant's session (held offline, or live) unless it is one that is never sent then.
+    ///
+    /// @return whether it was sent
+    private boolean catchUpOne(final RfqEvent event) {
+        int type = event.eventType();
+        rfqIds.onJournaled(event);
+        RfqRiskAnswers risk = riskAnswers;
+        if (risk != null) {
+            risk.read(event, false);
+        }
+        try {
+            downstream(event);
+        } catch (final RuntimeException e) {
+            LOG.warn("Error telling the downstream consumers of RFQ event type={} rfqId={} at start-up", type,
+                    event.rfqId(), e);
+        }
+        if (grouped(event, true) || isRecord(type) || type == RfqEvent.WITHDRAWALS_DONE
+                || type == RfqEvent.STATUS_REPORT) {
+            return false;
+        }
+        return sendAtStartUp(event);
+    }
+
+    /// An event of the start-up's catch-up sent to its participant's session, held offline or live.
+    private boolean sendAtStartUp(final RfqEvent event) {
+        int type = event.eventType();
+        Session session = sessionIdToFixSession.get(event.targetSessionId());
+        if (session == null || event.targetSessionId() == 0) {
+            session = offlineSessionOf(event);
+        }
+        if (session == null) {
+            LOG.warn("RFQ event type={} rfqId={} not sent at start-up: no session for participant {}",
+                    type, event.rfqId(), event.participantId());
+            return false;
+        }
+        try {
+            dispatch(event, session);
+            return true;
+        } catch (final RuntimeException e) {
+            LOG.warn("Error sending RFQ event type={} rfqId={} at start-up", type, event.rfqId(), e);
+            return false;
+        }
     }
 
     /// ADR 048: the position the poller has handled, never past the oldest report still pending: then
@@ -420,12 +515,6 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0307: the CompID of the participant an event is for, or `null` when not known.
     @Nullable String compIdOf(final RfqEvent event) {
         String compId = rfqIds.compIdOf(event.participantId());
-        if (compId != null) {
-            return compId;
-        }
-        RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
-        compId = rfq != null && rfq.isRequester(event.targetSessionId(), event.participantId())
-                ? rfq.requesterCompId() : dealerCompIds.apply(event.targetSessionId());
         return compId == null || compId.isEmpty() ? null : compId;
     }
 
@@ -466,18 +555,15 @@ public final class ArtioRfqResponsePoller implements Runnable {
     }
 
     /// T-0303: where the RFQ ExecutionReports of a participant that is away go: its session held
-    /// offline ([OfflineSessions#sessionFor]), found by its CompID; a dealer's CompID is found from
-    /// the id the engine knows it by.
+    /// offline ([OfflineSessions#sessionFor]), found by its CompID (ADR 065: from the participant number's
+    /// `PARTICIPANT` record).
     ///
     /// @param offlineByCompId the session held offline for a CompID, or `null`
     /// @param liveByCompId the participant's live session for a CompID, or `null`
-    /// @param dealerCompIdsArg a dealer's CompID from its dealer id, or `null`
     public void setOfflineRoute(final Function<String, @Nullable Session> offlineByCompId,
-                                final Function<String, @Nullable Session> liveByCompId,
-                                final IntFunction<@Nullable String> dealerCompIdsArg) {
+                                final Function<String, @Nullable Session> liveByCompId) {
         this.offlineSessions = offlineByCompId;
         this.liveSessions = liveByCompId;
-        this.dealerCompIds = dealerCompIdsArg;
     }
 
     /// T-0303: sets the RFQ logon gate shared with the acceptor.
@@ -541,8 +627,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
     @Override
     public void run() {
         while (running) {
-            // Read newly journaled events first.
-            boolean didWork = pollOne();
+            // ADR 065: the commands kept for a full queue offered again; then newly journaled events.
+            boolean didWork = flushOutboxes();
+            didWork |= pollOne();
             // Retry pending events whose participant's session may now be known; park when none is.
             if (!pendingEvents.isEmpty() && drainPending()) {
                 advanceReported();
@@ -573,10 +660,13 @@ public final class ArtioRfqResponsePoller implements Runnable {
                 sent = true;
                 try {
                     position = p.position;
+                    parkedRefusedEcho = p.refusedEcho;
                     dispatch(p.event, fixSession);
                 } catch (final RuntimeException e) {
                     LOG.warn("Error dispatching pending RFQ event type={} rfqId={}",
                             p.event.eventType(), p.event.rfqId(), e);
+                } finally {
+                    parkedRefusedEcho = null;
                 }
             } else if (now - p.enqueuedNanos > PENDING_MAX_AGE_NANOS) {
                 it.remove();
@@ -630,11 +720,20 @@ public final class ArtioRfqResponsePoller implements Runnable {
         position = journal.position();
         lastRead = position;
         readBefore = before;
+        rfqIds.onJournaled(event);
         try {
             downstream(event);
         } catch (final RuntimeException e) {
             LOG.warn("Error telling the downstream consumers of RFQ event type={} rfqId={}", event.eventType(),
                     event.rfqId(), e);
+        }
+        RfqRiskAnswers risk = riskAnswers;
+        if (risk != null) {
+            try {
+                risk.read(event, true);
+            } catch (final RuntimeException e) {
+                LOG.warn("Error answering RFQ risk check {}", event.checkId(), e);
+            }
         }
         try {
             if (!grouped(event, false)) {
@@ -729,13 +828,15 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
     private void routeEvent(final RfqEvent event) {
         int targetId = event.targetSessionId();
-        if (event.eventType() == RfqEvent.ENDED_RECORD || event.eventType() == RfqEvent.EOD_CUT
-                || event.eventType() == RfqEvent.BEST_EXECUTION) {
-            return; // ADR 048, T-0307, T-0309: the engine's own records, never sent
+        if (isRecord(event.eventType())) {
+            return; // ADR 048, T-0307, T-0309, ADR 065: the engine's own records, never sent
         }
         if (event.eventType() == RfqEvent.WITHDRAWALS_DONE) {
             // T-0303 (Feature 011 Rule DC-3): no message; the dealer may log on again.
-            rfqLogonGate.withdrawn(targetId);
+            String compId = compIdOf(event);
+            if (compId != null) {
+                rfqLogonGate.withdrawn(compId);
+            }
             return;
         }
         Session fixSession = sessionIdToFixSession.get(targetId);
@@ -752,7 +853,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
                 // Retried for a while: the participant's session may be on its way.
                 long now = System.nanoTime();
                 pendingEvents.addLast(new PendingEvent(event, targetId, now, now + offlineRetryNanos, position,
-                        readBefore));
+                        readBefore, refusedEchoOf(event)));
             } else {
                 // T-0305 (api-contracts "RFQ over FIX 4.4", 10): no other RFQ notice is kept for a
                 // participant that is away. Such notices used to wait and reach the participant's
@@ -777,9 +878,13 @@ public final class ArtioRfqResponsePoller implements Runnable {
         final long readBefore;
         /// When the offline route may be asked again (it was asked as the event arrived).
         long nextOfflineTryNanos;
+        /// ADR 065: a refused acceptance's QuoteRespID, resolved as it was parked; `null` for any other.
+        final @Nullable String refusedEcho;
 
         PendingEvent(final RfqEvent eventArg, final int targetIdArg, final long enqueuedNanosArg,
-                     final long nextOfflineTryNanosArg, final long positionArg, final long readBeforeArg) {
+                     final long nextOfflineTryNanosArg, final long positionArg, final long readBeforeArg,
+                     final @Nullable String refusedEchoArg) {
+            this.refusedEcho = refusedEchoArg;
             this.event = eventArg;
             this.targetId = targetIdArg;
             this.enqueuedNanos = enqueuedNanosArg;
@@ -789,12 +894,24 @@ public final class ArtioRfqResponsePoller implements Runnable {
         }
     }
 
+    /// ADR 065: the QuoteRespID of a refused acceptance the engine gave no reference (its QuoteRespID used
+    /// again), from the refused-id slot, which holds it only until the next event is read.
+    private @Nullable String refusedEchoOf(final RfqEvent event) {
+        return event.eventType() == RfqEvent.RESPONSE_REJECTED && event.requestRef() == 0L
+                ? rfqIds.refusedClientId(event.participantId(), RfqEvent.CLIENT_ID_QUOTE_RESP_ID) : null;
+    }
+
     /// T-0301: the QuoteReqID the target knows the RFQ by: the requester's own, or for a dealer
     /// the venue's RFQ id (`R` and digits).
     /// T-0355: for a dealer, a line of a list invited `WHOLE_LIST` is known by the list's id.
     String quoteReqIdFor(final RfqEvent event) {
+        if (event.rfqId() <= 0L) {
+            // ADR 065: a request the engine refused before giving it an id (its QuoteReqID used again).
+            String refused = rfqIds.refusedClientId(event.participantId(), RfqEvent.CLIENT_ID_QUOTE_REQ_ID);
+            return refused != null ? refused : RfqIds.NO_RFQ_ID;
+        }
         RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
-        if (rfq != null && rfq.isRequester(event.targetSessionId(), event.participantId())) {
+        if (rfq != null && rfq.isRequester(event.participantId())) {
             return rfq.quoteReqId();
         }
         return rfqIds.dealerQuoteReqId(event.rfqId());
@@ -804,10 +921,11 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// (`Q` and digits), for the dealer its own; `null` when the event names no quote.
     @Nullable String quoteIdFor(final RfqEvent event) {
         if (event.quoteId() <= 0) {
-            return null;
+            // ADR 065: a quote the engine refused before giving it an id (its QuoteID used again).
+            return rfqIds.refusedClientId(event.participantId(), RfqEvent.CLIENT_ID_QUOTE_ID);
         }
         RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
-        if (rfq != null && rfq.isRequester(event.targetSessionId(), event.participantId())) {
+        if (rfq != null && rfq.isRequester(event.participantId())) {
             return RfqIds.venueQuoteId(event.quoteId());
         }
         RfqIds.Quote quote = rfqIds.quote(event.quoteId());
@@ -986,7 +1104,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// its CompID when the target's is known.
     private static boolean isToRequester(final RfqIds.Rfq rfq, final RfqEvent event,
                                          final @Nullable String targetCompId) {
-        if (rfq.isRequester(event.targetSessionId(), event.participantId())) {
+        if (rfq.isRequester(event.participantId())) {
             return true;
         }
         return targetCompId != null && !rfq.requesterCompId().isEmpty() && rfq.requesterCompId().equals(targetCompId);
@@ -1083,7 +1201,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
         // ADR 048: from the event's journal position, the same in every run.
         enc.execID(execId());
         RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
-        String hit = rfqIds.response(event.requestRef());
+        String parked = parkedRefusedEcho;
+        parkedRefusedEcho = null;
+        String hit = event.requestRef() != 0L ? rfqIds.response(event.requestRef())
+                : parked != null ? parked : refusedEchoOf(event);
         if (hit != null) {
             enc.clOrdID(hit);
             enc.quoteRespID(hit);
@@ -1131,7 +1252,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     ExecutionReportEncoder buildTradeExecuted(final RfqEvent event) {
         ExecutionReportEncoder enc = new ExecutionReportEncoder();
         RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
-        boolean requester = rfq != null && rfq.isRequester(event.targetSessionId(), event.participantId());
+        boolean requester = rfq != null && rfq.isRequester(event.participantId());
         String rfqName = RfqIds.venueRfqId(event.rfqId());
         enc.orderID(rfqName + (requester ? "-1" : "-2"));
         // ADR 048: the ExecID from the event's journal position; the trade's id on both legs, in

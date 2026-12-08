@@ -62,12 +62,11 @@ final class ArtioRfqInboundTranslator {
     /// @param offset start offset
     /// @param length body length
     /// @param sessionId session identifier
-    /// @param dealerId the id the RFQ engine knows the dealer by
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if refused
     @Nullable RfqCommand translateQuoteRequestReject(
             final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final ArtioFixTranslator.RejectionCallback rejectCallback) {
+            final int sessionId, final ArtioFixTranslator.RejectionCallback rejectCallback) {
         try {
             quoteRequestRejectAcceptor.reset();
             quoteRequestRejectParser.onMessage(translator.fixt(), buffer, offset, length);
@@ -86,7 +85,7 @@ final class ArtioRfqInboundTranslator {
             RfqIds.Rfq rfq = translator.rfqIds().dealerRfq(quoteReqId);
             RfqIds.RfqList list = rfq == null ? translator.rfqIds().dealerList(quoteReqId) : null;
             if (list != null) {
-                return passOfList(list, a, sessionId, dealerId, quoteReqId, rejectCallback);
+                return passOfList(list, a, sessionId, quoteReqId, rejectCallback);
             }
             if (rfq == null) {
                 rejectCallback.rejectBusiness(BUSINESS_REJECT_UNKNOWN_ID, quoteReqId,
@@ -95,8 +94,7 @@ final class ArtioRfqInboundTranslator {
             }
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(6)
-                    .sessionId(dealerId)
-                    .participantId(translator.rfqIds().participantId(translator.participant(sessionId))) // ADR 048
+                    .sessionId(sessionId)
                     .rfqId(rfq.rfqId())
                     .instrumentId(rfq.instrumentId());
             return cmd;
@@ -121,12 +119,11 @@ final class ArtioRfqInboundTranslator {
     /// @param offset start offset
     /// @param length body length
     /// @param sessionId session identifier
-    /// @param dealerId the id the RFQ engine knows the session by as a dealer
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if answered here
     @Nullable RfqCommand translateQuoteStatusRequest(
             final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final ArtioFixTranslator.RejectionCallback rejectCallback) {
+            final int sessionId, final ArtioFixTranslator.RejectionCallback rejectCallback) {
         try {
             quoteStatusRequestAcceptor.reset();
             quoteStatusRequestParser.onMessage(buffer, offset, length);
@@ -141,19 +138,26 @@ final class ArtioRfqInboundTranslator {
                 return null;
             }
             String participant = translator.participant(sessionId);
+            String idProblem = RfqIds.clientIdRefusal(statusReqId, "QuoteStatusReqID (649)");
+            if (idProblem != null) {
+                rejectCallback.rejectQuoteStatusRequest(statusReqId, nonEmpty(named), RfqStatusRefusals.REJECTED,
+                        idProblem);
+                return null;
+            }
             if (!resolveNamed(named, participant, statusReqId, rejectCallback)) {
                 return null;
             }
-            RfqIds ids = translator.rfqIds();
+            // ADR 065: the engine gives the reference its answers echo, its context records naming the
+            // QuoteStatusReqID and the QuoteID named as sent, which an answer that finds nothing echoes; the
+            // engine finds a dealer's own QuoteID when no venue id is named.
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(10)
                     .sessionId(sessionId)
-                    .dealerId(translator.rfqRole(sessionId).mayQuote() ? dealerId : 0)
-                    .participantId(ids.participantId(participant))
+                    .clientId(statusReqId)
+                    .quoteClientId(named)
                     .instrumentId(instrumentId)
                     .rfqId(namedRfqId)
-                    .quoteId(namedQuoteId)
-                    .requestRef(ids.registerStatusRequest(statusReqId, named));
+                    .quoteId(namedQuoteId);
             RfqIds.RfqList list = namedList;
             if (namedRfqId != 0L && list != null) {
                 // The engine matches the lines by their ids: what a disconnect ended is kept by line.
@@ -204,8 +208,9 @@ final class ArtioRfqInboundTranslator {
         return instrumentId;
     }
 
-    /// What a QuoteStatusRequest's QuoteID names, into [#namedQuoteId], [#namedRfqId] and [#namedList]: the
-    /// dealer's own quote, a quote the requester was shown, an RFQ's id, or (T-0355) a list's id.
+    /// What a QuoteStatusRequest's QuoteID names, into [#namedQuoteId], [#namedRfqId] and [#namedList]: a
+    /// quote the requester was shown, an RFQ's id, (T-0355) a list's id, or, with none of them, the dealer's
+    /// own quote, which the engine finds.
     ///
     /// @return `false` when the request was refused
     private boolean resolveNamed(final String named, final String participant, final String statusReqId,
@@ -216,39 +221,43 @@ final class ArtioRfqInboundTranslator {
         if (named.isEmpty()) {
             return true;
         }
+        // ADR 065: the command carries the id as sent (the engine journals it for the echo), so it must fit.
+        String idProblem = RfqIds.clientIdRefusal(named, "QuoteID (117)");
+        if (idProblem != null) {
+            rejectCallback.rejectQuoteStatusRequest(statusReqId, named, "Unknown QuoteID: " + named);
+            return false;
+        }
         RfqIds ids = translator.rfqIds();
-        RfqIds.Quote own = ids.dealerQuote(participant, named);
-        RfqIds.Quote quote = own != null ? own : ids.venueQuote(named);
-        if (quote != null) {
-            namedQuoteId = quote.quoteId();
+        long venueQuote = RfqIds.parse(RfqIds.QUOTE_PREFIX, named);
+        if (ids.dealerQuote(participant, named) == null && venueQuote > 0) {
+            namedQuoteId = venueQuote;
             return true;
         }
-        RfqIds.Rfq rfq = ids.dealerRfq(named);
-        if (rfq != null) {
-            namedRfqId = rfq.rfqId();
+        long rfqId = RfqIds.parse(RfqIds.RFQ_PREFIX, named);
+        if (ids.dealerQuote(participant, named) == null && rfqId > 0) {
+            namedRfqId = rfqId;
             return true;
         }
         // T-0355: a list's id narrows the answer to its lines (the engine matches them).
-        RfqIds.RfqList list = ids.dealerList(named);
+        RfqIds.RfqList list = ids.dealerQuote(participant, named) == null ? ids.dealerList(named) : null;
         if (list != null) {
             namedRfqId = list.listId();
             namedList = list;
             return true;
         }
-        rejectCallback.rejectQuoteStatusRequest(statusReqId, named, "Unknown QuoteID: " + named);
-        return false;
+        // ADR 065 (section 4): the dealer's own QuoteID, which the engine finds (even one sent just before).
+        return true;
     }
 
     /// T-0355 (Feature 011 design "Lists"): a dealer's pass naming a list by its id, the lines passed
     /// on named by their instruments in NoRelatedSym: one DEALER_PASS command carrying every line
     /// named, or, if any instrument is on no line of the list, a refusal passing none.
     private @Nullable RfqCommand passOfList(final RfqIds.RfqList list, final QuoteRequestRejectAcceptor a,
-                                            final int sessionId, final int dealerId, final String quoteReqId,
+                                            final int sessionId, final String quoteReqId,
                                             final ArtioFixTranslator.RejectionCallback rejectCallback) {
         MutableRfqCommand cmd = new MutableRfqCommand();
         cmd.commandType(6)
-                .sessionId(dealerId)
-                .participantId(translator.rfqIds().participantId(translator.participant(sessionId)))
+                .sessionId(sessionId)
                 .rfqId(list.listId());
         for (int i = 0; i < a.entries; i++) {
             RfqIds.Rfq line = translator.rfqLists().lineOf(list, a.entry(i));

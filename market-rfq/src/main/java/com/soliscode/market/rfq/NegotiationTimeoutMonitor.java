@@ -4,98 +4,52 @@
  */
 package com.soliscode.market.rfq;
 
-import java.util.PriorityQueue;
-
-import com.soliscode.market.api.VenueClock;
-
-/// Arms a per-RFQ timer on entering `NEGOTIATING` state.
+/// The venue's reply window for a counter (Feature 011 Rule NEG item 6, T-0357): how long the countered
+/// dealer has to answer.
 ///
-/// When the timer fires it submits a synthetic `NEGOTIATION_TIMEOUT` command via
-/// `RfqTimerCommandPublisher`, carrying the countered quote's id. T-0357 (Feature 011 design
-/// "Counters"): the counter on that quote, if still outstanding, ends and the quote stands; the RFQ
-/// stays open. The reply window is `negotiation-timeout-seconds`, else the RFQ's selection timeout.
+/// ADR 065 (T-0310): the deadline is a function of logged values, the counter's logged time (`nowMs`) and
+/// the timeout; the monitor reads no clock and arms nothing: the RFQ holds the deadline with its countered
+/// quote, and the engine arms it (none while a start replays).
 ///
-/// Thread safety: called from the RFQ timer thread only.
+/// Thread safety: called from the RFQ consumer thread only.
 public class NegotiationTimeoutMonitor {
 
-    /// The venue clock (T-0218).
-    private final VenueClock clock;
+    private long negotiationTimeoutMs;
 
-    private final RfqTimerCommandPublisher timerPublisher;
-    private final long negotiationTimeoutMs;
-    private final PriorityQueue<TimeoutEntry> timeoutQueue;
-
-    /// Creates a monitor with the given timeout.
+    /// Creates the monitor.
     ///
-    /// @param timerPublisherArg publisher for synthetic timer commands
-    /// @param negotiationTimeoutSeconds timeout in seconds (0 disables)
-    public NegotiationTimeoutMonitor(final RfqTimerCommandPublisher timerPublisherArg,
-                                     final int negotiationTimeoutSeconds) {
-        this(timerPublisherArg, negotiationTimeoutSeconds, VenueClock.SYSTEM);
+    /// @param negotiationTimeoutSeconds the reply window, seconds (0: the RFQ's selection timeout)
+    public NegotiationTimeoutMonitor(final int negotiationTimeoutSeconds) {
+        setTimeoutSeconds(negotiationTimeoutSeconds);
     }
 
-    /// As the constructor without a clock, on the given venue clock (T-0218).
+    /// ADR 065: sets the reply window for the run (the start command's).
     ///
-    /// @param timerPublisherArg see the constructor without a clock
-    /// @param negotiationTimeoutSeconds see the constructor without a clock
-    /// @param clockArg the venue clock
-    public NegotiationTimeoutMonitor(final RfqTimerCommandPublisher timerPublisherArg,
-                                     final int negotiationTimeoutSeconds,
-                                     final VenueClock clockArg) {
-        this.timerPublisher = timerPublisherArg;
-        this.negotiationTimeoutMs = (long) negotiationTimeoutSeconds * 1000;
-        this.timeoutQueue = new PriorityQueue<>();
-        this.clock = clockArg;
+    /// @param seconds the reply window, seconds
+    public void setTimeoutSeconds(final int seconds) {
+        this.negotiationTimeoutMs = Math.max(0, seconds) * 1000L;
     }
 
-    /// Returns whether negotiation timeout is enabled.
+    /// Whether the venue sets a reply window of its own.
     ///
-    /// @return `true` if timeout is positive
+    /// @return `true` when it is above 0
     public boolean isEnabled() {
         return negotiationTimeoutMs > 0;
     }
 
-    /// Arms a negotiation timeout for the given RFQ. Called on entering NEGOTIATING.
-    ///
-    /// @param rfqId the RFQ identifier
-    public void arm(final long rfqId) {
-        arm(rfqId, 0L, negotiationTimeoutMs);
-    }
-
-    /// T-0357: the venue's own reply window, in milliseconds; 0 when it falls back to the selection
-    /// timeout.
+    /// The reply window, milliseconds; 0 when none.
     ///
     /// @return the timeout
     public long timeoutMs() {
         return negotiationTimeoutMs;
     }
 
-    /// T-0357: arms a counter's reply window of `timeoutMs` on the countered quote.
+    /// The deadline of a reply window armed at `nowMs` for `timeoutMs`; 0 when `timeoutMs` arms none.
     ///
-    /// @param rfqId the RFQ identifier
-    /// @param quoteId the countered quote, which the timer's command carries
-    /// @param timeoutMs the reply window; 0 or less arms none
-    public void arm(final long rfqId, final long quoteId, final long timeoutMs) {
-        if (timeoutMs <= 0) {
-            return;
-        }
-        long deadline = clock.millis() + timeoutMs;
-        timeoutQueue.add(new TimeoutEntry(deadline, rfqId));
-        timerPublisher.scheduleNegotiationTimeout(rfqId, deadline, quoteId);
-    }
-
-    /// Cancels a pending negotiation timeout (RFQ reached terminal state).
-    ///
-    /// @param rfqId the RFQ identifier
-    public void cancel(final long rfqId) {
-        timeoutQueue.removeIf(e -> e.rfqId() == rfqId);
-    }
-
-    private record TimeoutEntry(long deadlineMs, long rfqId)
-            implements Comparable<TimeoutEntry> {
-        @Override
-        public int compareTo(final TimeoutEntry o) {
-            return Long.compare(deadlineMs, o.deadlineMs);
-        }
+    /// @param nowMs the counter's logged time, epoch ms
+    /// @param timeoutMs the timeout, ms
+    /// @return the deadline, or 0
+    public static long deadline(final long nowMs, final long timeoutMs) {
+        return timeoutMs > 0 ? nowMs + timeoutMs : 0L;
     }
 }

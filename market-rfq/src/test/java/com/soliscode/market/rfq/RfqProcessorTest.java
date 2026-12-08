@@ -305,7 +305,7 @@ class RfqProcessorTest {
         processor.closeWindow(publisher);
         publisher.events().clear();
 
-        processor.onSelectionTimeout(publisher);
+        processor.onSelectionTimeout(processor.selectionGeneration(), 0L, publisher);
 
         assertThat(processor.state()).isEqualTo(RfqSessionState.EXPIRED);
         assertThat(publisher.eventsByMethod("RfqEnded"))
@@ -331,12 +331,12 @@ class RfqProcessorTest {
         counter.bidPrice = 9950L;
         counter.askPrice = 10050L;
         counter.quantity = QUANTITY;
-        processor.onCounter(counter, publisher, true);
+        processor.onCounter(counter, counter.requestRef, publisher, true, 0L);
         assertThat(processor.state()).isEqualTo(RfqSessionState.NEGOTIATING);
         publisher.events().clear();
 
         // T-0357 (Rule NEG item 6): the counter ends, the quote stands, the RFQ is presented again.
-        processor.onNegotiationTimeout(QUOTE_ID_A, publisher);
+        processor.onNegotiationTimeout(QUOTE_ID_A, 0L, publisher);
 
         assertThat(processor.state()).isEqualTo(RfqSessionState.QUOTES_PRESENTED);
         assertThat(publisher.eventsByMethod("RfqEnded")).isEmpty();

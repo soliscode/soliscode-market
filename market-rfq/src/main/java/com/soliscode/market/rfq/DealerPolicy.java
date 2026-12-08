@@ -4,9 +4,12 @@
  */
 package com.soliscode.market.rfq;
 
+import org.jspecify.annotations.Nullable;
+
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqQuoteLife;
+import com.soliscode.market.api.RfqWindowType;
 
 /// T-0311 (RQ-11, Feature 011 design "Dealer selection"): what the engine needs to know of firms when
 /// an RFQ opens, to decide which dealers it may invite: the firm behind each dealer, which firms are
@@ -152,5 +155,38 @@ public interface DealerPolicy {
     /// @return the quote life an RFQ opening on it keeps for its life
     default RfqQuoteLife quoteLife(final int instrumentId) {
         return RfqQuoteLife.PAST_CLOSE;
+    }
+
+    /// ADR 065 (T-0310): the instrument's quote window type, as the entry's terms give it; `null` to leave
+    /// the window to the window manager's own strategy (a processor driven without terms).
+    ///
+    /// @param instrumentId the instrument
+    /// @return the window type, or `null`
+    default @Nullable RfqWindowType windowType(final int instrumentId) {
+        return null;
+    }
+
+    /// ADR 065: the instrument's quote window duration, milliseconds.
+    ///
+    /// @param instrumentId the instrument
+    /// @return the duration
+    default long windowDurationMs(final int instrumentId) {
+        return 0L;
+    }
+
+    /// ADR 065: the quotes a MIN_DEALER window waits for.
+    ///
+    /// @param instrumentId the instrument
+    /// @return the number of quotes
+    default int windowMinDealers(final int instrumentId) {
+        return 1;
+    }
+
+    /// ADR 065: whether the instrument's quotes are presented SEALED.
+    ///
+    /// @param instrumentId the instrument
+    /// @return `true` for SEALED
+    default boolean sealedPresentation(final int instrumentId) {
+        return false;
     }
 }

@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturedEvent;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingRfqEventPublisher;
@@ -27,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// the side the requester trades; nothing executes at price 0; and the RFQ's end reaches every
 /// party with a FIX 4.4 code.
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqMessagesTest {
 
     private static final int REQUESTER = 1;
@@ -37,7 +39,7 @@ class RfqMessagesTest {
 
     private CapturingRfqEventPublisher publisher;
     private RfqProcessorPool pool;
-    private RfqEngine engine;
+    private TestRfqEngine engine;
 
     @BeforeEach
     void setUp() {
@@ -47,7 +49,7 @@ class RfqMessagesTest {
                 Map.of(INSTRUMENT, new int[] {DEALER, OTHER_DEALER}, NO_DEALERS, new int[0]),
                 new int[] {DEALER, OTHER_DEALER});
         RfqTradeReporter tradeReporter = RfqTradeReporter.none();
-        engine = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        engine = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(60), new BestPriceStrategy(),
                 dealerRouter, tradeReporter, null, new RfqTimerCommandPublisher(new NoopTransport()),
                 new QuoteTypeEnforcer(false, 1), 4, false, false, 0, 0, 0, 0, 60L);

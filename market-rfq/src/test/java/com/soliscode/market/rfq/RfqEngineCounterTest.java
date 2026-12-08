@@ -13,6 +13,7 @@ import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqBestExecutionView;
@@ -36,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// reply window pass. Checked on the events the engine journals: who is told what, with which prices,
 /// sides and references, and how the RFQ's state and timers follow.
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqEngineCounterTest {
 
     private static final int REQUESTER = 1;
@@ -66,17 +68,17 @@ class RfqEngineCounterTest {
     private final RfqProcessorPool pool = new RfqProcessorPool(POOL, 8, new QuoteTypeEnforcer(false, 1));
     private final CapturingTransport timers = new CapturingTransport();
     private final RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(timers);
-    private RfqEngine engine = engine(true, 0, 0);
+    private TestRfqEngine engine = engine(true, 0, 0);
 
-    private RfqEngine engine(final boolean allowNegotiation, final int selectionSeconds, final int replySeconds) {
+    private TestRfqEngine engine(final boolean allowNegotiation, final int selectionSeconds, final int replySeconds) {
         return engine(allowNegotiation, selectionSeconds, replySeconds,
                 new TimerWindowStrategy(WINDOW_SECONDS, null, clock));
     }
 
-    private RfqEngine engine(final boolean allowNegotiation, final int selectionSeconds, final int replySeconds,
+    private TestRfqEngine engine(final boolean allowNegotiation, final int selectionSeconds, final int replySeconds,
                              final QuoteWindowStrategy window) {
         int[] every = {D2, D3, D5};
-        return new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        return new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, window, new BestPriceStrategy(),
                 new DealerRouter(Map.of(INSTRUMENT, every, INSTRUMENT_2, every), every), RfqTradeReporter.none(),
                 null, timerPublisher,
@@ -220,7 +222,7 @@ class RfqEngineCounterTest {
     @DisplayName("a counter on a buy goes to the countered dealer alone with its price side and size")
     void aCounterOnABuyGoesToTheCounteredDealerAloneWithItsPriceSideAndSize() {
         buyWithTwoQuotes(1L);
-        journal.all().clear();
+        journal.skipSeen();
 
         counter(1L, 1L, 0L, 100L);
 
@@ -459,7 +461,7 @@ class RfqEngineCounterTest {
     void aReQuoteReplacesTheCounteredQuoteAndIsShownWithTheCountersReference() {
         buyWithTwoQuotes(1L);
         counter(1L, 1L, 0L, 100L);
-        journal.all().clear();
+        journal.skipSeen();
 
         quote(1L, D2, 3L, 0L, 100L + 1, RfqProcessor.QUOTE_TYPE_COUNTER);
 

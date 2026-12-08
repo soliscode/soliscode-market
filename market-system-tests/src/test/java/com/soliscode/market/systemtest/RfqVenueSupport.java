@@ -12,7 +12,6 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 
@@ -271,15 +270,6 @@ abstract class RfqVenueSupport {
             assertThat(System.nanoTime()).as("%s's session is held offline", compId).isLessThan(deadline);
             LockSupport.parkNanos(10_000_000L);
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    static int dealerIdOf(final String compId) {
-        Integer id = ((Map<String, Integer>) venue.getBean("dealerIdMap", Map.class)).get(compId);
-        if (id == null) {
-            throw new IllegalStateException("no dealer id for " + compId);
-        }
-        return id;
     }
 
     /// The first QuoteStatusReport or QuoteRequestReject naming `quoteReqId`.

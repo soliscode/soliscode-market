@@ -6,11 +6,13 @@ package com.soliscode.market.rfq;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqRiskCheck;
 
 /// T-0308 (Rule RK-7): what an AUTO_BEST search of [RfqProcessor] found besides the quote it chose:
 /// whether any quote was tradeable, the requester's refusal to report, and whether a dealer's risk
-/// refused a trade. One per processor, reused by each search; it allocates nothing.
+/// refused a trade. One per processor, reused by each search; it allocates nothing. ADR 065 (T-0310): the
+/// search runs across the risk answers of its candidates, one check pending at a time.
 final class AutoBestSearch {
 
     private boolean foundTradeable;
@@ -22,7 +24,7 @@ final class AutoBestSearch {
     void start() {
         foundTradeable = false;
         requesterRefusal = null;
-        requesterVerdict = RfqRiskCheck.PASS;
+        requesterVerdict = RfqCommand.RISK_PASS;
         dealerRefused = false;
     }
 
@@ -34,16 +36,23 @@ final class AutoBestSearch {
     /// The requester's risk refused a trade: a kill switch or suspension is reported before a limit,
     /// otherwise the first refusal.
     ///
-    /// @param verdict [RfqRiskCheck#REQUESTER_BLOCKED] or [RfqRiskCheck#REQUESTER_LIMIT]
-    /// @param check the risk check that refused, for its text
+    /// @param verdict [RfqCommand#RISK_REQUESTER_BLOCKED] or [RfqCommand#RISK_REQUESTER_LIMIT]
+    /// @param text the refusal's text
     /// @return `true` when the search stops: the requester is blocked
-    boolean requesterRefused(final int verdict, final RfqRiskCheck check) {
-        if (requesterRefusal == null || (verdict == RfqRiskCheck.REQUESTER_BLOCKED
-                && requesterVerdict != RfqRiskCheck.REQUESTER_BLOCKED)) {
-            requesterRefusal = check.refusal();
+    boolean requesterRefused(final int verdict, final String text) {
+        if (requesterRefusal == null || (verdict == RfqCommand.RISK_REQUESTER_BLOCKED
+                && requesterVerdict != RfqCommand.RISK_REQUESTER_BLOCKED)) {
+            requesterRefusal = text;
             requesterVerdict = verdict;
         }
-        return verdict == RfqRiskCheck.REQUESTER_BLOCKED;
+        return requesterBlocked();
+    }
+
+    /// Whether the requester was found blocked: the search stops.
+    ///
+    /// @return `true` when it was
+    boolean requesterBlocked() {
+        return requesterVerdict == RfqCommand.RISK_REQUESTER_BLOCKED;
     }
 
     /// A dealer's risk refused a trade.

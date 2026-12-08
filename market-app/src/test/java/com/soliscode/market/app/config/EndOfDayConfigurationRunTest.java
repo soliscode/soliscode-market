@@ -26,6 +26,7 @@ import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig.Sc
 import com.soliscode.market.eod.EodController;
 import com.soliscode.market.rfq.RfqEngine;
 import com.soliscode.market.session.DailyVolumeStore;
+import com.soliscode.market.session.RfqCommandOutbox;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -57,8 +58,8 @@ class EndOfDayConfigurationRunTest {
         if (rfqEngine) {
             beans.addBean("rfqEngine", mock(RfqEngine.class));
         }
-        ObjectProvider<Transport<RfqCommand, RfqEvent>> rfqTransport = mock(ObjectProvider.class);
-        when(rfqTransport.getIfAvailable()).thenReturn(rfq);
+        ObjectProvider<RfqCommandOutbox> rfqTransport = mock(ObjectProvider.class);
+        when(rfqTransport.getIfAvailable()).thenReturn(new RfqCommandOutbox(rfq));
         ShardDays days = new ShardDays(1);
         FakeShards shards = new FakeShards(days);
         return new EndOfDayConfiguration().endOfDayRun(shards, new DailyVolumeStore(),

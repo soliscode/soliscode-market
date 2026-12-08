@@ -4,6 +4,7 @@
  */
 package com.soliscode.market.app;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -16,6 +17,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.core.env.Environment;
 
 import com.soliscode.market.api.RfqDealerFeedback;
@@ -52,6 +54,9 @@ public final class RfqSettingsValidator {
     static final String RESTART_OPEN_RFQS = "market.rfq.restart.open-rfqs";
     /// T-0361: the shortest window an ExpireTime may give (Rule W-1).
     static final String MIN_TIMER_KEY = "market.rfq.quote-window.min-timer-seconds";
+
+    /// ADR 065 (T-0310, section 6): how long the engine waits for the gateway's answer to a risk check.
+    static final String RISK_ANSWER_TIMEOUT = "market.rfq.risk.answer-timeout";
 
     /// T-0309: the quotes an RFQ's best-execution record lists.
     static final String BEST_EXECUTION_MAX_QUOTES = "market.rfq.best-execution.max-quotes";
@@ -154,6 +159,7 @@ public final class RfqSettingsValidator {
             long effectiveMax = maxTimer > 0 ? maxTimer : RfqConfiguration.DEFAULT_MAX_TIMER_SECONDS;
             checkWindowMinimum(effectiveMax, errors);
             RfqListConfig.validateLists(environment, effectiveMax, errors, warnings);
+            checkRiskAnswerTimeout(environment, errors);
         }
         warnPerInstrument(autoBest, warnings);
         warnUnboundedCounters(warnings);
@@ -180,6 +186,26 @@ public final class RfqSettingsValidator {
         if (min > 0 && listWindow > 0 && listWindow < min) {
             errors.add(RfqListConfig.QUOTE_WINDOW_KEY + "=" + listWindow + " must be at least " + MIN_TIMER_KEY
                     + " (" + min + ")");
+        }
+    }
+
+    /// ADR 065 (T-0310, section 6): the risk answer timeout is a duration of more than 0; a value that is not
+    /// a duration is refused.
+    ///
+    /// @param env the environment
+    /// @param errors the start-up errors, added to
+    static void checkRiskAnswerTimeout(final Environment env, final List<String> errors) {
+        String value = env.getProperty(RISK_ANSWER_TIMEOUT);
+        if (value == null) {
+            return;
+        }
+        try {
+            Duration timeout = DurationStyle.detectAndParse(value.trim());
+            if (timeout.isNegative() || timeout.isZero()) {
+                errors.add(RISK_ANSWER_TIMEOUT + "=" + value + " must be more than 0");
+            }
+        } catch (final IllegalArgumentException e) {
+            errors.add(RISK_ANSWER_TIMEOUT + "=" + value + " is not a duration");
         }
     }
 
@@ -507,16 +533,21 @@ public final class RfqSettingsValidator {
                 ? inst.rfq().quoteWindowType() : venueWindowType();
     }
 
-    /// ADR 048 (T-0306): what a restart does with an open RFQ. `END` is built; `REBUILD` waits for #310.
+    /// ADR 048 (T-0306), ADR 065 (T-0310): what a restart does with an open RFQ. `END` and `REBUILD` are
+    /// built; `REBUILD` needs the RFQ command log, so it is refused without persistence (Topology A, where
+    /// nothing of RFQ survives a restart).
     private void checkRestartOpenRfqs(final List<String> errors) {
         String value = environment != null
                 ? environment.getProperty(RESTART_OPEN_RFQS, "END").trim() : "END";
         if ("REBUILD".equalsIgnoreCase(value)) {
-            errors.add(RESTART_OPEN_RFQS + "=REBUILD is not built: an RFQ open at a restart is ended (END) until "
-                    + "RQ-10 (#310) rebuilds it from the RFQ command log");
+            boolean persistence = environment != null
+                    && Boolean.parseBoolean(environment.getProperty("market.persistence.enabled", "false"));
+            if (!persistence) {
+                errors.add(RESTART_OPEN_RFQS + "=REBUILD needs the RFQ command log: without persistence "
+                        + "(Topology A) nothing of RFQ survives a restart; use END");
+            }
         } else if (!"END".equalsIgnoreCase(value)) {
-            errors.add(RESTART_OPEN_RFQS + "=" + value + " is not a choice: use END (the default) or REBUILD "
-                    + "(not built until #310)");
+            errors.add(RESTART_OPEN_RFQS + "=" + value + " is not a choice: use END (the default) or REBUILD");
         }
     }
 

@@ -4,9 +4,10 @@
  */
 package com.soliscode.market.api;
 
-/// T-0308 (Feature 011 Rule RK, RQ-8): the risk check the RFQ engine makes on both sides of a trade,
-/// immediately before it executes. The engine (`market-rfq`) calls it; the session layer
-/// (`market-session`) implements it with the limits, stores and kill switch that orders meet.
+/// T-0308 (Feature 011 Rule RK, RQ-8): the risk check of both sides of an RFQ trade, and the verdicts'
+/// codes and texts. ADR 065 (T-0310, section 6): the engine no longer calls it; it asks the requester's
+/// gateway (`RISK_CHECK`), whose `RfqPreTradeRisk` (`market-session`) checks both legs and answers with
+/// these codes. The engine's tests still play the gateway with it.
 ///
 /// The engine knows a requester by its session id and a dealer by its dealer id; the implementation
 /// finds their firms.

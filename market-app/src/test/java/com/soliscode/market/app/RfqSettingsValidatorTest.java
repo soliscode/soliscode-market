@@ -126,6 +126,25 @@ class RfqSettingsValidatorTest {
     }
 
     @Test
+    @DisplayName("the risk answer timeout is a duration of more than zero")
+    void theRiskAnswerTimeoutIsADurationOfMoreThanZero() {
+        keys.put(RfqSettingsValidator.RISK_ANSWER_TIMEOUT, "500ms");
+        run();
+        assertThat(errors).isEmpty();
+
+        keys.put(RfqSettingsValidator.RISK_ANSWER_TIMEOUT, "0s");
+        run();
+        assertThat(errors).singleElement()
+                .isEqualTo("market.rfq.risk.answer-timeout=0s must be more than 0");
+
+        errors.clear();
+        keys.put(RfqSettingsValidator.RISK_ANSWER_TIMEOUT, "soon");
+        run();
+        assertThat(errors).singleElement()
+                .isEqualTo("market.rfq.risk.answer-timeout=soon is not a duration");
+    }
+
+    @Test
     @DisplayName("negotiation with neither a reply window nor a selection timeout warns")
     void negotiationWithNeitherAReplyWindowNorASelectionTimeoutWarns() {
         negotiation = true;
@@ -180,11 +199,11 @@ class RfqSettingsValidatorTest {
         assertThat(errors).isEmpty();
     }
 
-    /// ADR 048 (T-0306): `restart.open-rfqs` END (the default) starts; REBUILD is refused until #310, and
-    /// any other value is refused.
+    /// ADR 048 (T-0306), ADR 065 (T-0310): `restart.open-rfqs` END (the default) starts; REBUILD starts with
+    /// persistence and is refused without it (Topology A); any other value is refused.
     @Test
-    @DisplayName("restart open rfqs end starts rebuild and others are refused")
-    void restartOpenRfqsEndStartsRebuildAndOthersAreRefused() {
+    @DisplayName("restart open rfqs end starts rebuild needs persistence and others are refused")
+    void restartOpenRfqsEndStartsRebuildNeedsPersistenceAndOthersAreRefused() {
         run();
         keys.put("market.rfq.restart.open-rfqs", "END");
         run();
@@ -193,7 +212,12 @@ class RfqSettingsValidatorTest {
         keys.put("market.rfq.restart.open-rfqs", "REBUILD");
         run();
         assertThat(errors).singleElement().asString()
-                .startsWith("market.rfq.restart.open-rfqs=REBUILD is not built").contains("#310");
+                .startsWith("market.rfq.restart.open-rfqs=REBUILD needs the RFQ command log");
+
+        errors.clear();
+        keys.put("market.persistence.enabled", "true");
+        run();
+        assertThat(errors).isEmpty();
 
         errors.clear();
         keys.put("market.rfq.restart.open-rfqs", "KEEP");

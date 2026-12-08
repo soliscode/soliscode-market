@@ -235,7 +235,8 @@ class RfqProcessorBestExecutionTest {
         assertThat(r.quantity()).isEqualTo(QTY);
         assertThat(r.quoteType()).isEqualTo(1);
         assertThat(r.selectionStrategy()).isEqualTo("BEST_PRICE");
-        assertThat(r.venueStartTimeMs()).isEqualTo(START - 1_000L);
+        // ADR 065: the run starts at its start command (RfqRestartTest); this run logged none.
+        assertThat(r.venueStartTimeMs()).isZero();
         assertThat(r.dealersAsked()).isEqualTo(3);
         assertThat(r.firmsAsked()).isEqualTo(2);
         assertThat(r.dealersQuoting()).isEqualTo(2);

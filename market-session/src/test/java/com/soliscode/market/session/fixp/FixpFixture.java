@@ -11,7 +11,6 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
@@ -99,7 +98,7 @@ final class FixpFixture implements AutoCloseable {
     private FixpFixture(final FixpSettings settings, final FixpStores stores, final boolean recovered,
             final Function<List<FixpSession>, @Nullable FixpOrderEntry> orderEntryArg,
             final FixpApplicationHandler handler) {
-        gates = new LogonGates(recovered, pendingCancelAll, Map.of());
+        gates = new LogonGates(recovered, pendingCancelAll);
         PasswordAuthenticator passwords = new PasswordAuthenticator();
         passwords.register(SECURE, PASSWORD);
         List<FixpSession> sessions = List.of(FixpSession.open(info(CLIENT), stores, clock),

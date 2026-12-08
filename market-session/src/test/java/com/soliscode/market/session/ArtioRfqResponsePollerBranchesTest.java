@@ -70,6 +70,7 @@ class ArtioRfqResponsePollerBranchesTest {
     }
 
     private final RfqIds ids = new RfqIds(8);
+    private final RfqIdsSeed seed = new RfqIdsSeed(ids);
 
     private ArtioRfqResponsePoller poller(final QueueRfqEventReader queue, final Map<Integer, Session> sessions) {
         ArtioRfqResponsePoller p = new ArtioRfqResponsePoller(queue, sessions, new SessionRegistry(),
@@ -106,10 +107,10 @@ class ArtioRfqResponsePollerBranchesTest {
     @DisplayName("a refused response names the hit's QuoteRespID, else the RFQ's QuoteReqID, and the RFQ's side")
     void aRefusedResponseNamesTheHitOrTheRfqAndItsSide() {
         ArtioRfqResponsePoller p = poller(new QueueRfqEventReader(), Map.of());
-        long rfqId = ids.openRfq(REQUESTER, "MY-QR", 1, 1, "CLIENT");
+        long rfqId = seed.openRfq(REQUESTER, "MY-QR", 1, 1, "CLIENT");
 
         Ev hit = event(RfqEvent.RESPONSE_REJECTED, REQUESTER, rfqId);
-        hit.requestRef = ids.registerResponse("HIT-1");
+        hit.requestRef = seed.response("HIT-1");
         hit.text = "Quote not found";
         assertThat(fix(p.buildResponseRejected(hit))).contains("|11=HIT-1|", "|693=HIT-1|", "|54=1|",
                 "|58=Quote not found|", "|150=8|", "|39=8|");
@@ -131,7 +132,7 @@ class ArtioRfqResponsePollerBranchesTest {
     @DisplayName("an invitation carries side size QuoteType and ExpireTime only where the RFQ has them")
     void anInvitationCarriesItsOptionalFieldsOnlyWhereTheRfqHasThem() {
         ArtioRfqResponsePoller p = poller(new QueueRfqEventReader(), Map.of());
-        long rfqId = ids.openRfq(REQUESTER, "MY-QR", 1);
+        long rfqId = seed.openRfq(REQUESTER, "MY-QR", 1);
 
         Ev full = event(RfqEvent.INVITATION, DEALER, rfqId);
         full.side = 1;
@@ -158,7 +159,7 @@ class ArtioRfqResponsePollerBranchesTest {
         Map<Integer, Session> sessions = new HashMap<>();
         sessions.put(DEALER, dealer);
         ArtioRfqResponsePoller p = poller(queue, sessions);
-        long rfqId = ids.openRfq(REQUESTER, "MY-QR", 1);
+        long rfqId = seed.openRfq(REQUESTER, "MY-QR", 1);
         for (int i = 0; i < 2; i++) {
             Ev away = event(RfqEvent.INVITATION, 77, rfqId);
             away.groupIndex = i;
@@ -184,7 +185,7 @@ class ArtioRfqResponsePollerBranchesTest {
         when(dealer.trySend(any(Encoder.class))).thenThrow(new IllegalStateException("closed"))
                 .thenReturn(100L);
         ArtioRfqResponsePoller p = poller(queue, Map.of(DEALER, dealer));
-        long rfqId = ids.openRfq(REQUESTER, "MY-QR", 1);
+        long rfqId = seed.openRfq(REQUESTER, "MY-QR", 1);
         for (int i = 0; i < 2; i++) {
             Ev line = event(RfqEvent.INVITATION, DEALER, rfqId);
             line.groupIndex = i;
@@ -215,7 +216,7 @@ class ArtioRfqResponsePollerBranchesTest {
                 throw new IllegalStateException("listener down");
             }
         });
-        long rfqId = ids.openRfq(REQUESTER, "MY-QR", 1);
+        long rfqId = seed.openRfq(REQUESTER, "MY-QR", 1);
         queue.offer(event(RfqEvent.ENDED_RECORD, REQUESTER, rfqId));
         queue.offer(event(RfqEvent.QUOTE_STATUS, 77, rfqId));
         queue.offer(event(RfqEvent.QUOTE_STATUS, REQUESTER, rfqId));
@@ -238,7 +239,7 @@ class ArtioRfqResponsePollerBranchesTest {
         Map<Integer, Session> sessions = new ConcurrentHashMap<>();
         sessions.put(DEALER, dealer);
         ArtioRfqResponsePoller p = poller(queue, sessions);
-        long rfqId = ids.openRfq(REQUESTER, "MY-QR", 1);
+        long rfqId = seed.openRfq(REQUESTER, "MY-QR", 1);
         queue.offer(event(RfqEvent.INVITATION, DEALER, rfqId));
         queue.offer(event(RfqEvent.TRADE_EXECUTED, REQUESTER, rfqId));
         p.start();

@@ -4,7 +4,6 @@
  */
 package com.soliscode.market.session;
 
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
@@ -48,7 +47,6 @@ public final class LogonGates {
     }
 
     private final PendingCancelAllRegistry pendingCancelAllRegistry;
-    private final Map<String, Integer> dealerCompIdToId;
     private final AtomicBoolean recoveryComplete;
     private volatile boolean quiescenceWaiting;
     private volatile BooleanSupplier overdueExpiryPending = () -> false;
@@ -58,12 +56,9 @@ public final class LogonGates {
     ///
     /// @param recoveredArg whether the venue starts recovered (an in-process matching transport, and no persistence)
     /// @param pendingCancelAllRegistryArg the cancel-all of each session's last disconnect
-    /// @param dealerCompIdToIdArg the dealers' ids by their CompIDs
-    public LogonGates(final boolean recoveredArg, final PendingCancelAllRegistry pendingCancelAllRegistryArg,
-                      final Map<String, Integer> dealerCompIdToIdArg) {
+    public LogonGates(final boolean recoveredArg, final PendingCancelAllRegistry pendingCancelAllRegistryArg) {
         this.recoveryComplete = new AtomicBoolean(recoveredArg);
         this.pendingCancelAllRegistry = pendingCancelAllRegistryArg;
-        this.dealerCompIdToId = dealerCompIdToIdArg;
     }
 
     /// Returns why a session's logon is refused, or `null` when it is admitted. The gates are
@@ -85,8 +80,7 @@ public final class LogonGates {
         if (pendingCancelAllRegistry.contains(senderCompId, targetCompId)) {
             return Cause.CANCEL_ALL_PENDING;
         }
-        Integer dealerId = dealerCompIdToId.get(targetCompId);
-        if (dealerId != null && rfqLogonGate.isPending(dealerId)) {
+        if (rfqLogonGate.isPending(targetCompId)) {
             return Cause.RFQ_WITHDRAWING;
         }
         return null;

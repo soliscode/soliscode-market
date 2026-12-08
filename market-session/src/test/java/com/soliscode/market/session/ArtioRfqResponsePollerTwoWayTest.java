@@ -66,6 +66,7 @@ class ArtioRfqResponsePollerTwoWayTest {
     }
 
     private final RfqIds ids = new RfqIds(4);
+    private final RfqIdsSeed seed = new RfqIdsSeed(ids);
     private final ArtioRfqResponsePoller poller = poller();
 
     private ArtioRfqResponsePoller poller() {
@@ -93,7 +94,7 @@ class ArtioRfqResponsePollerTwoWayTest {
     @Test
     @DisplayName("an invitation hiding the size has no OrderQty, and one showing it has")
     void anInvitationHidingTheSizeHasNoOrderQty() {
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
 
         String hidden = fix(poller.buildInvitation(invitation(rfqId, RfqEvent.INVITATION_SIZE_HIDDEN)));
         String shown = fix(poller.buildInvitation(invitation(rfqId, 0)));
@@ -105,8 +106,8 @@ class ArtioRfqResponsePollerTwoWayTest {
     @Test
     @DisplayName("a whole-list invitation leaves OrderQty out of the lines hiding the size only")
     void aWholeListInvitationLeavesOrderQtyOutOfTheLinesHidingTheSize() {
-        long hiddenLine = ids.openRfq(42, "L-1", 1);
-        long shownLine = ids.openRfq(42, "L-2", 1);
+        long hiddenLine = seed.openRfq(42, "L-1", 1);
+        long shownLine = seed.openRfq(42, "L-2", 1);
         Event first = invitation(hiddenLine, RfqEvent.INVITATION_SIZE_HIDDEN);
         first.quantity = 70L;
         first.groupSize = 2;
@@ -122,8 +123,8 @@ class ArtioRfqResponsePollerTwoWayTest {
     @Test
     @DisplayName("a status answer and a quote shown carry the sizes stated, none where none was")
     void aStatusAnswerAndAQuoteShownCarryTheSizesStated() {
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
         Event unstated = new Event();
         unstated.type = RfqEvent.STATUS_REPORT;
         unstated.rfqId = rfqId;
@@ -156,8 +157,8 @@ class ArtioRfqResponsePollerTwoWayTest {
     @Test
     @DisplayName("a dealer's status answer about its countered quote gives the counter's side with its price")
     void aDealersStatusAnswerAboutItsCounteredQuoteGivesTheCountersSide() {
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
         Event buying = new Event();
         buying.type = RfqEvent.STATUS_REPORT;
         buying.rfqId = rfqId;
@@ -185,8 +186,8 @@ class ArtioRfqResponsePollerTwoWayTest {
     @Test
     @DisplayName("a notice carrying the traded price names the side traded, but not one journaled before")
     void aNoticeCarryingTheTradedPriceNamesTheSideTraded() {
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
         Event sold = new Event();
         sold.type = RfqEvent.DEALER_NOTICE;
         sold.status = 5;
@@ -215,8 +216,8 @@ class ArtioRfqResponsePollerTwoWayTest {
     @Test
     @DisplayName("a two-way counter passed on is one price and its side; one journaled before T-0312 as it was")
     void aTwoWayCounterPassedOnIsOnePriceAndItsSide() {
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
         Event buying = new Event();
         buying.type = RfqEvent.DEALER_NOTICE;
         buying.status = 2;

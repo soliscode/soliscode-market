@@ -2,11 +2,28 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.transport.codec.sbe.generated"
                    id="1"
-                   version="18"
+                   version="19"
                    semanticVersion="2.0"
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
 
+  <!-- Schema version 19 (T-0310, ADR 065): the RFQ engine replayable from its command log.
+       RfqCommand (block 136): the risk answer's verdict (117), blocked scope kind (118) and id (128),
+       check id (120); whether a logging-on participant's firm deals (119); whether the requester's
+       dealer relationships are restricted (132). New groups after lines: the instrument terms an RFQ
+       opens under (terms, 0 or 1, with the instrument's dealer list as CompIDs), each line's terms
+       inside the lines group (lineTerms), the facts about each dealer firm the request names or the
+       list holds (dealerFirms), the dealer firms the requester may ask (allowedDealerFirms), and the
+       run's venue settings on the start command (runSettings, 0 or 1). Then var-data: the client's
+       own id (clientId), the dealer's own QuoteID a cancel or status request names (quoteClientId),
+       the participant's CompID (compId), all ASCII, and the risk answer's text (riskText, UTF-8).
+       Every group is written on every entry (lines included, empty when none). An RFQ command-log
+       entry now starts, as an event-journal entry does, with 0xFF and the schema version.
+       RfqEvent (block 184): a check id (128), the RFQ command's number (136), the venue id a
+       context record names (144), the requester's firm (168), the client id's kind (180), and the
+       dealer's leg of a risk check as counterparty fields (side 181, price 152, quantity 160, firm
+       172, account 176). Before 1.0.0 nothing older is read: the RFQ codecs refuse an entry of any
+       other version (RfqCommandCodec, RfqEventCodec). Other messages are unchanged. -->
   <!-- Schema version 17 (T-0522, ADR 057): MatchingCommand carries the 32-bit session in its
        padding (fullSession, offset 67, int32), the 16-bit sessionId at offset 1 kept where it is, so
        that a command-log entry written before (no version, zeroed padding) reads the new field as
@@ -82,6 +99,12 @@
   <types>
     <type name="char64"  primitiveType="char" length="64"/>
     <type name="char256" primitiveType="char" length="256"/>
+
+    <!-- T-0310: a variable-length ASCII string of at most 254 bytes (RfqCommand's ids and CompIDs). -->
+    <composite name="varAsciiEncoding" description="Variable-length ASCII string">
+      <type name="length"  primitiveType="uint8" maxValue="254"/>
+      <type name="varData" primitiveType="uint8" length="0" characterEncoding="US-ASCII"/>
+    </composite>
 
     <!-- T-0302: a variable-length UTF-8 string (RfqEvent's text). -->
     <composite name="varStringEncoding" description="Variable-length UTF-8 string">
@@ -236,9 +259,10 @@
   </sbe:message>
 
   <!--
-    RfqCommand (templateId=5, blockLength=120; schema version 12, T-0355; ADR 048)
+    RfqCommand (templateId=5, blockLength=136; schema version 19, T-0310, ADR 065; ADR 048)
+    An entry in the RFQ command log: 0xFF, the schema version, the block, every group, the var-data.
   -->
-  <sbe:message name="RfqCommand" id="5" blockLength="120"
+  <sbe:message name="RfqCommand" id="5" blockLength="136"
                description="Command from session layer to RFQ engine, as the RFQ command log keeps it">
     <field name="commandType"   id="1"  type="uint8"  offset="0"/>
     <field name="side"          id="3"  type="uint8"  offset="1"/>
@@ -260,14 +284,26 @@
     <field name="firmId"        id="20" type="int32"  offset="92"/>
     <field name="seqNo"         id="18" type="int64"  offset="96"/>
     <field name="timestampMs"   id="19" type="int64"  offset="104"/>
-    <field name="accountId"     id="23" type="int32"  offset="112" sinceVersion="10"/>
+    <field name="accountId"     id="23" type="int32"  offset="112"/>
     <!-- T-0312: the side a requester's QuoteResponse names: 0 none, 1 buy, 2 sell -->
-    <field name="responseSide"  id="35" type="uint8"  offset="116" sinceVersion="15"/>
-    <!-- 3 bytes padding to 120 -->
-    <group name="namedDealers" id="21" dimensionType="groupSizeEncoding" blockLength="4" sinceVersion="10">
+    <field name="responseSide"  id="35" type="uint8"  offset="116"/>
+    <!-- T-0310 (ADR 065): a RISK_ANSWER's verdict, RfqCommand's RISK_ codes -->
+    <field name="riskVerdict"   id="36" type="uint8"  offset="117"/>
+    <!-- T-0310: a DEALER_BLOCKED answer's scope, RfqCommand's BLOCKED_SCOPE_ codes -->
+    <field name="blockedScopeKind" id="37" type="uint8" offset="118"/>
+    <!-- T-0310: on SESSION_UP, 1 when the participant's firm deals -->
+    <field name="firmDeals"     id="38" type="uint8"  offset="119"/>
+    <!-- T-0310: a RISK_ANSWER's check id -->
+    <field name="checkId"       id="39" type="int64"  offset="120"/>
+    <!-- T-0310: the blocked scope's id: a participant number, firm or account -->
+    <field name="blockedScopeId" id="97" type="int32" offset="128"/>
+    <!-- T-0310: on QUOTE_REQUEST, 1 when the requester may ask only allowedDealerFirms -->
+    <field name="relationshipsRestricted" id="98" type="uint8" offset="132"/>
+    <!-- 3 bytes padding to 136 -->
+    <group name="namedDealers" id="21" dimensionType="groupSizeEncoding" blockLength="4">
       <field name="dealerFirmId" id="22" type="int32" offset="0"/>
     </group>
-    <group name="lines" id="24" dimensionType="groupSizeEncoding" blockLength="40" sinceVersion="12">
+    <group name="lines" id="24" dimensionType="groupSizeEncoding" blockLength="40">
       <field name="lineRfqId"        id="25" type="int64" offset="0"/>
       <field name="lineQuantity"     id="26" type="int64" offset="8"/>
       <field name="lineExpireTimeMs" id="27" type="int64" offset="16"/>
@@ -275,19 +311,106 @@
       <field name="lineAccountId"    id="29" type="int32" offset="28"/>
       <field name="lineSide"         id="30" type="uint8" offset="32"/>
       <field name="lineQuoteType"    id="31" type="uint8" offset="33"/>
-      <!-- T-0379: the line's place in the request, counted from 1; 0 (an entry written before) is its index + 1 -->
+      <!-- T-0379: the line's place in the request, counted from 1 -->
       <field name="lineNumber"       id="34" type="uint16" offset="34"/>
       <!-- 4 bytes padding to 40 -->
       <group name="lineDealers" id="32" dimensionType="groupSizeEncoding" blockLength="4">
         <field name="lineDealerFirmId" id="33" type="int32" offset="0"/>
       </group>
+      <!-- T-0310: the line's instrument terms, 0 or 1 -->
+      <group name="lineTerms" id="40" dimensionType="groupSizeEncoding" blockLength="40">
+        <field name="lineTermsMinQuoteSize" id="41" type="int64" offset="0"/>
+        <field name="lineTermsWindowDurationMs" id="42" type="int64" offset="8"/>
+        <field name="lineTermsMaxDealers" id="43" type="int32" offset="16"/>
+        <field name="lineTermsMinDealers" id="44" type="int32" offset="20"/>
+        <field name="lineTermsAnonymousMinDealers" id="45" type="int32" offset="24"/>
+        <field name="lineTermsWindowMinDealers" id="46" type="int32" offset="28"/>
+        <field name="lineTermsDisclosure" id="47" type="uint8" offset="32"/>
+        <field name="lineTermsDealerFeedback" id="48" type="uint8" offset="33"/>
+        <field name="lineTermsShowsSize" id="49" type="uint8" offset="34"/>
+        <field name="lineTermsQuoteLife" id="50" type="uint8" offset="35"/>
+        <field name="lineTermsSingleDealerWindow" id="51" type="uint8" offset="36"/>
+        <field name="lineTermsSealedPresentation" id="52" type="uint8" offset="37"/>
+        <field name="lineTermsWindowType" id="53" type="uint8" offset="38"/>
+        <field name="lineTermsDealerListKind" id="54" type="uint8" offset="39"/>
+        <group name="lineTermsDealers" id="55" dimensionType="groupSizeEncoding" blockLength="0">
+          <data name="lineTermsDealerCompId" id="56" type="varAsciiEncoding"/>
+        </group>
+      </group>
     </group>
+    <!-- T-0310: a single request's instrument terms, 0 or 1 -->
+    <group name="terms" id="60" dimensionType="groupSizeEncoding" blockLength="40">
+      <field name="termsMinQuoteSize" id="61" type="int64" offset="0"/>
+      <field name="termsWindowDurationMs" id="62" type="int64" offset="8"/>
+      <field name="termsMaxDealers" id="63" type="int32" offset="16"/>
+      <field name="termsMinDealers" id="64" type="int32" offset="20"/>
+      <field name="termsAnonymousMinDealers" id="65" type="int32" offset="24"/>
+      <field name="termsWindowMinDealers" id="66" type="int32" offset="28"/>
+      <field name="termsDisclosure" id="67" type="uint8" offset="32"/>
+      <field name="termsDealerFeedback" id="68" type="uint8" offset="33"/>
+      <field name="termsShowsSize" id="69" type="uint8" offset="34"/>
+      <field name="termsQuoteLife" id="70" type="uint8" offset="35"/>
+      <field name="termsSingleDealerWindow" id="71" type="uint8" offset="36"/>
+      <field name="termsSealedPresentation" id="72" type="uint8" offset="37"/>
+      <field name="termsWindowType" id="73" type="uint8" offset="38"/>
+      <field name="termsDealerListKind" id="74" type="uint8" offset="39"/>
+      <group name="termsDealers" id="75" dimensionType="groupSizeEncoding" blockLength="0">
+        <data name="termsDealerCompId" id="76" type="varAsciiEncoding"/>
+      </group>
+    </group>
+    <!-- T-0310: the facts about each dealer firm the request names or a dealer list holds -->
+    <group name="dealerFirms" id="80" dimensionType="groupSizeEncoding" blockLength="8">
+      <field name="factFirmId"     id="81" type="int32" offset="0"/>
+      <field name="factDealerFirm" id="82" type="uint8" offset="4"/>
+      <field name="factMayAsk"     id="83" type="uint8" offset="5"/>
+      <!-- 2 bytes padding to 8 -->
+    </group>
+    <!-- T-0310: the dealer firms a restricted requester may ask -->
+    <group name="allowedDealerFirms" id="85" dimensionType="groupSizeEncoding" blockLength="4">
+      <field name="allowedFirmId" id="86" type="int32" offset="0"/>
+    </group>
+    <!-- T-0310: the run's venue settings, on the start command (VENUE_RESTARTED) only, 0 or 1 -->
+    <group name="runSettings" id="100" dimensionType="groupSizeEncoding" blockLength="104">
+      <field name="runMaxTimerSeconds" id="101" type="int64" offset="0"/>
+      <field name="runMinWindowSeconds" id="102" type="int64" offset="8"/>
+      <field name="runQuoteTimerHorizonMs" id="103" type="int64" offset="16"/>
+      <field name="runRiskAnswerTimeoutMs" id="104" type="int64" offset="24"/>
+      <field name="runRememberedRfqs" id="105" type="int64" offset="32"/>
+      <field name="runPriceWeight" id="106" type="double" offset="40"/>
+      <field name="runSizeWeight" id="107" type="double" offset="48"/>
+      <field name="runMaxConcurrentRfqs" id="108" type="int32" offset="56"/>
+      <field name="runMaxDealers" id="109" type="int32" offset="60"/>
+      <field name="runMaxPerRequesterInstrument" id="110" type="int32" offset="64"/>
+      <field name="runBestExecutionMaxQuotes" id="111" type="int32" offset="68"/>
+      <field name="runSelectionTimeoutSeconds" id="112" type="int32" offset="72"/>
+      <field name="runNegotiationTimeoutSeconds" id="113" type="int32" offset="76"/>
+      <field name="runListQuoteWindowSeconds" id="114" type="int32" offset="80"/>
+      <field name="runListSelectionTimeoutSeconds" id="115" type="int32" offset="84"/>
+      <field name="runRestartMode" id="116" type="uint8" offset="88"/>
+      <field name="runAllowNegotiation" id="117" type="uint8" offset="89"/>
+      <field name="runAllowDealerQuoteUpdate" id="118" type="uint8" offset="90"/>
+      <field name="runQuantityMatchingPolicy" id="119" type="uint8" offset="91"/>
+      <field name="runExecutionMode" id="120" type="uint8" offset="92"/>
+      <field name="runRequireQuoteTypeSpecification" id="121" type="uint8" offset="93"/>
+      <field name="runDefaultQuoteType" id="122" type="uint8" offset="94"/>
+      <field name="runRequestDefaultQuoteType" id="123" type="uint8" offset="95"/>
+      <field name="runSelectionStrategy" id="124" type="uint8" offset="96"/>
+      <field name="runListRejectWholeList" id="125" type="uint8" offset="97"/>
+      <field name="runListWholeListInvitation" id="126" type="uint8" offset="98"/>
+      <field name="runTrackDealerSessions" id="127" type="uint8" offset="99"/>
+      <field name="runDealerLimitAction" id="128" type="uint8" offset="100"/>
+      <!-- 3 bytes padding to 104 -->
+    </group>
+    <data name="clientId"      id="90" type="varAsciiEncoding"/>
+    <data name="quoteClientId" id="91" type="varAsciiEncoding"/>
+    <data name="compId"        id="92" type="varAsciiEncoding"/>
+    <data name="riskText"      id="93" type="varStringEncoding"/>
   </sbe:message>
 
   <!--
-    RfqEvent (templateId=6, blockLength=112; schema version 10, ADR 048, ADR 049)
+    RfqEvent (templateId=6, blockLength=184; schema version 19, ADR 048, ADR 049, ADR 065)
   -->
-  <sbe:message name="RfqEvent" id="6" blockLength="128"
+  <sbe:message name="RfqEvent" id="6" blockLength="184"
                description="Event from RFQ engine to session layer, as the RFQ event journal keeps it">
     <field name="eventType"       id="1"  type="uint8"  offset="0"/>
     <field name="status"          id="3"  type="uint8"  offset="1"/>
@@ -312,6 +435,20 @@
     <field name="transactTimeMs"  id="20" type="int64"  offset="104" sinceVersion="10"/>
     <field name="counterpartyId"  id="23" type="int32"  offset="112" sinceVersion="13"/>
     <field name="counterPrice"    id="24" type="int64"  offset="120" sinceVersion="14"/>
+    <!-- T-0310 (ADR 065): a risk check's id (RISK_CHECK, RISK_RESOLVED, TRADE_EXECUTED) -->
+    <field name="checkId"         id="25" type="int64"  offset="128" sinceVersion="19"/>
+    <!-- T-0310: an RFQ_CONTEXT record's RFQ command number, and the venue id it gave -->
+    <field name="commandSeqNo"    id="26" type="int64"  offset="136" sinceVersion="19"/>
+    <field name="venueId"         id="27" type="int64"  offset="144" sinceVersion="19"/>
+    <!-- T-0310: a RISK_CHECK's dealer leg -->
+    <field name="counterpartyPrice"     id="28" type="int64" offset="152" sinceVersion="19"/>
+    <field name="counterpartyQuantity"  id="29" type="int64" offset="160" sinceVersion="19"/>
+    <field name="firmId"                id="30" type="int32" offset="168" sinceVersion="19"/>
+    <field name="counterpartyFirmId"    id="31" type="int32" offset="172" sinceVersion="19"/>
+    <field name="counterpartyAccountId" id="32" type="int32" offset="176" sinceVersion="19"/>
+    <field name="clientIdKind"          id="33" type="uint8" offset="180" sinceVersion="19"/>
+    <field name="counterpartySide"      id="34" type="int8"  offset="181" sinceVersion="19"/>
+    <!-- 2 bytes padding to 184 -->
     <data  name="text"            id="14" type="varStringEncoding"/>
   </sbe:message>
 

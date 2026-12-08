@@ -156,15 +156,15 @@ All classes are new (new module). The complete class inventory is specified in `
 | `PerQuoteExpiryMonitor` | `PriorityQueue<TimerEntry>` on `rfq-timer` thread (T13). On `ValidUntilTime` expiry fires `QUOTE_EXPIRED` synthetic command via `RfqTimerCommandPublisher`. On window close, `QuoteWindowManager` cancels all outstanding per-quote timers for the closing RFQ (removes from the priority queue by `rfqId`) before invoking `QuoteCollector.snapshotActiveQuotes()` to prevent spurious `QUOTE_EXPIRED` events for quotes whose `ValidUntilTime == windowCloseTime`. |
 | `SelectionTimeoutMonitor` | Arms a per-RFQ selection timer on entering `QUOTES_PRESENTED` (when `selection-timeout-seconds > 0`). T-0357: armed again, for its full length, each time the RFQ returns from `NEGOTIATING` (Rule NEG item 4); the timer command carries the RFQ's selection generation (`RfqProcessor.selectionGeneration`) in its quote id, so a timer armed before a counter is stale. `timeoutMs()` is a counter's reply window when `negotiation-timeout-seconds` is 0. |
 | `NegotiationTimeoutMonitor` | T-0357: arms a counter's reply window (`negotiation-timeout-seconds`, else the RFQ's selection timeout) through `arm(rfqId, quoteId, timeoutMs)`, the timer command carrying the countered quote's id. On fire, `RfqProcessor.onNegotiationTimeout(quoteId)` ends that counter if still outstanding: the quote stands, both sides told 297=0 "Counter expired: the quote stands". The selection timer is suspended while negotiating, so the two never race. |
-| `DealerPolicy` | The engine's view of an instrument's dealer bounds. T-0313: `disclosure(instrumentId)` and `anonymousMinDealers(instrumentId)`, resolved instrument → group → venue by `RfqDealerPolicy` (market-app). `RfqProcessor` keeps the RFQ's model from `prepare` and passes the counterparty on invitations, presented quotes, status answers restating them, and fills. Under `ANONYMOUS` a request reaching fewer dealer firms than the minimum is refused (658=8). `RfqEngine.onQuoteList` refuses a list mixing models (658=99). |
-| `DealerRouter` | Two forms (T-0304). Fixed: `Map<Integer, int[]>` (instrumentId → dealer ids) with a fallback list, for tests. Resolved: asks a `DealerRouter.Resolver` on every QuoteRequest; `market-app` wires `RfqDealerLists`, which reads the instrument's `RFQ_DEALERS` from `InstrumentEffectiveConfigResolver` (instrument, then the `rfq_dealer_allowlist` rows, then group), caches the ids per instrument until its effective config object changes, and answers `EVERY_DEALER` when none is named (or `NO_DEALER_LIST` with `market.rfq.no-dealer-list: REJECT`, T-0352, which `RfqProcessor.open` refuses 658=8, "No dealer list for this instrument"); `RfqEngine` reads `EVERY_DEALER` as every dealer logged on (its `SESSION_UP` set). CompIDs become dealer ids through `DealerListLoader.dealerIdFor`, shared with the acceptor, which gives every session whose RFQ role may quote a dealer id at logon. |
+| `DealerPolicy` | The engine's view of an instrument's dealer bounds (T-0310, ADR 065: served by `EntryPolicy` from the QuoteRequest entry's facts and the logons', keyed by RFQ participant number; `RfqDealerPolicy` is read by the gateway's `RfqGatewayTerms`, not by the engine). T-0313: `disclosure(instrumentId)` and `anonymousMinDealers(instrumentId)`, resolved instrument → group → venue by `RfqDealerPolicy` (market-app). `RfqProcessor` keeps the RFQ's model from `prepare` and passes the counterparty on invitations, presented quotes, status answers restating them, and fills. Under `ANONYMOUS` a request reaching fewer dealer firms than the minimum is refused (658=8). `RfqEngine.onQuoteList` refuses a list mixing models (658=99). |
+| `DealerRouter` | Two forms (T-0304). Fixed: `Map<Integer, int[]>` (instrumentId → dealer ids) with a fallback list, for tests. Resolved: asks a `DealerRouter.Resolver` on every QuoteRequest; `market-app` wires `RfqDealerLists`, which reads the instrument's `RFQ_DEALERS` from `InstrumentEffectiveConfigResolver` (instrument, then the `rfq_dealer_allowlist` rows, then group), caches the ids per instrument until its effective config object changes, and answers `EVERY_DEALER` when none is named (or `NO_DEALER_LIST` with `market.rfq.no-dealer-list: REJECT`, T-0352, which `RfqProcessor.open` refuses 658=8, "No dealer list for this instrument"); `RfqEngine` reads `EVERY_DEALER` as every dealer logged on (its `SESSION_UP` set). *T-0310 (ADR 065):* the engine no longer asks a resolver. The gateway's `RfqGatewayTerms` reads `RfqDealerLists` (its `Dealers`: the kind and the CompIDs, sorted) when it sends the QuoteRequest and carries the list in the entry; `EntryPolicy` gives the processor a fixed router over it, each CompID a logon has numbered as its participant number, in CompID order (one no logon named cannot be asked). The dealer ids and `DealerListLoader.dealerIdFor` are gone. |
 | `RfqTradeReporter` | On `TRADE_EXECUTED`: claims a pre-allocated `FillEvent` from its pool, populates `source=RFQ`, `instrumentId`, `price`, `quantity`, and calls `fillEventQueue.offer(fillEvent)` (non-blocking; drop + increment `rfq.fill.dropped` on full). Also emits `LastTradePriceUpdate` (updates the RFQ venue slot in `LastTradePriceCache` for the session layer). Does not update the CLOB slot. |
 | `RfqTimerCommandPublisher` | Primary role only. Submits pre-allocated synthetic `RfqCommand` frames to the RFQ sequencer's inbound MPSC queue. Timer command objects are pre-allocated at startup (pool size bounded by `max-concurrent-rfqs`). |
 | `RfqTimerStateTracker` | Standby role only. On timer fire, records `(rfqId, timerType)` in a `LongHashMap<int>`. On lease acquisition, `RfqEngine` flushes all records as synthetic commands before resuming log tailing. Cleared after flush. |
 | `RfqLeaseHolder` | Topology A: wraps `InMemoryLeaseManager` (always held). Topology B/C: wraps `EtcdLeaseManager` with lease key `market/rfq/lease/shard-{N}`. Heartbeats on `rfq-lease-heartbeat` thread (T15). |
 | `RfqCommandConsumer` | Drains the in-process inbound transport (`InProcessTransport`, MPSC) in every topology. `RfqEngine.onCommand` then numbers each command, appends it to the `RfqCommandLog` (T-0306, ADR 048: `ChronicleRfqCommandLog` under `<event-log-path>-rfq/commands` with persistence, `RfqCommandLog.NONE` without) with `VenueClock.millis()`, and applies it. |
-| `RfqEventPublisher` | Appends every `RfqEvent` to the `RfqEventJournal` (T-0306: `ChronicleRfqEventJournal`, `-rfq/events`, with persistence; `InMemoryRfqEventJournal` without), stamping its target's participant id (`setParticipantOf`, from the engine's map of sessions and dealers to the participant ids their commands carry). `beginCommand(seqNo)` and `nextTradeId()` number trades `(15 << 59) \| (seqNo << 20) \| n`, the same id on both legs. Checks the lease before each write. |
-| `RfqStores` (`market-app`) | T-0306: opens RFQ's stores: with `market.persistence.enabled`, the command log, event journal, the session layer's `RfqContextLog` and the poller's reported position (`SessionJournalPosition`) under `<event-log-path>-rfq/`; otherwise an in-memory journal. At start-up `RfqConfiguration` runs `RfqEngine.recover` over the journal, `RfqEngine.restart()` under `restart.open-rfqs` END, replays the context log into `RfqIds`, and `ArtioRfqResponsePoller.catchUp()`; `sessionContextRecoveryHook` waits for the poller before opening logons. |
+| `RfqEventPublisher` | Appends every `RfqEvent` to the `RfqEventJournal` (T-0306: `ChronicleRfqEventJournal`, `-rfq/events`, with persistence; `InMemoryRfqEventJournal` without), each naming its target's RFQ participant number (T-0310: the engine's `RfqParticipants`, by CompID; it also journals the `PARTICIPANT`, `RFQ_CONTEXT`, `RISK_CHECK` and `RISK_RESOLVED` records, and in a start's replay compares each event with the journal's instead of writing it). `beginCommand(seqNo)` and `nextTradeId()` number trades `(15 << 59) \| (seqNo << 20) \| n`, the same id on both legs. Checks the lease before each write. |
+| `RfqStores` (`market-app`) | T-0306, T-0310: opens RFQ's stores: with `market.persistence.enabled`, the command log (also read from its start as an `RfqCommandSource`), event journal and the poller's reported position (`SessionJournalPosition`) under `<event-log-path>-rfq/`; otherwise an in-memory journal. There is no context log (ADR 065). At start-up `RfqConfiguration.start` runs `RfqEngine.start`: the command log replayed against the journal (`RfqStores.ENCODED` compares the bytes; a difference refuses the start), then the start command (`VENUE_RESTARTED`, with the run's `RfqRunSettings`), which ends what was open under END and keeps it under REBUILD. The poller then takes in the journal's `PARTICIPANT` and `RFQ_CONTEXT` records (`takeInContext`) and runs `catchUp()`; `sessionContextRecoveryHook` waits for the poller before opening logons. |
 
 **Strategy implementations** (all in `com.soliscode.market.rfq.strategy`):
 
@@ -309,9 +309,13 @@ Requester FIX Client
   QuoteResponse (35=AJ, QuoteRespType=1 HIT_LIFT) ──► RfqCommand(QUOTE_RESPONSE)
                                               │
   RfqEngine.onCommand(QUOTE_RESPONSE) → onHitLift
-    RfqProcessor.onHitLift(quoteId, publisher, reporter, nowMs, responseRef, risk)
+    RfqProcessor.onHitLift(quoteId, publisher, nowMs, responseRef, responseSide, quantity)
       QuoteEntry.isTradeable() check
       resolveExecPrice(quote), resolveExecQuantity(quote)
+      both legs held in RfqSelection (RISK_PENDING), RISK_CHECK journaled, risk timer armed  [T-0310]
+  ... the requester's gateway answers: RfqCommand(RISK_ANSWER)  [T-0310, ADR 065 section 6]
+  RfqEngine.onRiskAnswer → resolve
+    PASS: RfqProcessor.executeHeld(publisher, reporter, checkId)
       state = EXECUTED
       publisher.publishTradeExecuted(requesterSessionId, ...) → ExecutionReport
       publisher.publishTradeExecuted(dealerSessionId, ...) → ExecutionReport
@@ -319,6 +323,9 @@ Requester FIX Client
         fillEventQueue.offer(fillEvent [source=RFQ])    → market-data consumer
         lastTradePriceUpdateQueue.offer(priceUpdate)    → session layer RFQ slot
       notifyNonWinners(winner, tradedPrice)  // by the RFQ's dealer-feedback level
+      RISK_RESOLVED journaled after both legs
+    refusal: RfqProcessor.refuseHeld(verdict, text, publisher), RISK_RESOLVED
+    then the effects that waited, in log order
     releaseProcessor(processor)
 
 Market Data Layer
@@ -564,10 +571,10 @@ As built; the rules are in Feature 011 design, "Dealer selection".
 | market-session | `ValidationCauses` | `inferValidationCause`, moved out of the translator to keep it under the file-length limit |
 | market-api | `RfqCommand.firmId()`, `namedDealerCount()`, `namedDealer(i)` | Defaults 0, 0 and none |
 | market-transport | `RfqCommandCodec`, `ChronicleRfqCommandLog` | Schema version 10: `firmId` at offset 92, group `namedDealers`; entries read by their own length, a 112-byte (version 9) entry as naming none |
-| market-rfq | `DealerPolicy` | The firm of a dealer id, whether a firm is a dealer firm, `mayAsk`, the bounds, whether the window is FIRST_RESPONSE; `DealerPolicy.OPEN` when none is wired |
+| market-rfq | `DealerPolicy` | The firm of a dealer (since T-0310 its RFQ participant number, from its logon), whether a firm is a dealer firm, `mayAsk`, the bounds, whether the window is FIRST_RESPONSE; `DealerPolicy.OPEN` when none is wired. T-0310: implemented by `EntryPolicy` from the entry |
 | market-rfq | `RfqProcessor.open(command, router, online, everyDealer, policy, …)` | The checks in order; candidates, then the firm-by-firm fill of `max-dealers` sessions into pre-allocated arrays (grown only for a longer list); the refusals |
-| market-rfq | `RfqEngine.setDealerPolicy` | Passes the policy, and the dealers logged on for an `EVERY_DEALER` instrument |
-| market-app | `RfqDealerPolicy` | Dealer id → firm on a miss (the shared CompID → dealer-id map, then the registry), the dealer firms rebuilt on the registry's version, the bounds and window type from `InstrumentEffectiveConfigResolver` |
+| market-rfq | `EntryPolicy` (T-0310; `RfqEngine.setDealerPolicy` before it) | Set for each request or line from its entry; the dealers logged on (from the `SESSION_UP`s in the log) for an `EVERY_DEALER` instrument |
+| market-app | `RfqDealerPolicy` | Read by the gateway's `RfqGatewayTerms` (T-0310), not the engine: a CompID's firm from the registry, the dealer firms rebuilt on the registry's version, the bounds and window type from `InstrumentEffectiveConfigResolver`; what it resolves travels in the QuoteRequest entry |
 | market-app | `RfqDealerRelationships` | From `market.firms[*].rfq-dealer-firms`, or the `market_firm_rfq_dealer_firms` table on the JDBC source |
 | market-app | `RfqSettingsValidator` | The FATAL and WARN rules above |
 
@@ -578,13 +585,14 @@ Feature 011 design "Counters"; api-contracts "8. Counter".
 - **Session layer.** `ArtioQuoteResponseTranslator` (split out of `ArtioFixTranslator`, which was at its
   2,000-line limit) translates every QuoteResponse. A QuoteID naming one of the session's own quotes as a
   dealer (`RfqIds.dealerQuote`) is a dealer's answer: 1 accepts, 6 declines, sent as QUOTE_RESPONSE with
-  `side` `RfqCommand.RESPONSE_DEALER_ACCEPTS` (2) or `RESPONSE_DEALER_DECLINES` (3) under the dealer id, the
-  accept's Price in `bidPrice` and its QuoteRespID's reference in `requestRef`. A QuoteID both readings
+  `side` `RfqCommand.RESPONSE_DEALER_ACCEPTS` (2) or `RESPONSE_DEALER_DECLINES` (3) under the session's number
+  (T-0310: the engine knows its participant from the logon), the accept's Price in `bidPrice` and its
+  QuoteRespID as the command's client id (T-0310: the engine gives the reference and checks the repeat). A QuoteID both readings
   resolve is refused unless QuoteReqID settles it. A counter is refused while `allow-negotiation` is off
   (`ArtioFixTranslator.setAllowNegotiation`, wired in `SessionConfiguration`), and its price is checked and
   put on the command: `askPrice` for a buy, `bidPrice` for a sell (T-0312: on a two-way request by the
   Side it names, which the command carries in `responseSide`; T-0357 put a two-way's OfferPx in
-  `askPrice` too). Every counter's QuoteRespID is registered (`RfqIds.registerResponse`).
+  `askPrice` too). Every counter's QuoteRespID is registered (`RfqIds.registerResponse`). *(T-0310: it travels as the command's client id; the engine checks it and journals it as an `RFQ_CONTEXT` record, from which `RfqIds` learns it.)*
 - **Engine.** `RfqProcessor` keeps the counter (`counterDealer`, `counterQuoteId`, `counterPrice`,
   `counterOffer`, `counterRef`) and `quotingOpen` apart from the state; `onCounter`, `onCounterAccepted`,
   `onCounterDeclined`, `onNegotiationTimeout(quoteId)`, and `endCounter`, which returns the RFQ to `OPEN`
@@ -632,7 +640,7 @@ Feature 011 design "Two-way requests and size disclosure"; api-contracts "5. Acc
 - **Best-execution record.** `RfqBestExecutionView.tradeSide()` (`TRADE_SIDE_NONE`, `_BUY`, `_SELL`;
   `tradeSideName`, `tradeSideOf`), `RfqBestExecution.tradeSide` (int8 at offset 150 of template 11,
   id 62, read from a version 15 entry only); the cover and a traded RFQ's strategy rank on the traded
-  side. A crash-rule partial record takes it from the requester's journaled fill (`RfqEngine.Unrecorded`).
+  side. A crash-rule partial record took it from the requester's journaled fill (T-0310: no partial records; the start's replay holds the whole RFQ).
   The audit JSON writes it as a number; the admin API as `trade.side`.
 - **Poller.** `invitationEntry` leaves OrderQty out on the flag; `buildStatusReport` and
   `buildPresentedQuote` write BidSize and OfferSize only above 0; Side (54) with a counter's Price on a

@@ -60,6 +60,7 @@ class ArtioRfqResponsePollerTest {
         return new RfqEvent() {
             @Override public int eventType()       { return type; }
             @Override public int targetSessionId() { return targetId; }
+            @Override public int participantId()   { return targetId; }
             @Override public int status()          { return status; }
             @Override public long rfqId()          { return rfqId; }
             @Override public long quoteId()        { return quoteId; }
@@ -133,7 +134,8 @@ class ArtioRfqResponsePollerTest {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         Map<Integer, Session> sessionMap = new HashMap<>();
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessionMap, new SessionRegistry(),
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
@@ -181,12 +183,13 @@ class ArtioRfqResponsePollerTest {
     void aRequestersFillReachesItsNewSessionFoundByCompId() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1, 0, "REQ1");
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry(),
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
         Map<String, Session> live = new HashMap<>();
-        poller.setOfflineRoute(compId -> null, live::get, dealerId -> null);
+        poller.setOfflineRoute(compId -> null, live::get);
         poller.offlineRetryInterval(0L);
 
         queue.offer(event(RfqEvent.TRADE_EXECUTED, 42, 0, rfqId, 5L));
@@ -201,12 +204,45 @@ class ArtioRfqResponsePollerTest {
         verify(back, times(1)).trySend(any(ExecutionReportEncoder.class));
     }
 
+    /// T-0310 review: a refused acceptance parked for a requester that is away echoes, at its next logon, the
+    /// QuoteRespID it refused, though the refused-id slot it came from was cleared by the next event read.
+    @Test
+    @DisplayName("a parked refusal of a repeated quote resp id echoes it at the requester's next logon")
+    void aParkedRefusalOfARepeatedQuoteRespIdEchoesItAtTheRequestersNextLogon() {
+        QueueRfqEventReader queue = new QueueRfqEventReader();
+        RfqIds ids = new RfqIds(4);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1, 0, "REQ1");
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
+        poller.setRfqIds(ids);
+        Map<String, Session> live = new HashMap<>();
+        poller.setOfflineRoute(compId -> null, live::get);
+        poller.offlineRetryInterval(0L);
+
+        queue.offer(TestRfqEvent.context(42, RfqEvent.CLIENT_ID_QUOTE_RESP_ID, "HIT-DUP", 0L, rfqId));
+        queue.offer(event(RfqEvent.RESPONSE_REJECTED, 42, 0, rfqId, 5L));
+        queue.offer(event(RfqEvent.RFQ_ENDED, 7, 0, rfqId, 0L)); // read next: the slot is cleared
+        poller.drainAll();
+        assertThat(ids.refusedClientId(42, RfqEvent.CLIENT_ID_QUOTE_RESP_ID)).isNull();
+
+        Session back = mockSession();
+        when(back.isActive()).thenReturn(true);
+        live.put("REQ1", back);
+        assertThat(poller.retryPending()).isTrue();
+
+        ArgumentCaptor<Encoder> sent = ArgumentCaptor.forClass(Encoder.class);
+        verify(back, times(1)).trySend(sent.capture());
+        assertThat(fix(sent.getValue())).contains("|35=8|", "|150=8|", "|11=HIT-DUP|", "|693=HIT-DUP|");
+    }
+
     @Test
     @DisplayName("the pending retry asks the offline route only once its interval has passed")
     void thePendingRetryAsksTheOfflineRouteOnlyOnceItsIntervalHasPassed() {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1, 0, "REQ1");
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry(),
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
@@ -214,7 +250,7 @@ class ArtioRfqResponsePollerTest {
         poller.setOfflineRoute(compId -> {
             asked[0]++;
             return null;
-        }, compId -> null, dealerId -> null);
+        }, compId -> null);
         poller.offlineRetryInterval(Duration.ofHours(1).toNanos());
 
         queue.offer(event(RfqEvent.TRADE_EXECUTED, 42, 0, rfqId, 5L));
@@ -253,8 +289,9 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("the requester sees its own quote req id and the venues quote ids")
     void theRequesterSeesItsOwnQuoteReqIdAndTheVenuesQuoteIds() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(new QueueRfqEventReader(), Map.of(),
                 new SessionRegistry(),
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
@@ -291,9 +328,10 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("a status report names the ids the participant knows on a new logon")
     void aStatusReportNamesTheIdsTheParticipantKnowsOnANewLogon() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
-        long ref = ids.registerStatusRequest("SR-1");
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1, 0, "REQ1");
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
+        long ref = seed.statusRequest("SR-1");
         ArtioRfqResponsePoller poller = pollerWith(ids);
 
         String ended = ArtioOutboundTestSupport.encode(poller.buildStatusReport(
@@ -320,14 +358,14 @@ class ArtioRfqResponsePollerTest {
                 reportEvent(43, rfqId, quoteId, 0, 0L, "", ref), "REQ1")).toString();
         assertThat(shown).contains("117=Q" + quoteId).doesNotContain("DLR-Q");
 
-        long named = ids.registerStatusRequest("SR-2", "Q" + quoteId);
+        long named = seed.statusRequest(0, "SR-2", "Q" + quoteId);
         String notFound = ArtioOutboundTestSupport.encode(poller.buildStatusReport(
                 reportEvent(43, 0L, 0L, 9, 0L, "", named), "REQ1")).toString();
         assertThat(notFound).contains("649=SR-2", "117=Q" + quoteId, "297=9",
                 "58=" + ArtioRfqResponsePoller.NOTHING_FOUND);
 
         // A session naming an RFQ it has no part in learns nothing of it: no QuoteReqID, no Symbol.
-        long stranger = ids.registerStatusRequest("SR-3", "R" + rfqId);
+        long stranger = seed.statusRequest(0, "SR-3", "R" + rfqId);
         String strangers = ArtioOutboundTestSupport.encode(poller.buildStatusReport(
                 strangerEvent(stranger), "OTHER")).toString();
         assertThat(strangers).contains("649=SR-3", "117=R" + rfqId, "297=9", "55=" + RfqIds.NO_SYMBOL)
@@ -339,6 +377,7 @@ class ArtioRfqResponsePollerTest {
         return new RfqEvent() {
             @Override public int eventType()       { return RfqEvent.STATUS_REPORT; }
             @Override public int targetSessionId() { return 99; }
+            @Override public int participantId()   { return 99; }
             @Override public int status()          { return 9; }
             @Override public long rfqId()          { return 0L; }
             @Override public long quoteId()        { return 0L; }
@@ -355,6 +394,7 @@ class ArtioRfqResponsePollerTest {
         return new RfqEvent() {
             @Override public int eventType()       { return RfqEvent.STATUS_REPORT; }
             @Override public int targetSessionId() { return target; }
+            @Override public int participantId()   { return target; }
             @Override public int status()          { return status; }
             @Override public long rfqId()          { return rfqId; }
             @Override public long quoteId()        { return quoteId; }
@@ -374,9 +414,10 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("a status report echoes the quote status req id")
     void aStatusReportEchoesTheQuoteStatusReqId() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
-        long ref = ids.registerStatusRequest("SR-1");
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
+        long ref = seed.statusRequest("SR-1");
         ArtioRfqResponsePoller poller = pollerWith(ids);
 
         String toDealer = ArtioOutboundTestSupport.encode(
@@ -400,9 +441,10 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("a refused acceptance is an execution report reject")
     void aRefusedAcceptanceIsAnExecutionReportReject() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long first = ids.registerResponse("HIT-9");
-        long second = ids.registerResponse("HIT-10");
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long first = seed.response("HIT-9");
+        long second = seed.response("HIT-10");
         ArtioRfqResponsePoller poller = pollerWith(ids);
 
         // Two acceptances in flight: each answer echoes the QuoteRespID of the one it answers.
@@ -452,14 +494,18 @@ class ArtioRfqResponsePollerTest {
         QueueRfqEventReader queue = new QueueRfqEventReader();
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, new HashMap<>(), new SessionRegistry(),
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
+        RfqIds ids = new RfqIds(4);
+        new RfqIdsSeed(ids).participant(3, "DLR3");
+        poller.setRfqIds(ids);
         RfqLogonGate gate = new RfqLogonGate();
-        gate.withdrawing(0x10000001);
+        gate.withdrawing("DLR3");
         poller.setRfqLogonGate(gate);
 
-        queue.offer(event(RfqEvent.WITHDRAWALS_DONE, 0x10000001));
+        queue.offer(event(RfqEvent.WITHDRAWALS_DONE, 9)); // ADR 065: a participant the journal never named
+        queue.offer(event(RfqEvent.WITHDRAWALS_DONE, 3)); // ADR 065: by its participant number's CompID
         poller.drainAll();
 
-        assertThat(gate.isPending(0x10000001)).isFalse();
+        assertThat(gate.isPending("DLR3")).isFalse();
     }
 
     /// T-0303: an RFQ ExecutionReport whose target has no session goes to the participant's session
@@ -469,14 +515,15 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("an execution report for an absent target finds the participants other session")
     void anExecutionReportForAnAbsentTargetFindsTheParticipantsOtherSession() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "BUYER");
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1, 0, "BUYER");
         ArtioRfqResponsePoller poller = pollerWith(ids);
         Session heldBuyer = mockSession();
         Session liveBuyer = mockSession();
         Session heldDealer = mockSession();
         Map<String, Session> held = new HashMap<>(Map.of("BUYER", heldBuyer, "DEALER1", heldDealer));
-        poller.setOfflineRoute(held::get, compId -> "BUYER".equals(compId) ? liveBuyer : null,
-                dealerId -> dealerId == 0x10000001 ? "DEALER1" : null);
+        seed.participant(0x10000001, "DEALER1");
+        poller.setOfflineRoute(held::get, compId -> "BUYER".equals(compId) ? liveBuyer : null);
 
         RfqEvent toRequester = event(RfqEvent.TRADE_EXECUTED, 42, 0, rfqId, 5L);
         when(liveBuyer.isActive()).thenReturn(true);
@@ -499,6 +546,7 @@ class ArtioRfqResponsePollerTest {
         return new RfqEvent() {
             @Override public int eventType()       { return base.eventType(); }
             @Override public int targetSessionId() { return base.targetSessionId(); }
+            @Override public int participantId()   { return base.participantId(); }
             @Override public int status()          { return base.status(); }
             @Override public long rfqId()          { return base.rfqId(); }
             @Override public long quoteId()        { return base.quoteId(); }
@@ -516,6 +564,7 @@ class ArtioRfqResponsePollerTest {
         return new RfqEvent() {
             @Override public int eventType()       { return base.eventType(); }
             @Override public int targetSessionId() { return base.targetSessionId(); }
+            @Override public int participantId()   { return base.participantId(); }
             @Override public int status()          { return base.status(); }
             @Override public long rfqId()          { return base.rfqId(); }
             @Override public long quoteId()        { return base.quoteId(); }
@@ -542,7 +591,8 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("the invitation is a quote request with the instrument side quantity and expiry")
     void theInvitationIsAQuoteRequestWithTheInstrumentSideQuantityAndExpiry() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
         ArtioRfqResponsePoller poller = pollerWith(ids);
 
         String fix = fix(poller.buildInvitation(event(RfqEvent.INVITATION, 7, 0, rfqId, 0L)));
@@ -556,7 +606,8 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("the invitation to an indicative request carries quote type 0")
     void theInvitationToAnIndicativeRequestCarriesQuoteType0() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
 
         String fix = fix(pollerWith(ids).buildInvitation(event(RfqEvent.INVITATION, 7, 0, rfqId, 0L, 0)));
 
@@ -567,8 +618,9 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("a presented quote is a quote under the venues quote id with both sides")
     void aPresentedQuoteIsAQuoteUnderTheVenuesQuoteIdWithBothSides() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
 
         String fix = fix(pollerWith(ids).buildPresentedQuote(event(RfqEvent.QUOTE_PRESENTED, 42, 0, rfqId, quoteId)));
 
@@ -580,9 +632,10 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("the requesters fill echoes its hit and is marked previously quoted")
     void theRequestersFillEchoesItsHitAndIsMarkedPreviouslyQuoted() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
-        long ref = ids.registerResponse("HIT-1");
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
+        long ref = seed.response("HIT-1");
         ArtioRfqResponsePoller poller = pollerWith(ids);
 
         String requester = fix(poller.buildTradeExecuted(
@@ -601,8 +654,9 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("a dealer notice is a quote response with the dealers own quote id and no quote req id")
     void aDealerNoticeIsAQuoteResponseWithTheDealersOwnQuoteIdAndNoQuoteReqId() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
 
         String fix = fix(pollerWith(ids).buildDealerNotice(event(RfqEvent.DEALER_NOTICE, 7, 5, rfqId, quoteId)));
 
@@ -616,6 +670,7 @@ class ArtioRfqResponsePollerTest {
         return new RfqEvent() {
             @Override public int eventType()       { return base.eventType(); }
             @Override public int targetSessionId() { return base.targetSessionId(); }
+            @Override public int participantId()   { return base.participantId(); }
             @Override public int status()          { return base.status(); }
             @Override public long rfqId()          { return base.rfqId(); }
             @Override public long quoteId()        { return base.quoteId(); }
@@ -638,8 +693,9 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("a cover or done away notice carries the traded price as price and no bid or offer")
     void aCoverOrDoneAwayNoticeCarriesTheTradedPriceAsPriceAndNoBidOrOffer() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
         ArtioRfqResponsePoller poller = pollerWith(ids);
 
         String cover = fix(poller.buildDealerNotice(notice(4, rfqId, quoteId, 100_000_000_000L, 0L)));
@@ -656,8 +712,9 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("a notice with no price has no price field and a counter carries its price")
     void aNoticeWithNoPriceHasNoPriceFieldAndACounterCarriesItsPrice() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
-        long quoteId = ids.newQuote("DLR", 7, "DLR-Q", rfqId);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
+        long quoteId = seed.newQuote("DLR", 7, "DLR-Q", rfqId);
         ArtioRfqResponsePoller poller = pollerWith(ids);
 
         String cover = fix(poller.buildDealerNotice(notice(4, rfqId, quoteId, 0L, 0L)));
@@ -673,7 +730,8 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("a dealer notice without a quote carries the rfqs id as quote id")
     void aDealerNoticeWithoutAQuoteCarriesTheRfqsIdAsQuoteId() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
 
         String fix = fix(pollerWith(ids).buildDealerNotice(event(RfqEvent.DEALER_NOTICE, 7, 6, rfqId, 0L)));
 
@@ -684,7 +742,8 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("a refused request is a quote request reject with its reason")
     void aRefusedRequestIsAQuoteRequestRejectWithItsReason() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
 
         String fix = fix(pollerWith(ids).buildRequestReject(event(RfqEvent.REQUEST_REJECTED, 42, 8, rfqId, 0L)));
 
@@ -697,7 +756,8 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("the rfqs end is a status report with the rfqs id as quote id")
     void theRfqsEndIsAStatusReportWithTheRfqsIdAsQuoteId() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
 
         String fix = fix(pollerWith(ids).buildQuoteStatus(event(RfqEvent.RFQ_ENDED, 42, 7, rfqId, 99L), false));
 
@@ -709,12 +769,29 @@ class ArtioRfqResponsePollerTest {
     @DisplayName("the rfqs end to a dealer names the rfq by the venues id")
     void theRfqsEndToADealerNamesTheRfqByTheVenuesId() {
         RfqIds ids = new RfqIds(4);
-        long rfqId = ids.openRfq(42, "MY-QR", 1);
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1);
 
         String fix = fix(pollerWith(ids).buildQuoteStatus(event(RfqEvent.RFQ_ENDED, 7, 4, rfqId, 0L), false));
 
         assertThat(fix).contains("|35=AI|", "|131=R" + rfqId + "|", "|117=R" + rfqId + "|", "|297=4|")
                 .doesNotContain("MY-QR");
+    }
+
+    /// ADR 065: a dealer's cancel naming a QuoteID the engine does not know is answered with that QuoteID,
+    /// from the refused command's context record the engine journals before the answer.
+    @Test
+    @DisplayName("an unknown quote ids cancel is answered with the quote id sent")
+    void anUnknownQuoteIdsCancelIsAnsweredWithTheQuoteIdSent() {
+        RfqIds ids = new RfqIds(4);
+        new RfqIdsSeed(ids).participant(7, "DLR");
+        ids.onJournaled(TestRfqEvent.context(7, RfqEvent.CLIENT_ID_QUOTE_ID, "Q-X", 0L, 0L));
+        RfqEvent answer = event(RfqEvent.QUOTE_STATUS, 7, 9, 0L, 0L);
+        ids.onJournaled(answer);
+
+        String fix = fix(pollerWith(ids).buildQuoteStatus(answer, true));
+
+        assertThat(fix).contains("|35=AI|", "|117=Q-X|", "|297=9|").doesNotContain("|117=R0|");
     }
 
     private static String fix(final Encoder enc) {

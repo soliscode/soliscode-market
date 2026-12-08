@@ -42,6 +42,18 @@ com.soliscode.market.rfq/
     RfqTimerCommandPublisher.java
     RfqTimerStateTracker.java
     RfqProcessorPool.java
+    RfqParticipants.java          (T-0310)
+    RfqClientIds.java             (T-0310)
+    DealerWithdrawals.java        (T-0310)
+    EntryPolicy.java              (T-0310)
+    DealerCandidates.java         (T-0311; T-0310 reads the entry)
+    RfqHeld.java                  (T-0310)
+    RfqSelection.java             (T-0310)
+    RfqDayCut.java                (T-0310)
+    RfqStartCommand.java          (T-0310)
+    RfqCommandSource.java         (T-0310)
+    RfqEventComparator.java       (T-0310)
+    RfqReplayMismatchException.java (T-0310)
     strategy/
         TimerWindowStrategy.java
         MinDealerWindowStrategy.java
@@ -78,6 +90,20 @@ com.soliscode.market.rfq/
 | `RfqLeaseHolder` | In Topology B/C: owns a `LeaseManager` (lease key `market/rfq/lease/shard-N`). Heartbeats on a background thread. Exposes `isHeld()` and `currentFencingToken()` to `RfqEngine`. In Topology A: wraps `InMemoryLeaseManager` (always held). |
 | `RfqTimerCommandPublisher` | In primary role: submits synthetic `RfqCommand` frames (`WINDOW_EXPIRED`, `QUOTE_EXPIRED`, `SELECTION_TIMEOUT`, `NEGOTIATION_TIMEOUT`) to the RFQ sequencer when a timer fires. |
 | `RfqTimerStateTracker` | In standby role: records timers as `FIRED_PENDING` when they fire. On lease acquisition, submits all `FIRED_PENDING` timer commands before resuming log tailing. Provides idempotency via `RfqProcessor` state machine. |
+| `RfqParticipants` | T-0310 (ADR 065 §4): numbers each CompID the first time a logon names it, in log order (the RFQ participant number); maps the run's session numbers to participants; keeps each participant's logon facts (firm, whether it deals). |
+| `RfqClientIds` | T-0310: the clients' own ids the engine has seen (a QuoteReqID and QuoteRespID per session, a dealer's QuoteID per participant), each with its RFQ and indexed by it, forgotten with the remembered RFQs whatever the order they were sent in; refuses repeats and finds a dealer's quote by its own QuoteID. |
+| `EntryPolicy` | T-0310 (§3): presents the facts a QuoteRequest entry carries (instrument terms, dealer firms' facts, relationship policy) and the logons' facts to the processor as its `DealerPolicy` and `DealerRouter`, so the engine reads no resolver. |
+| `DealerCandidates` | T-0311: whom an RFQ invites: the candidates in the list's order (since T-0310 the entry's CompIDs, sorted), one dealer a firm in an order rotated by the RFQ id, then the firms' further dealers. |
+| `RfqHeld` | T-0310: what an RFQ holds beside its terms: its quote window, the venue settings that act on an open RFQ (captured at open), the selection and reply-window deadlines. |
+| `RfqSelection` | T-0310 (§6): an RFQ's selection while its risk check is pending: both legs, the check id, and every later effect on the RFQ waiting in log order (`WAIT_*` kinds). |
+| `DealerWithdrawals` | T-0310 (§6, Rule DC-3): a dealer's withdrawals on disconnect that wait for a pending check; its `WITHDRAWALS_DONE` (which opens the logon gate) is journaled when the last is applied or its RFQ ends at an `END` start. |
+| `RfqDayCut` | T-0310 (§6): holds an `EOD_CUT` while selections are under way; writes its marker (and any later cut's) when the last ends, then asks the checks deferred behind it. |
+| `RfqStartCommand` | T-0310 (§5): the start command (`VENUE_RESTARTED`) with the run's settings (`RfqRunSettings`, `market-api`). |
+| `RfqCommandSource` | T-0310: the command log read from its start, for a start's replay. |
+| `RfqEventComparator` | T-0310: how the replay compares an event it makes with the journal's (`market-app` wires one comparing encoded bytes; `FIELDS` compares fields, for tests). |
+| `RfqReplayMismatchException` | T-0310: a start refused, the replay not matching the journal. |
+
+Deleted by T-0310: `RfqRisk`, `BlockedDealers` (the risk check is asked of the gateway, below), `strategy/PerInstrumentWindowStrategy` (the window types' logic is in `QuoteWindowManager`, from the window the entry carries; the strategy classes remain as fallbacks for tests that drive a processor without an entry), and the dealer-id map.
 
 ---
 
@@ -1971,7 +1997,9 @@ The `market-rfq` module has no knowledge of FIX protocol details. All FIX transl
 
 ### 10.7 Risk for Both Sides (T-0308)
 
-Feature 011 design "Risk for both sides", Rule RK.
+Feature 011 design "Risk for both sides", Rule RK. *Changed by T-0310 (10.10): the engine no longer
+calls `RfqRiskCheck`; it asks the requester's gateway through the log. `RfqRisk`, `BlockedDealers` and
+the sweep below are gone, and `RfqTradesInFlight` is keyed by check id. The rest describes T-0308.*
 
 - **The port.** `RfqRiskCheck` (`market-api`): `check(...)` returns `PASS`, `REQUESTER_BLOCKED`, `REQUESTER_LIMIT`, `DEALER_BLOCKED` or `DEALER_LIMIT`, with `refusal()` the text; `dealerBlocked(dealerId, accountId)`; `executing(tradeId, ...)`. `RfqRiskCheck.NONE` passes everything.
 - **The engine.** `RfqEngine.setRiskCheck(check, withdrawOnDealerLimit)` builds an `RfqRisk` (the check, an engine-owned `BlockedDealers`, the `dealer-limit-refusal` choice), passed to `RfqProcessor.onHitLift` and `autoExecuteBest` with each call.
@@ -1987,7 +2015,7 @@ Feature 011 design "Risk for both sides", Rule RK.
 Feature 011 design "The best-execution record", Rule BX.
 
 - **`BestExecutionLog`** (one per `RfqProcessor`, pre-allocated: `max-quotes` quote slots, `max-dealers` dealer slots, an arrival-order index) implements `RfqBestExecutionView` (`market-api`). `RfqProcessor`'s hooks fill it with the command's time (`RfqEventPublisher.commandTimeMs()`); every end the requester is told goes through `endRfq(state, quoteStatus, text, publisher)`. `finishBestExecution(selector, participantOf, endTimeMs)` ranks in place (an insertion sort over index arrays for the price ranks; the selector's order, standing quotes only, for the strategy rank), sets the cover and the counts, and returns `false` for a log never opened (a refused request).
-- **`RfqEngine.releaseProcessor`** finishes the log and calls `RfqEventPublisher.publishBestExecution(view)`: the lease checked, one reused event object appended straight to the journal (no participant stamping, no away-dealer filter). `configureBestExecution(maxQuotes, strategyName, venueStartMs)` sizes every pooled processor's log (`RfqProcessorPool.forEach`). `onVenueRestarted` and `recover`'s crash rule journal partial `RfqBestExecution` records (once per start).
+- **`RfqEngine.releaseProcessor`** finishes the log and calls `RfqEventPublisher.publishBestExecution(view)`: the lease checked, one reused event object appended straight to the journal (no participant stamping, no away-dealer filter). `configureBestExecution(maxQuotes, strategyName, venueStartMs)` sizes every pooled processor's log (`RfqProcessorPool.forEach`). `onVenueRestarted` and `recover`'s crash rule journal partial `RfqBestExecution` records (once per start). *(T-0310: gone; the start's replay holds every RFQ whole, so a start under END writes complete records, and the replay writes one a crash lost.)*
 - **Strategies** (`BestPriceStrategy`, `BestPriceAndSizeStrategy`, `WeightedStrategy`) hold one mutable comparator each and sort with `QuoteSort`, a stable insertion sort over `get`/`set`: no allocation per call, for AUTO_BEST too; one instance per engine, consumer thread only.
 - **Allocation.** `BestExecutionAllocationTest` pins zero bytes for finishing, ranking and publishing a record. `participantByTarget` (a `HashMap<Integer, Integer>`) boxes ids above 127 on lookup, as every event's participant stamping already does (a known N-10 gap, as is the publisher's `new Event(...)` per event).
 
@@ -2001,6 +2029,45 @@ Feature 011 design "Lists", Rule RF-LS.
 - **Commands naming a list's id**: QUOTE_CANCEL (Cancel All, `quoteId` 0) withdraws the dealer's quotes on every line of the list; STATUS_REQUEST answers for each line; a DEALER_PASS with a `lines` group passes each line. `latestRfqId` takes the highest line's id. A line's selection timeout is `RfqListSettings.selectionTimeoutSeconds` where 0 or more (`SelectionTimeoutMonitor.arm(rfqId, timeoutMs)`).
 - **Named dealers (T-0379, Rule LS-6).** `RfqProcessor.prepare`, on a request naming dealers, first makes the checks that follow from the named firms alone (the maximum, each firm against the requester via `DealerPolicy.mayAsk`/`isDealerFirm`, the minimum and Rule W-4 on the number named) and marks their refusal `refusalIsTheLists()`; then each firm against the instrument's list, then the dealers logged on, whose refusals are the line's. `onQuoteList` refuses the whole list (`refuseList`) at the first line so marked, whatever the reject mode; "Line k" is `RfqCommand.lineNumber(i)`, the line's place in the request.
 - **Wiring.** `RfqEngine.setListSettings(RfqListSettings)`, from `market.rfq.list.*` (`RfqListConfig` in `market-app`).
+
+### 10.10 Replayable from Its Log (T-0310)
+
+ADR 065; Feature 011 design "The engine replayable from its log".
+
+- **The logged time.** `RfqEngine.onCommand` stamps each command once; every decision reads that time
+  (`QuoteWindowManager`, the strategies and the two timeout monitors take `nowMs`). `TIMER_EXPIRY`
+  carries its deadline (`expireTimeMs`) and is applied only when the RFQ holds it; `RfqHeld` keeps the
+  selection deadline with its generation and the reply window's with its countered quote.
+- **Facts from the entry.** A QUOTE_REQUEST carries `RfqInstrumentTerms` (`market-api`) per request or
+  line, the dealer firms' facts and the relationship policy; `EntryPolicy` serves them to
+  `RfqProcessor.prepare`. SESSION_UP carries CompID, firm and whether the firm deals (`RfqParticipants`).
+  The run's settings come only from the start command (`applyRunSettings`).
+- **Ids.** The engine's counters give the RFQ id (lists and lines from one counter), quote id and
+  response reference; `RfqClientIds` checks the clients' ids. `RfqEventPublisher.publishParticipant`
+  and `publishContext` journal `PARTICIPANT` and `RFQ_CONTEXT` records.
+- **The start.** `RfqEngine.start(log, journal, comparator, settings)`: `replay` applies every logged
+  command with the publisher in replay mode (each event compared with the journal's, none written,
+  no print, no timer armed; events past the journal's end written unprinted;
+  `RfqReplayMismatchException` on a difference or a journal left over); then the start command is
+  logged and applied (`onStart`): the run before's sessions, online dealers and session numbers
+  cleared, the run's settings applied, then `endEveryOpenRfq` (END) or nothing (REBUILD), and
+  `rearmTimers` schedules every deadline held. `market-app`'s `RfqConfiguration.start` runs it before
+  the response poller is built.
+- **Order.** `RfqRegistry` walks go in RFQ id order (`forEach`, `forEachLive`), so the events do not
+  depend on its capacity.
+- **Risk.** At a hit, a counter's acceptance or an AUTO_BEST candidate the processor works out both
+  legs into its `RfqSelection` (`RISK_PENDING`); the engine gives the check id
+  (`(command number << 16) | n`), journals `RISK_CHECK` and has `RfqTimerCommandPublisher.scheduleRiskTimeout`
+  arm the timeout (timer type 5). `RISK_ANSWER` (or the timeout, as `REQUESTER_LIMIT` with "Risk check
+  unavailable") goes to `resolve`: `executeHeld` or `refuseHeld`, `RISK_RESOLVED`, the blocked scope's
+  quotes withdrawn on every RFQ (`withdrawBlockedScope`), the waiting effects applied in order at their
+  own times (`applyWaiting`), then `afterCommand` (AUTO_BEST's next candidate) and the day's cut
+  (`RfqDayCut`). A stale or second answer, and a stale risk expiry, are passed over.
+- **Threading.** Unchanged for the engine: one consumer thread owns all of the above. The timer thread
+  never drops a due timer: one the queue refuses is kept and offered again at its next pass. The gateway's
+  side (`market-session`): the RFQ response poller answers the checks (`RfqRiskAnswers`) and, at every
+  pass, flushes every `RfqCommandOutbox` (the library thread's session commands, the risk answers, the
+  venue's instrument and end-of-day commands) before reading new events.
 
 ---
 

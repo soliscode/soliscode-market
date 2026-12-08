@@ -5,7 +5,6 @@
 package com.soliscode.market.session;
 
 import java.util.function.IntFunction;
-import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
 import java.util.function.ToIntFunction;
 
@@ -29,7 +28,6 @@ public final class RfqTradeDownstream implements RfqTradeListener {
     private final IntFunction<@Nullable String> accountNames;
     private final IntFunction<String> symbols;
     private final LongSupplier clock;
-    private volatile LongConsumer settled = tradeId -> { };
 
     /// Creates the downstream.
     ///
@@ -54,14 +52,6 @@ public final class RfqTradeDownstream implements RfqTradeListener {
         this.clock = clockArg;
     }
 
-    /// T-0308: told each trade's id once both its legs are in positions and daily volume, so that the
-    /// RFQ risk check no longer counts it as in flight ([RfqPreTradeRisk#settled]).
-    ///
-    /// @param settledArg receives the trade id
-    public void setSettled(final LongConsumer settledArg) {
-        this.settled = settledArg;
-    }
-
     @Override
     public void onTrade(final RfqTrade trade) {
         RfqEvent requester = trade.requesterLeg();
@@ -70,8 +60,8 @@ public final class RfqTradeDownstream implements RfqTradeListener {
                 requester.quantity(), requester.price());
         positions.onRfqTrade(dealer.accountId(), dealer.instrumentId(), dealer.side(), dealer.quantity(),
                 dealer.price());
-        // T-0308 (design "Trades in flight"): counted now, so no longer in flight.
-        settled.accept(requester.tradeId());
+        // T-0308 (design "Trades in flight"), ADR 065: counted now; the risk check's RISK_RESOLVED, which
+        // follows both legs in the journal, releases it from the trades in flight (RfqRiskAnswers).
         lastPrices.updateRfq(requester.instrumentId(), requester.price());
         DropCopyService copies = dropCopy;
         if (copies != null) {

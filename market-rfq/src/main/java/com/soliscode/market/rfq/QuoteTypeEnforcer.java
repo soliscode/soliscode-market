@@ -18,10 +18,10 @@ import com.soliscode.market.api.RfqCommand;
 /// Thread safety: NOT thread-safe. Called exclusively from the RFQ consumer thread.
 public class QuoteTypeEnforcer {
 
-    private final boolean requireSpecification;
-    private final int defaultQuoteType; // 0=INDICATIVE, 1=TRADEABLE
+    private boolean requireSpecification;
+    private int defaultQuoteType; // 0=INDICATIVE, 1=TRADEABLE
     /// T-0342: what a QuoteRequest without QuoteType asks for: 0 indicative, 1 tradeable.
-    private final int requestDefaultQuoteType;
+    private int requestDefaultQuoteType;
 
     /// Creates an enforcer with the given policy; a request without QuoteType asks for tradeable
     /// quotes.
@@ -43,6 +43,40 @@ public class QuoteTypeEnforcer {
         this.requireSpecification = requireSpecificationArg;
         this.defaultQuoteType = defaultQuoteTypeArg;
         this.requestDefaultQuoteType = requestDefaultQuoteTypeArg == 0 ? 0 : 1;
+    }
+
+    /// ADR 065 (T-0310): sets the quote type rules for the run, from the start command's settings; on the
+    /// RFQ consumer thread only.
+    ///
+    /// @param requireSpecificationArg whether a quote must name its QuoteType
+    /// @param defaultQuoteTypeArg a quote's QuoteType when it names none: 0 indicative, 1 tradeable
+    /// @param requestDefaultQuoteTypeArg what a QuoteRequest without QuoteType asks for: 0 or 1
+    public void configure(final boolean requireSpecificationArg, final int defaultQuoteTypeArg,
+                          final int requestDefaultQuoteTypeArg) {
+        this.requireSpecification = requireSpecificationArg;
+        this.defaultQuoteType = defaultQuoteTypeArg;
+        this.requestDefaultQuoteType = requestDefaultQuoteTypeArg == 0 ? 0 : 1;
+    }
+
+    /// ADR 065: whether a quote must name its QuoteType.
+    ///
+    /// @return `true` when required
+    public boolean requiresSpecification() {
+        return requireSpecification;
+    }
+
+    /// ADR 065: a quote's QuoteType when it names none: 0 indicative, 1 tradeable.
+    ///
+    /// @return the QuoteType
+    public int defaultQuoteType() {
+        return defaultQuoteType;
+    }
+
+    /// ADR 065: what a QuoteRequest without QuoteType asks for: 0 indicative, 1 tradeable.
+    ///
+    /// @return the QuoteType
+    public int requestDefaultQuoteType() {
+        return requestDefaultQuoteType;
     }
 
     /// T-0342: the QuoteType a QuoteRequest asks for: 0 when it lets dealers send indicative quotes

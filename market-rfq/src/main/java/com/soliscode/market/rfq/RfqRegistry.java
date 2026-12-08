@@ -4,61 +4,64 @@
  */
 package com.soliscode.market.rfq;
 
+import java.util.TreeMap;
 import java.util.function.Consumer;
 
-import org.agrona.collections.Long2ObjectHashMap;
 import org.jspecify.annotations.Nullable;
 
 /// Maintains the mapping from `rfqId` to active `RfqProcessor`.
 ///
-/// Uses Agrona `Long2ObjectHashMap` for allocation-free long key lookup.
+/// ADR 065 (T-0310, section 5): walks go in RFQ id order ([#forEach]), so that the events a walk writes
+/// come in an order that depends on no capacity (a hash map's order did), and a replay writes them as the
+/// run did.
 ///
 /// Thread safety: NOT thread-safe. Single-threaded access from the RFQ consumer thread.
 public class RfqRegistry {
 
-    private final Long2ObjectHashMap<RfqProcessor> map;
+    private final TreeMap<Long, RfqProcessor> map = new TreeMap<>();
 
-    /// Creates a registry with the given initial capacity.
+    /// Creates an empty registry.
     ///
-    /// @param initialCapacity initial hash map capacity
+    /// @param initialCapacity ignored: the registry grows as RFQs open (kept for its callers)
     public RfqRegistry(final int initialCapacity) {
-        this.map = new Long2ObjectHashMap<>(initialCapacity, 0.65f);
+        // ordered by RFQ id; no capacity to size
     }
 
-    /// Registers a processor for the given RFQ ID.
+    /// Registers a processor under its RFQ id.
     ///
-    /// @param rfqId the RFQ identifier
-    /// @param processor the processor handling this RFQ
+    /// @param rfqId the RFQ
+    /// @param processor its processor
     public void put(final long rfqId, final RfqProcessor processor) {
         map.put(rfqId, processor);
     }
 
-    /// Returns the processor for the given RFQ ID, or `null` if not found.
+    /// The processor of an RFQ.
     ///
-    /// @param rfqId the RFQ identifier
-    /// @return the processor, or `null`
+    /// @param rfqId the RFQ
+    /// @return its processor, or `null`
     public @Nullable RfqProcessor get(final long rfqId) {
         return map.get(rfqId);
     }
 
-    /// Removes and returns the processor for the given RFQ ID.
+    /// Removes an RFQ's processor.
     ///
-    /// @param rfqId the RFQ identifier
-    /// @return the removed processor, or `null`
-    public RfqProcessor remove(final long rfqId) {
+    /// @param rfqId the RFQ
+    /// @return the processor removed, or `null`
+    public @Nullable RfqProcessor remove(final long rfqId) {
         return map.remove(rfqId);
     }
 
-    /// T-0301: calls `action` for every RFQ held.
+    /// Calls `action` with every registered processor, in RFQ id order. The action must not register or
+    /// remove a processor.
     ///
     /// @param action the action
     public void forEach(final Consumer<RfqProcessor> action) {
         map.values().forEach(action);
     }
 
-    /// Returns the number of active RFQ entries.
+    /// The number of registered processors.
     ///
-    /// @return entry count
+    /// @return the count
     public int size() {
         return map.size();
     }

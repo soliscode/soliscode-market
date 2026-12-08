@@ -37,6 +37,7 @@ public final class ChronicleRfqEventJournal implements RfqEventJournal, AutoClos
     private static final Logger LOG = LoggerFactory.getLogger(ChronicleRfqEventJournal.class);
 
     private final ChronicleQueue queue;
+    private final Path queueDir;
     private final RfqEventCodec codec = new RfqEventCodec();
     private final byte[] encoded = new byte[RfqEventCodec.MAX_LENGTH];
     private final UnsafeBuffer encodeBuffer = new UnsafeBuffer(encoded);
@@ -45,6 +46,7 @@ public final class ChronicleRfqEventJournal implements RfqEventJournal, AutoClos
     ///
     /// @param dir the queue's directory
     public ChronicleRfqEventJournal(final Path dir) {
+        this.queueDir = dir;
         this.queue = ChronicleQueue.singleBuilder(dir).rollCycle(LegacyRollCycles.DAILY).build();
     }
 
@@ -72,7 +74,7 @@ public final class ChronicleRfqEventJournal implements RfqEventJournal, AutoClos
         } else {
             tailer.toStart();
         }
-        return new Reader(tailer, position);
+        return new Reader(tailer, position, queueDir);
     }
 
     /// T-0307: the index of the last entry (read backwards from the end), 0 for an empty journal.
@@ -92,6 +94,7 @@ public final class ChronicleRfqEventJournal implements RfqEventJournal, AutoClos
 
     private static final class Reader implements RfqEventReader {
         private final ExcerptTailer tailer;
+        private final Path dir;
         private final RfqEventCodec codec = new RfqEventCodec();
         private final byte[] read = new byte[RfqEventCodec.MAX_LENGTH];
         private final UnsafeBuffer readBuffer = new UnsafeBuffer(read);
@@ -99,8 +102,9 @@ public final class ChronicleRfqEventJournal implements RfqEventJournal, AutoClos
         /// The thread that reads; a reader made at start-up is handed to the poller's thread.
         private @Nullable Thread owner;
 
-        Reader(final ExcerptTailer tailerArg, final long start) {
+        Reader(final ExcerptTailer tailerArg, final long start, final Path dirArg) {
             this.tailer = tailerArg;
+            this.dir = dirArg;
             this.position = start;
         }
 
@@ -120,7 +124,13 @@ public final class ChronicleRfqEventJournal implements RfqEventJournal, AutoClos
                 int length = (int) Math.min(bytes.readRemaining(), read.length);
                 bytes.read(read, 0, length);
                 position = dc.index();
-                return codec.decode(readBuffer, 0);
+                try {
+                    return codec.decode(readBuffer, 0);
+                } catch (final IllegalStateException e) {
+                    // ADR 065: an entry of another release's format is refused, never misread.
+                    throw new IllegalStateException(e.getMessage() + ": move the RFQ event journal " + dir
+                            + " away to start afresh", e);
+                }
             }
         }
 

@@ -1274,8 +1274,14 @@
     {
       "name": "market.rfq.restart.open-rfqs",
       "type": "java.lang.String",
-      "description": "ADR 048 (T-0306): what a restart does with an RFQ that was open. END (default): each ends, Text \"Venue restarted\", told to its requester and every dealer it invited through their sessions held offline. REBUILD: restored from the RFQ command log; not built until RQ-10 (#310), refused at start-up. No effect without persistence (Topology A).",
+      "description": "ADR 048 (T-0306): what a restart does with an RFQ that was open. END (default): each ends, Text \"Venue restarted\", told to its requester and every dealer it invited through their sessions held offline. REBUILD (ADR 065, T-0310): each goes on, restored by the replay of the RFQ command log every start makes; its requester and dealers are known by their CompIDs, the disconnect rules are not applied, and a deadline that passed while the venue was down fires at once. No effect without persistence (Topology A), where REBUILD is refused at start-up.",
       "defaultValue": "END"
+    },
+    {
+      "name": "market.rfq.risk.answer-timeout",
+      "type": "java.time.Duration",
+      "description": "ADR 065 (T-0310, section 6): how long the RFQ engine waits for the requester's gateway to answer a risk check of a trade it holds (a hit, a counter's acceptance, an AUTO_BEST candidate). When it passes, the trade is refused, \"Risk check unavailable\", and under AUTO_BEST the next quote is tried. A duration such as 2s or 500ms; it must be more than 0.",
+      "defaultValue": "2s"
     },
     {
       "name": "market.rfq.risk.dealer-limit-refusal",

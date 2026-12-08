@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -122,7 +121,6 @@ class ArtioMarketAcceptorBranchesTest {
     private final ArtioExecutionReportBuilder reports = mock(ArtioExecutionReportBuilder.class);
     private final OeOutboundSender oe = mock(OeOutboundSender.class);
     private final ReleasedRequests released = new ReleasedRequests();
-    private final Map<String, Integer> dealers = new ConcurrentHashMap<>();
 
     @BeforeEach
     void setUp() {
@@ -150,10 +148,10 @@ class ArtioMarketAcceptorBranchesTest {
         acceptor.setRfqLogonGate(gate);
         Session s = session(TARGET, 10L, SessionState.ACTIVE);
         acceptor.onSessionStart(s);
-        when(translator.translateQuote(any(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any()))
+        when(translator.translateQuote(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any()))
                 .thenReturn(new MutableRfqCommand());
         deliver(acceptor, s, "35=S|117=Q1|131=R1|", 'S');
-        int dealer = Objects.requireNonNull(dealers.get(TARGET));
+        String dealer = TARGET; // ADR 065: the gate is keyed by the dealer's CompID
 
         assertThat(acceptor.disconnectSession(SENDER, "NOBODY", "gone")).isFalse();
         assertThat(acceptor.disconnectSession(SENDER, TARGET, "removed")).isTrue();
@@ -163,24 +161,68 @@ class ArtioMarketAcceptorBranchesTest {
         assertThat(gate.isPending(dealer)).as("withdrawing its quotes").isTrue();
         MutableRfqCommand down = lastRfq(7);
         assertThat(down.side()).as("withdraw").isEqualTo(1);
-        assertThat(down.dealerId()).isEqualTo(dealer);
+        assertThat(down.sessionId()).as("the session going down").isPositive();
         verify(cod, never()).onDisconnect(anyInt(), any(), any()); // marked displaced: it is not coming back
     }
 
     @Test
-    @DisplayName("a quote withdrawal the RFQ engine cannot take lets the dealer log on again at once")
-    void aQuoteWithdrawalTheEngineCannotTakeOpensTheGate() {
+    @DisplayName("ADR 065: a quote withdrawal a full queue cannot take yet is kept, and the gate stays shut")
+    void aQuoteWithdrawalTheEngineCannotTakeIsKept() {
         ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
         RfqLogonGate gate = new RfqLogonGate();
         acceptor.setRfqLogonGate(gate);
         Session s = session(TARGET, 11L, SessionState.ACTIVE);
         acceptor.onSessionStart(s);
-        acceptor.quoted(Objects.requireNonNull(dealers.get(TARGET)));
+        acceptor.quoted(TARGET);
         when(rfq.send(any())).thenReturn(false);
 
         acceptor.onDisconnect(1, s, DisconnectReason.REMOTE_DISCONNECT);
 
-        assertThat(gate.isPending(Objects.requireNonNull(dealers.get(TARGET)))).isFalse();
+        assertThat(gate.isPending(TARGET)).as("the engine will report the withdrawal").isTrue();
+        assertThat(acceptor.rfqSessionCommands().keptNow()).isEqualTo(1);
+        when(rfq.send(any())).thenReturn(true);
+        assertThat(acceptor.rfqSessionCommands().flush()).isTrue();
+        assertThat(lastRfq(7).side()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ADR 065: while a session command is kept, a client's RFQ command is refused venue busy, not sent "
+            + "ahead of it")
+    void aClientCommandWaitsBehindAKeptSessionCommand() {
+        registry.register(new SessionRegistry.SessionInfo(SENDER, "REQ2", 7, SessionRegistry.SessionType.ORDER_ENTRY,
+                Set.of(), true, com.soliscode.market.api.RfqRole.REQUESTER, false));
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 13L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        when(translator.translateQuoteCancel(any(), anyInt(), anyInt(), anyInt(), any(), any()))
+                .thenAnswer(inv -> new MutableRfqCommand().commandType(3).sessionId(1));
+        // The queue has room for a client's command but, for now, none for a logon.
+        org.mockito.Mockito.doAnswer(inv -> ((RfqCommand) inv.getArgument(0)).commandType() != 8).when(rfq)
+                .send(any());
+        Session other = session("REQ2", 14L, SessionState.ACTIVE);
+        acceptor.onSessionStart(other);
+        assertThat(acceptor.rfqSessionCommands().keptNow()).as("REQ2's logon kept").isEqualTo(1);
+
+        deliver(acceptor, s, "35=Z|117=Q1|", 'Z');
+        assertThat(lastBusinessReject().text().toString()).isEqualTo(MatchingDispatchFailureHandler.VENUE_BUSY_TEXT);
+
+        org.mockito.Mockito.doReturn(true).when(rfq).send(any());
+        deliver(acceptor, s, "35=Z|117=Q2|", 'Z');
+        ArgumentCaptor<RfqCommand> sent = ArgumentCaptor.forClass(RfqCommand.class);
+        verify(rfq, atLeastOnce()).send(sent.capture());
+        List<Integer> taken = new ArrayList<>();
+        Map<RfqCommand, Boolean> seen = new java.util.IdentityHashMap<>();
+        for (final RfqCommand c : sent.getAllValues()) {
+            if (seen.put(c, Boolean.TRUE) == null) {
+                taken.add(c.commandType());
+            }
+        }
+        assertThat(taken).as("TARGET's logon, REQ2's (kept, then sent), then the cancel")
+                .containsExactly(8, 8, 3);
+        MutableRfqCommand up = (MutableRfqCommand) sent.getAllValues().stream()
+                .filter(c -> c.commandType() == 8 && "REQ2".contentEquals(c.compId())).findFirst().orElseThrow();
+        assertThat(up.firmDeals()).as("a requester logs on to RFQ too, and does not deal").isFalse();
+        assertThat(up.firmId()).isEqualTo(7);
     }
 
     @Test
@@ -191,13 +233,13 @@ class ArtioMarketAcceptorBranchesTest {
         acceptor.setRfqLogonGate(gate);
         Session first = session(TARGET, 12L, SessionState.ACTIVE);
         acceptor.onSessionStart(first);
-        acceptor.quoted(Objects.requireNonNull(dealers.get(TARGET)));
+        acceptor.quoted(TARGET);
         acceptor.markDisplacement(KEY);
 
         acceptor.onDisconnect(1, first, DisconnectReason.LOGOUT);
 
         verify(cod, never()).onDisconnect(anyInt(), any(), any());
-        assertThat(gate.isPending(Objects.requireNonNull(dealers.get(TARGET)))).isFalse();
+        assertThat(gate.isPending(TARGET)).isFalse();
         assertThat(lastRfq(7).side()).as("not withdrawn").isZero();
     }
 
@@ -380,9 +422,11 @@ class ArtioMarketAcceptorBranchesTest {
 
         assertThat(acceptor.sessionFor(KEY)).isSameAs(back);
         assertThat(acceptor.idToSessionMap().get(1)).isSameAs(back);
-        assertThat(acceptor.idToSessionMap().get(dealers.get(TARGET))).isSameAs(back);
+        assertThat(acceptor.idToSessionMap()).as("ADR 065: by session id alone").hasSize(1);
         verify(rfq, times(1)).send(any());
-        assertThat(lastRfq(8).dealerId()).isEqualTo(dealers.get(TARGET));
+        assertThat(lastRfq(8).compId().toString()).isEqualTo(TARGET);
+        assertThat(lastRfq(8).sessionId()).isEqualTo(1);
+        assertThat(lastRfq(8).firmDeals()).as("its RFQ role may quote").isTrue();
     }
 
     @Test
@@ -414,9 +458,9 @@ class ArtioMarketAcceptorBranchesTest {
                     return null;
                 });
 
-        when(translator.translateQuote(any(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any()))
+        when(translator.translateQuote(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any()))
                 .thenAnswer(call -> {
-                    limits.checker().check("S", call.getArgument(6));
+                    limits.checker().check("S", call.getArgument(5));
                     return null;
                 });
         when(translator.translateCancelReplace(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(), anyInt(), any(),
@@ -497,7 +541,7 @@ class ArtioMarketAcceptorBranchesTest {
     }
 
     @Test
-    @DisplayName("a requester-only session is no dealer: no invitation at its logon and no quotes at its disconnect")
+    @DisplayName("a requester-only session logs on to RFQ as no dealer, and has no quotes at its disconnect")
     void aRequesterOnlySessionIsNoDealer() {
         registry.register(new SessionRegistry.SessionInfo(SENDER, "REQ1", 7, SessionRegistry.SessionType.ORDER_ENTRY,
                 Set.of(), true, com.soliscode.market.api.RfqRole.REQUESTER, false));
@@ -513,11 +557,12 @@ class ArtioMarketAcceptorBranchesTest {
         Session back = session("REQ1", 45L, SessionState.ACTIVE);
         acceptor.onSessionStart(back);
         assertThat(acceptor.idToSessionMap().get(1)).isSameAs(back);
-        assertThat(dealers).doesNotContainKey("REQ1");
+        MutableRfqCommand up = lastRfq(8);
+        assertThat(up.compId().toString()).as("ADR 065: SESSION_UP for a requester too").isEqualTo("REQ1");
+        assertThat(up.firmDeals()).isFalse();
 
         acceptor.onDisconnect(1, back, DisconnectReason.REMOTE_DISCONNECT);
         MutableRfqCommand down = lastRfq(7);
-        assertThat(down.dealerId()).as("no dealer").isZero();
         assertThat(down.side()).isZero();
     }
 
@@ -529,7 +574,7 @@ class ArtioMarketAcceptorBranchesTest {
         ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
         Session s = session("DLR1", 46L, SessionState.ACTIVE);
         acceptor.onSessionStart(s);
-        acceptor.quoted(Objects.requireNonNull(dealers.get("DLR1")));
+        acceptor.quoted("DLR1");
 
         acceptor.onDisconnect(1, s, DisconnectReason.REMOTE_DISCONNECT);
 
@@ -589,7 +634,7 @@ class ArtioMarketAcceptorBranchesTest {
         ArtioMarketAcceptor acceptor = new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(), store,
                 dispatcher, rfq, dropCopy, cod, translator, reports, new PendingCancelAllRegistry(), null,
                 new FeatureSetHolder(MarketFeatureSet.empty()), Map.of(), mock(Transport.class), null, true,
-                dealers, MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null, oe);
+                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null, oe);
         Session s = session(TARGET, 80L, SessionState.ACTIVE);
         acceptor.onSessionStart(s);
 
@@ -603,7 +648,7 @@ class ArtioMarketAcceptorBranchesTest {
     }
 
     @Test
-    @DisplayName("each RFQ message goes to the RFQ engine, a requester's with its own dealer id")
+    @DisplayName("each RFQ message goes to the RFQ engine")
     void eachRfqMessageGoesToTheRfqEngine() {
         ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
         Session s = session(TARGET, 90L, SessionState.ACTIVE);
@@ -611,15 +656,15 @@ class ArtioMarketAcceptorBranchesTest {
         MutableRfqCommand request = new MutableRfqCommand();
         when(translator.translateQuoteRequest(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any(), any()))
                 .thenReturn(request);
-        when(translator.translateQuote(any(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any()))
+        when(translator.translateQuote(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any()))
                 .thenReturn(null);
-        when(translator.translateQuoteCancel(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(), any()))
+        when(translator.translateQuoteCancel(any(), anyInt(), anyInt(), anyInt(), any(), any()))
                 .thenReturn(new MutableRfqCommand());
-        when(translator.translateQuoteResponse(any(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), any(),
+        when(translator.translateQuoteResponse(any(), anyInt(), anyInt(), anyInt(), anyInt(), any(),
                 any())).thenReturn(new MutableRfqCommand());
-        when(translator.translateQuoteRequestReject(any(), anyInt(), anyInt(), anyInt(), anyInt(), any()))
+        when(translator.translateQuoteRequestReject(any(), anyInt(), anyInt(), anyInt(), any()))
                 .thenReturn(new MutableRfqCommand());
-        when(translator.translateQuoteStatusRequest(any(), anyInt(), anyInt(), anyInt(), anyInt(), any()))
+        when(translator.translateQuoteStatusRequest(any(), anyInt(), anyInt(), anyInt(), any()))
                 .thenReturn(new MutableRfqCommand());
 
         deliver(acceptor, s, "35=R|131=QR1|", 'R');
@@ -629,7 +674,7 @@ class ArtioMarketAcceptorBranchesTest {
         deliver(acceptor, s, "35=AG|131=QR3|", 'A' | ((long) 'G' << 8));
         deliver(acceptor, s, "35=a|649=QS1|", 'a');
 
-        assertThat(request.dealerId()).isEqualTo(dealers.get(TARGET));
+        assertThat(request.sessionId()).as("as the translator made it").isZero();
         verify(rfq, times(6)).send(any()); // the SESSION_UP, and every message but the Quote (null)
         verify(translator.rfqLists()).afterDispatch(eq(true), any());
 
@@ -726,7 +771,7 @@ class ArtioMarketAcceptorBranchesTest {
         ArtioMarketAcceptor acceptor = new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(), store,
                 dispatcher, rfq, dropCopy, cod, translator, reports, new PendingCancelAllRegistry(), null,
                 new FeatureSetHolder(allFeatures()), Map.of(), mock(Transport.class), null, true,
-                dealers, MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, participants, oe);
+                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, participants, oe);
         Session s = session(TARGET, 130L, SessionState.ACTIVE);
         acceptor.onSessionStart(s);
         StampedCommand cmd = new StampedCommand(1, 77L);
@@ -1478,7 +1523,7 @@ class ArtioMarketAcceptorBranchesTest {
         ArtioMarketAcceptor acceptor = new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(), store,
                 dispatcher, rfq, dropCopy, cancelling, translator, reports, new PendingCancelAllRegistry(), null,
                 new FeatureSetHolder(allFeatures()), Map.of(), mock(Transport.class), null, true,
-                dealers, MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null, oe);
+                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null, oe);
         Session s = session(TARGET, 310L, SessionState.ACTIVE);
         acceptor.onSessionStart(s);
         ArgumentCaptor<Integer> number = ArgumentCaptor.forClass(Integer.class);
@@ -1719,7 +1764,7 @@ class ArtioMarketAcceptorBranchesTest {
         Transport<MatchingCommand, MatchingEvent> matching = mock(Transport.class);
         return new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(), store, dispatcher, rfq, dropCopy,
                 cod, translator, reports, new PendingCancelAllRegistry(), null, new FeatureSetHolder(allFeatures()),
-                Map.of(), matching, limits, true, dealers, semantics, 5, executor, null, oe);
+                Map.of(), matching, limits, true, semantics, 5, executor, null, oe);
     }
 
     private static MarketFeatureSet allFeatures() {

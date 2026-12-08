@@ -14,6 +14,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqDealerFeedback;
@@ -32,6 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// when an RFQ trades, under each dealer-feedback level: who the cover is (Rule BX-3), the traded
 /// price under BEST, dealers with no quote, dealers that are done, and the level an RFQ keeps.
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqEngineDealerFeedbackTest {
 
     private static final int REQUESTER = 1;
@@ -60,15 +62,15 @@ class RfqEngineDealerFeedbackTest {
     private final CapturingTransport timers = new CapturingTransport();
     private final RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(timers);
     private final Policy policy = new Policy();
-    private RfqEngine engine = engine(false);
+    private TestRfqEngine engine = engine(false);
 
-    private RfqEngine engine(final boolean autoBest) {
+    private TestRfqEngine engine(final boolean autoBest) {
         int[] every = {D2, D3, D5, D7};
         Map<Integer, int[]> lists = new HashMap<>();
         for (final int instrument : new int[] {TRADED_AWAY, NONE, COVER, BEST}) {
             lists.put(instrument, every);
         }
-        RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        TestRfqEngine e = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), new BestPriceStrategy(),
                 new DealerRouter(lists, every), RfqTradeReporter.none(), null, timerPublisher,
                 new QuoteTypeEnforcer(false, 1), POOL, true, false, 0, autoBest ? 1 : 0, 0, 0, 120L, clock);

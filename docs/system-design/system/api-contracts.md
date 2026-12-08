@@ -315,6 +315,38 @@ version 9. Two new types: command `EOD_CUT` (13, the business date `yyyymmdd` in
 sent by the end-of-day run, and event `EOD_CUT` (14, the date in the price), journal-only, never
 sent to a session.
 
+**As built (T-0310, ADR 065).** Schema version 19. Nothing older is read: an RFQ command log or event
+journal entry of another version is refused at start, naming the directory to move away.
+- **Command-log entries** start, as journal entries do, with `0xFF` and the schema version, then the
+  block (136 bytes), every group (written on every entry, empty when none) and the var-data. The block
+  gains a risk answer's verdict, blocked scope kind and id, and check id; on `SESSION_UP` whether the
+  participant's firm deals; on `QUOTE_REQUEST` whether the requester's dealer relationships are
+  restricted. New groups after `lines`: the instrument's terms an RFQ opens under (`terms`, 0 or 1,
+  with the dealer list as CompIDs; each line's own `lineTerms` inside `lines`), the facts about each
+  dealer firm the request names or a list holds (`dealerFirms`), the dealer firms a restricted
+  requester may ask (`allowedDealerFirms`), and the run's venue settings (`runSettings`, 0 or 1, on the
+  start command only). Var-data: the client's own id, the dealer's own QuoteID a cancel or status
+  request names (each ASCII, at most 64 bytes), the participant's CompID (ASCII, at most 254), and a risk answer's text
+  (UTF-8). The session identity is the run's session number; the engine maps it to the participant
+  from the session's logon, and gives the RFQ, quote and response ids itself.
+- **Command types.** `VENUE_RESTARTED` (12) is the start command, logged at every start (the first
+  included) with the run's settings and restart mode. `SESSION_UP` (8) is sent for every session that
+  may use RFQ, requesters too, with its CompID, firm and whether it deals. `TIMER_EXPIRY` (5) carries
+  its deadline (timer type 5 is a risk check's timeout). New: `RISK_ANSWER` (14), the requester's
+  gateway's answer to a risk check: the check id, the verdict (pass, the requester blocked or over a
+  limit, the dealer blocked or over a limit), the refusal's text and, for a blocked dealer, the scope
+  (participant, firm or account).
+- **Event block** (184 bytes) gains a check id, an RFQ command number, a venue id, the requester's
+  firm, a client id's kind, and a risk check's dealer leg (side, price, quantity, firm, account). New
+  journal-only record types, never sent to a session: `PARTICIPANT` (16: an RFQ participant number
+  and, in the text, its CompID, journaled the first time the engine numbers a CompID), `RFQ_CONTEXT`
+  (17: a command's number, the venue id it gave, the client's id in the text and its kind, journaled
+  before the first event that echoes it; kind 5 is the QuoteID a QuoteStatusRequest named, as sent, under
+  the request's reference), `RISK_CHECK` (18: the check id and both legs of the trade the
+  engine holds) and `RISK_RESOLVED` (19: the check id and its outcome, traded, refused or ended; after a
+  trade it follows both legs, which carry the check id). Every event's participant is the RFQ
+  participant number.
+
 **FIX 4.4 deviation — MDEntryType=B (TradeVolume):** `MDEntryType=B` (TradeVolume) is defined in FIX 4.4 but its use within `MarketDataSnapshotFullRefresh` (35=W) — as SESSION_STATS last-trade volume — is non-standard; this deviation should be disclosed in FIX certification.
 
 ### AdminCommand (Admin Process → Target Process)
@@ -669,7 +701,11 @@ Where the venue still differs:
 | Trade id: SecondaryExecID (527) on ExecutionReports; TrdMatchID (880) and SecondaryExecID (527) on TradeCaptureReport | the venue | both sides | One per trade, the same on both ExecutionReports (T-0306) and on the drop-copy TradeCaptureReport (T-0307) [RQ-7]. A decimal number, from the RFQ command that executed (ADR 048). FIX 4.4's ExecutionReport has no TradeReportID. The TradeCaptureReport's TradeReportID (571) is the drop copy's own counter, not the trade id (ADR 049 §6). |
 | ExecID (17) | the venue | each side | Per report, derived from its position in the RFQ event journal, as an order fill's is from the event journal's (ADR 045, ADR 048). The same in every run of a venue with persistence. |
 
-Ids are printable ASCII, at most 64 characters, and compared exactly [RQ-1].
+Ids are printable ASCII, at most 64 characters, and compared exactly [RQ-1]. Since T-0310 a
+client's id that is longer, or has a character outside ASCII, is refused, Text "QuoteReqID (131) is
+longer than 64 characters" or "QuoteReqID (131) must be ASCII" (QuoteID (117), QuoteRespID (693),
+QuoteStatusReqID (649) the same), each by its message's refusal below; the venue checks a repeated
+id after it has taken the message in order, so an id sent just before is known.
 
 **One id space per session.** A session's ClOrdIDs (11), the QuoteIDs it sends as a dealer and
 the QuoteRespIDs it sends as a requester are unique across all three, for as long as the
@@ -1050,8 +1086,7 @@ models", numbered as sent), since a line naming the requester would name it on e
   trading session: the end of day has nothing of RFQ's to do, and in the Treasury week (T-0291)
   RFQs run from each 18:30 open to the 17:30 close, none in the break.
 - **A venue restart** (T-0306, ADR 048). With persistence (Topology B/C), an RFQ open at the restart
-  ends, Text "Venue restarted" (`market.rfq.restart.open-rfqs` END, the default; REBUILD, which would
-  restore it, is refused at start-up until RQ-10): the requester is sent QuoteStatusReport, QuoteStatus
+  ends, Text "Venue restarted" (`market.rfq.restart.open-rfqs` END, the default): the requester is sent QuoteStatusReport, QuoteStatus
   6, its own QuoteReqID, QuoteID the RFQ's id; every dealer it invited is sent QuoteStatusReport about
   the RFQ (QuoteReqID and QuoteID the RFQ's id, QuoteStatus 6), whether or not it had a quote. These,
   and every RFQ message the venue had decided but not sent before the restart, go to the
@@ -1061,6 +1096,13 @@ models", numbered as sent), since a line naming the requester would name it on e
   disconnects ended, while the venue remembers the RFQ. A trade done before the restart stands; its
   reports keep their ExecIDs and trade id. Ids continue: the next RFQ's id is above every
   earlier one. Topology A keeps nothing across a restart.
+  Under `REBUILD` (T-0310, ADR 065) nothing is ended at the restart: each RFQ open goes on, under its
+  own ids, and its participants log on again to find it in progress. A deadline that passed while the
+  venue was down (the window, a quote's ValidUntilTime, the selection timeout) is applied at once, so
+  an RFQ can end before its participants are back; they are told by resend at logon. A dealer's
+  quotes are not withdrawn by the restart, nor a requester's RFQs ended (Rule DC-1 applies to a
+  participant's disconnect, not the venue's). RFQ directories written by another release are refused
+  at start: the operator moves them away, and ids then start again.
 
 ##### Lists (T-0355, RQ-21)
 
@@ -1117,8 +1159,9 @@ naming none), when:
 | Under `reject-mode: WHOLE_LIST`, any line refused | that line's | "Line *k*: " and that line's Text (*k* counted from 1) |
 
 A list the session layer refuses reserves nothing: its QuoteReqID may be sent again. A list sent to
-the engine has used its QuoteReqID, whatever the engine answers, and so has one refused for a full
-queue, as a single request's has. Under the throttle's QUEUE action a list longer than its
+the engine has used its QuoteReqID, whatever the engine answers, as a single request's has. Since
+T-0310 the engine, not the session layer, checks a QuoteReqID, so one refused for a full queue
+("Venue busy") has not reached it and may be sent again. Under the throttle's QUEUE action a list longer than its
 2,048-byte slot (about ten lines) is refused as too large to queue, as any message is.
 
 **Named dealers on a list** (T-0379). A client names the dealers for the list as a whole, as on the
@@ -1210,13 +1253,13 @@ The reason is always in Text (58), in the words of Feature 011.
 | QuoteRequest: an ExpireTime already past | QuoteRequestReject | 658 = 4 (Too Late to Enter) |
 | QuoteRequest: an ExpireTime that is not a UTCTimestamp | QuoteRequestReject | 658 = 99 (Other) |
 | Dealer's QuoteRequestReject with a reason other than 10 (Pass) | BusinessMessageReject | 380 = 0 (Other) |
-| QuoteStatusRequest naming an instrument or a QuoteID the venue does not know for the session, or matching nothing of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found), QuoteStatusReqID and the QuoteID named echoed |
+| QuoteStatusRequest naming an instrument or a QuoteID the venue does not know for the session, or matching nothing of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found), QuoteStatusReqID and the QuoteID named echoed; a dealer's own QuoteID it does not know, Text "Unknown QuoteID: *x*"; a venue id (`R`, `Q` or `L` and digits) it does not know, no Text (T-0310: was "Unknown QuoteID: *x*") |
 | QuoteStatusRequest with SubscriptionRequestType (263) 2 ("SubscriptionRequestType (263) 2: there is no subscription to end; the venue sends each change") or a value other than 0, 1, 2 ("SubscriptionRequestType (263) must be 0, 1 or 2") | QuoteStatusReport | 297 = 5 (Rejected), QuoteStatusReqID echoed (T-0363) |
 | QuoteRequest: the session is not a requester, or names a dealer firm it may not ask: not a dealer firm, its own, without a dealer on the instrument's list, or outside its firm's relationships, all "Dealer firm *f* may not be asked" (T-0311) | QuoteRequestReject | 658 = 6 (Not Authorized to Request Quote) |
 | QuoteRequest: no eligible dealer logged on ("No eligible dealers for this instrument"), or no dealer list with `market.rfq.no-dealer-list: REJECT` ("No dealer list for this instrument"); more dealer firms named than the instrument's maximum ("More dealers named (*n*) than this instrument's maximum (*m*)") or the venue's `max-dealers` ("More dealers named (*n*) than the venue's maximum (*m*)"); fewer dealer firms to ask than the instrument's minimum ("Fewer dealers than this instrument's minimum (*m*): *k* can be asked") (T-0311); under `ANONYMOUS`, fewer than the instrument's anonymous minimum, named or reached ("Too few dealers for an anonymous request: *k* can be asked, at least *m* are needed", T-0313) | QuoteRequestReject | 658 = 8 (No Market for Instrument) |
 | QuoteRequest: duplicate QuoteReqID, a QuoteType (537) other than 0 or 1 ("QuoteType (537) must be 0 (Indicative) or 1 (Tradeable)"), the venue's RFQ capacity full, a malformed Parties entry ("PartyID (448) must begin each Parties entry", "PartyRole (452) is required on each Parties entry", "PartyIDSource (447) of a named dealer must be D (the venue's firm id)", "PartyID (448) of a named dealer must be a firm id: *x*"), more than one dealer firm under a FIRST_RESPONSE window ("FIRST_RESPONSE window type requires a single-dealer RFQ", Rule W-4, T-0311), a two-way request (no Side) under `execution-mode: AUTO_BEST` ("A two-way request needs the requester's acceptance: the venue executes against the best quote (AUTO_BEST)", T-0312), any other | QuoteRequestReject | 658 = 99 (Other) |
 | Quote: not invited, quoting closed, the side the requester needs missing, a price of 0, off tick, more precise than the venue holds, ValidUntilTime past the RFQ's under quote life `END_AT_CLOSE` (T-0361), already past or not a UTCTimestamp, the dealer has passed, a revision where `allow-dealer-quote-update` is off, an indicative quote on a request for tradeable quotes ("Indicative quote refused: the request asked for tradeable quotes (QuoteType 1)", T-0342), a size stated on an RFQ hiding the size under `EXACT` ("The size is not shown on this RFQ: quote without BidSize, OfferSize or OrderQty", T-0312), a side's size below the instrument's minimum ("Quoted OfferSize *n* is below the minimum, *f*", or BidSize, or OrderQty, T-0358), a size of 0 or less sent in OrderQty or on a side the requester may take ("Quoted quantity must be above 0", T-0358), a QuoteID the session has already used (as a QuoteID, ClOrdID or QuoteRespID) | QuoteStatusReport | 297 = 5 (Rejected) |
-| QuoteCancel: no such live quote of the session's | QuoteStatusReport | 297 = 9 (Quote Not Found) |
+| QuoteCancel: no such live quote of the session's; one naming a QuoteID the dealer never sent, Text "Unknown QuoteID: *x*" and that QuoteID echoed in 117 (T-0310; was "No live quote *x* of this dealer") | QuoteStatusReport | 297 = 9 (Quote Not Found) |
 | QuoteResponse or NewOrderSingle (D): the quote is no longer live (withdrawn, expired, revised, or the RFQ already traded), indicative, or the quantity or side does not fit (T-0358: OrderQty above the quote's tradeable size, "OrderQty (38) is above the quote's size, *t*", or below the smaller of the minimum and that size, "OrderQty (38) is below the minimum, *f*") | ExecutionReport | 150 = 8, 39 = 8, OrdType `D`, OrdRejReason 0, ClOrdID the QuoteRespID (or the order's ClOrdID) |
 | QuoteResponse: a QuoteRespID the session has already used (as a QuoteRespID, ClOrdID or QuoteID) | ExecutionReport | 150 = 8, OrdRejReason 6 (Duplicate Order) |
 | QuoteResponse or NewOrderSingle (D): the trade would break one of the requester's limits (MAX_ORDER_NOTIONAL on the instrument's notional, a position limit, a daily-volume limit), Text as for an order ("Order notional exceeds maximum", "Position limit exceeded", "Daily volume limit exceeded"); or one of the dealer's, Text "Refused by the dealer's risk limits". Nothing trades; the requester may accept another quote. The dealer is not told; its quote stays live, or is withdrawn under `market.rfq.risk.dealer-limit-refusal: WITHDRAW_QUOTE` (T-0308, Feature 011 Rule RK) | ExecutionReport | 150 = 8, 39 = 8, OrdRejReason 3 (Order Exceeds Limit; the reject-code preset's, ADR 021) |
@@ -1238,6 +1281,9 @@ The reason is always in Text (58), in the words of Feature 011.
 | A dealer's accept or decline: no counter outstanding on its quote ("No counter outstanding on this quote"), an accept whose Price is not the counter's ("Price (44) is not the counter's price"), past the quote's ValidUntilTime, on an RFQ that has ended ("The RFQ has ended"), the dealer killed or suspended ("Kill switch active", "Firm suspended"), the trade refused by its own risk limits (the check's text) or the requester's ("The counter could not be traded"; the requester is told "Counter ended: " and its own reason), a QuoteRespID already used (T-0357) | QuoteStatusReport | 297 = 5 (Rejected), QuoteID the dealer's own |
 | Quote: QuoteType 3 (Counter) not answering an outstanding counter ("QuoteType 3 (Counter) answers a counter"), or an indicative quote answering one ("A counter is answered by a firm quote: QuoteType 0 is refused") (T-0357) | QuoteStatusReport | 297 = 5 (Rejected) |
 | A requester's QuoteCancel | BusinessMessageReject | 380 = 6 (Not Authorized), Text "A requester ends its RFQ with QuoteResponse QuoteRespType 6 (Pass)" |
+| Any RFQ message while the RFQ engine's queue is full, or (T-0310) while the session's own logon or logoff waits for room in it, so that the engine never sees a session's message before its logon nor after its logoff | BusinessMessageReject | 380 = 3, Text "Venue busy - request not processed (queue full)"; the message reaches no RFQ, so the engine has used up none of its ids |
+| QuoteResponse or NewOrderSingle (D): the requester's gateway does not answer the trade's risk check within `market.rfq.risk.answer-timeout` (T-0310, Rule RK) | ExecutionReport | 150 = 8, 39 = 8, Text "Risk check unavailable"; under AUTO_BEST the next quote is tried |
+| QuoteResponse Hit/Lift or Counter, or a dealer's answer to a counter, on an RFQ whose trade's risk check is pending (T-0310) | as the message's other refusals | Text "Selection in progress" |
 
 ##### Settings that change what is on the wire
 
@@ -1246,7 +1292,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | `quote-presentation` (venue `market.rfq.quote-presentation`, group `market.instrument-groups.groups[*].rfq-quote-presentation`, instrument `market.instruments[*].rfq.quote-presentation`) | `LIVE`, `SEALED` | `LIVE` | When the requester sees quotes (Presentation) |
 | Dealer list (instrument `market.instruments[*].rfq.dealers`, group `market.instrument-groups.groups[*].rfq-dealers`; both changeable through the admin API) | SenderCompIDs | as `no-dealer-list` says | Which dealers are invited (below) |
 | `market.rfq.no-dealer-list` | `EVERYONE`, `REJECT` | `EVERYONE` | What a request on an instrument that names no dealer list gets: every dealer logged on, or a refusal (658 = 8, "No dealer list for this instrument") (T-0352) |
-| `market.rfq.restart.open-rfqs` | `END`, `REBUILD` | `END` | What a restart does with an RFQ that was open: ends it, "Venue restarted" (above). `REBUILD` is refused at start-up until RQ-10 (#310). No effect in Topology A (T-0306) |
+| `market.rfq.restart.open-rfqs` | `END`, `REBUILD` | `END` | What a restart does with an RFQ that was open: ends it, "Venue restarted", or (`REBUILD`, T-0310) keeps it going (above). No effect in Topology A, where `REBUILD` is refused at start-up (T-0306) |
 | `anonymization.strategy` (venue `market.rfq.anonymization.strategy`, group `market.instrument-groups.groups[*].rfq-anonymization-strategy`, instrument `market.instruments[*].rfq.anonymization-strategy`; an instrument's changeable through `POST` and `PATCH /admin/instruments/{id}` `rfqAnonymizationStrategy`) | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` | `ANONYMOUS` | Who is named, and where ("Who is named", T-0313) |
 | `anonymization.min-dealers` (venue `market.rfq.anonymization.min-dealers`, group `rfq-anonymization-min-dealers`, instrument `rfq.anonymization-min-dealers`; admin `rfqAnonymizationMinDealers`) | 1 to `max-dealers` | 1 | The fewest dealer firms an `ANONYMOUS` request must reach (T-0313) |
 | `market.rfq.quantity-matching` | `EXACT`, `DEALER_QUANTITY`, `MINIMUM` | `EXACT` | Whether a quote of another size than the request's is taken (each side on its own, T-0358), and what an acceptance without OrderQty trades: the requested quantity, the side's size, or the smaller (TE-4). A fill's `OrderQty`, `LastQty` and `CumQty` are the traded quantity |
@@ -2260,7 +2306,8 @@ null when not known):
 - `dealersAsked`, `firmsAsked`, `dealersAnswering` (quoted or passed), `dealersQuoting`,
   `dealersPassing`, `quotesNotListed` (left out by `market.rfq.best-execution.max-quotes`, or, in the
   database table only, dropped because the record was too long for its `record_json` column),
-  `incomplete` (a partial record: an RFQ a restart or a crash ended, with no quotes);
+  `incomplete` (a partial record: an RFQ a restart or a crash ended, with no quotes; since T-0310 the
+  venue writes none, a start's replay giving such an RFQ a complete record);
 - `dealers`, in invitation order: `compId`, `participantId`, `firmId`, `quoted`, `passed`,
   `firstResponseTime`;
 - `quotes`, in arrival order (a revision is a quote of its own): `quoteId`, `venueQuoteId`
@@ -2273,7 +2320,9 @@ null when not known):
   when competition ended, 0 for every other.
 
 Client ids (CompIDs, QuoteReqID, the dealers' QuoteIDs) are null when the session layer no longer
-remembered the RFQ when audit recorded it. In the RFQ event journal the record is event type 15
+remembered the RFQ when audit recorded it. Since T-0310 every `participantId` and `dealerParticipantId` is the RFQ
+participant number (the engine numbers each CompID the first time a logon names it), no longer the
+venue's participant id (ADR 023). In the RFQ event journal the record is event type 15
 (`BEST_EXECUTION`), journal-only, never sent: an ordinary entry (target and participant 0, the RFQ,
 instrument and end time) followed by the `RfqBestExecution` body (SBE schema version 11). From T-0309
 `REQUEST_ACCEPTED` carries the open time in `transactTimeMs`.

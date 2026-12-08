@@ -190,4 +190,40 @@ class RfqTimerCommandPublisherTest {
                         tuple(1L, 2), tuple(1L, 2));
     }
 
+
+    /// ADR 065 (T-0310): a due timer is never dropped for a full queue: it is kept and offered again at the
+    /// next pass, in deadline order, and the pass never blocks; each timer command carries its deadline.
+    @Test
+    @DisplayName("a due timer is kept for a full queue and offered again at the next pass with its deadline")
+    void aDueTimerIsKeptForAFullQueueAndOfferedAgainAtTheNextPassWithItsDeadline() {
+        java.util.List<RfqCommand> taken = new java.util.ArrayList<>();
+        boolean[] full = {true};
+        RfqTimerCommandPublisher timers = new RfqTimerCommandPublisher(new Transport<>() {
+            @Override public boolean send(final RfqCommand command) {
+                if (full[0]) {
+                    return false;
+                }
+                taken.add(command);
+                return true;
+            }
+            @Override public @org.jspecify.annotations.Nullable RfqEvent poll() { return null; }
+            @Override public int drain(final java.util.function.Consumer<RfqEvent> handler, final int limit) {
+                return 0;
+            }
+            @Override public void close() { }
+        });
+        timers.scheduleWindowExpiry(1L, 100L);
+        timers.scheduleSelectionTimeout(2L, 200L, 3L);
+
+        assertThat(timers.fireExpired(1_000L, 10, 10)).isZero();
+        assertThat(timers.keptForFullQueue()).isEqualTo(1L);
+        assertThat(timers.pendingTimerCount()).isEqualTo(2);
+
+        full[0] = false;
+        assertThat(timers.fireExpired(1_000L, 10, 10)).isEqualTo(2);
+        assertThat(taken).extracting(RfqCommand::rfqId, RfqCommand::timerType, RfqCommand::expireTimeMs)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(1L, 1, 100L),
+                        org.assertj.core.groups.Tuple.tuple(2L, 3, 200L));
+        assertThat(taken.get(1).quoteId()).as("the selection generation").isEqualTo(3L);
+    }
 }

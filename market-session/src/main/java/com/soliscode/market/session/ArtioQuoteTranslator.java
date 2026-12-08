@@ -44,21 +44,20 @@ final class ArtioQuoteTranslator {
     /// Translates a `Quote` (35=S).
     ///
     /// T-0301: the dealer names the RFQ by the venue's QuoteReqID (`R` and digits) and its quote by
-    /// its own QuoteID, which must be new to its session (one id space with its ClOrdIDs and
-    /// QuoteRespIDs). The engine is told the dealer's id, so that it can check the dealer was
-    /// invited.
+    /// its own QuoteID. ADR 065 (T-0310): the engine checks the QuoteID is new to the dealer (and not a
+    /// QuoteRespID of its session) and gives the quote its venue id; the session remembers it sent the
+    /// QuoteID, so that no ClOrdID of its takes it.
     ///
     /// @param buffer body buffer
     /// @param offset start offset
     /// @param length body length
     /// @param sessionId session identifier
-    /// @param dealerId the id the RFQ engine knows the dealer by (its dealer id, or `sessionId`)
     /// @param firmId the session's firm, 0 for none (T-0308: a firm suspended or killed may not quote)
     /// @param rateLimitCtx the session's rate-limit state, or `null`
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected
     @Nullable RfqCommand translateQuote(final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final int firmId,
+            final int sessionId, final int firmId,
             final @Nullable SessionRateLimitContext rateLimitCtx, final RejectionCallback rejectCallback) {
         try {
             quoteAcceptor.reset();
@@ -86,14 +85,8 @@ final class ArtioQuoteTranslator {
             if (translator.preTradeValidator().rateLimitStep("S", rateLimitCtx) != null) {
                 return null; // throttled (Feature 027): its reply is the session layer's
             }
-            long quoteId = translator.rfqIds().newQuote(translator.participant(sessionId), sessionId, dealerQuoteId,
-                    rfq.rfqId());
-            if (quoteId < 0) {
-                rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_REJECTED,
-                        "QuoteID " + dealerQuoteId + " has already been used");
-                return null;
-            }
-            return quoteCommand(a, sessionId, dealerId, rfq.rfqId(), quoteId, validUntil);
+            translator.rfqIds().sent(sessionId, dealerQuoteId);
+            return quoteCommand(a, sessionId, rfq.rfqId(), dealerQuoteId, validUntil);
         } catch (final Exception e) {
             LOG.error("Failed to translate Quote", e);
             rejectCallback.rejectOrder(0, "Internal error");
@@ -134,6 +127,13 @@ final class ArtioQuoteTranslator {
                     "QuoteID is required");
             return null;
         }
+        // ADR 065: the command log holds a client's id of 64 ASCII characters.
+        String idProblem = RfqIds.clientIdRefusal(dealerQuoteId, "QuoteID (117)");
+        if (idProblem != null) {
+            rejectCallback.rejectQuote(quoteReqId, RfqIds.venueRfqId(rfq.rfqId()), QUOTE_STATUS_REJECTED,
+                    idProblem);
+            return null;
+        }
         return rfq;
     }
 
@@ -162,15 +162,15 @@ final class ArtioQuoteTranslator {
     }
 
     /// The command for a Quote that passed every check.
-    private RfqCommand quoteCommand(final QuoteAcceptor a, final int sessionId, final int dealerId, final long rfqId,
-            final long quoteId, final long validUntil) {
+    private RfqCommand quoteCommand(final QuoteAcceptor a, final int sessionId, final long rfqId,
+            final String dealerQuoteId, final long validUntil) {
         // T-0358: a size sent at 0 is passed on as -1, apart from one not sent (0), and the engine refuses
         // a size below 0 on a side the requester may take.
         MutableRfqCommand cmd = new MutableRfqCommand();
         cmd.commandType(2)
-                .sessionId(dealerId).participantId(participantId(sessionId))
+                .sessionId(sessionId)
+                .clientId(dealerQuoteId)
                 .rfqId(rfqId)
-                .quoteId(quoteId)
                 .bidPrice(a.bidPxSet ? a.bidPx : 0L)
                 .askPrice(a.offerPxSet ? a.offerPx : 0L)
                 .bidQuantity(sentSize(a.bidSizeSet, a.bidSize))
@@ -181,11 +181,6 @@ final class ArtioQuoteTranslator {
                 .expireTimeMs(validUntil)
                 .accountId(translator.accountIdOf(a.account()));
         return cmd;
-    }
-
-    /// The RFQ engine's id for the session's participant.
-    private int participantId(final int sessionId) {
-        return translator.rfqIds().participantId(translator.participant(sessionId));
     }
 
     /// T-0358: a Quote's size as the engine reads it: 0 when not sent, -1 when sent at 0, else as sent.
@@ -206,13 +201,12 @@ final class ArtioQuoteTranslator {
     /// @param offset start offset
     /// @param length body length
     /// @param sessionId session identifier
-    /// @param dealerId the id the RFQ engine knows the dealer by (its dealer id, or `sessionId`)
     /// @param rateLimitCtx the session's rate-limit state, or `null`
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected
     @Nullable RfqCommand translateQuoteCancel(
             final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final @Nullable SessionRateLimitContext rateLimitCtx,
+            final int sessionId, final @Nullable SessionRateLimitContext rateLimitCtx,
             final RejectionCallback rejectCallback) {
         try {
             quoteCancelAcceptor.reset();
@@ -225,23 +219,23 @@ final class ArtioQuoteTranslator {
                 return null;
             }
 
-            long rfqId;
-            long quoteId;
+            long rfqId = 0L;
+            String named = "";
             if (a.quoteCancelType == QUOTE_CANCEL_ALL) {
                 rfqId = cancelAllRfqId(quoteReqId, dealerQuoteId, rejectCallback);
                 if (rfqId < 0) {
                     return null;
                 }
-                quoteId = 0L;
             } else {
-                RfqIds.Quote quote = translator.rfqIds().dealerQuote(translator.participant(sessionId), dealerQuoteId);
-                if (quote == null) {
-                    rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_NOT_FOUND,
-                            "No live quote " + dealerQuoteId + " of this dealer");
+                // ADR 065 (section 4): the engine finds the quote by the dealer's own QuoteID, even one sent
+                // just before.
+                String idProblem = dealerQuoteId.isEmpty() ? "QuoteID (117) is required"
+                        : RfqIds.clientIdRefusal(dealerQuoteId, "QuoteID (117)");
+                if (idProblem != null) {
+                    rejectCallback.rejectQuote(quoteReqId, dealerQuoteId, QUOTE_STATUS_NOT_FOUND, idProblem);
                     return null;
                 }
-                rfqId = quote.rfqId();
-                quoteId = quote.quoteId();
+                named = dealerQuoteId;
             }
 
             if (translator.preTradeValidator().rateLimitStep("Z", rateLimitCtx) != null) {
@@ -249,9 +243,9 @@ final class ArtioQuoteTranslator {
             }
             MutableRfqCommand cmd = new MutableRfqCommand();
             cmd.commandType(3)
-                    .sessionId(dealerId).participantId(participantId(sessionId))
+                    .sessionId(sessionId)
                     .rfqId(rfqId)
-                    .quoteId(quoteId);
+                    .quoteClientId(named);
             return cmd;
         } catch (final Exception e) {
             LOG.error("Failed to translate QuoteCancel", e);
@@ -266,8 +260,9 @@ final class ArtioQuoteTranslator {
     /// @return `false` when the QuoteCancel was refused
     private boolean quoteCancelAllowed(final int sessionId, final String quoteReqId,
             final RejectionCallback rejectCallback) {
-        if (!quoteReqId.isEmpty() && (translator.rfqIds().requesterRfq(sessionId, quoteReqId) != null
-                || translator.rfqIds().requesterList(sessionId, quoteReqId) != null)) {
+        String participant = translator.participant(sessionId);
+        if (!quoteReqId.isEmpty() && (translator.rfqIds().requesterRfq(participant, quoteReqId) != null
+                || translator.rfqIds().requesterList(participant, quoteReqId) != null)) {
             rejectCallback.rejectBusiness(BUSINESS_REJECT_NOT_AUTHORIZED, quoteReqId,
                     "A requester ends its RFQ with QuoteResponse QuoteRespType 6 (Pass)");
             return false;

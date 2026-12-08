@@ -7,7 +7,6 @@ package com.soliscode.market.app.config;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
@@ -23,8 +22,6 @@ import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
-import com.soliscode.market.rfq.DealerPolicy;
-import com.soliscode.market.session.DealerListLoader;
 import com.soliscode.market.session.SessionRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,7 +33,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RfqDealerPolicyTest {
 
     private final SessionRegistry registry = new SessionRegistry();
-    private final ConcurrentHashMap<String, Integer> dealerIds = new ConcurrentHashMap<>();
 
     private void register(final String compId, final int firm, final RfqRole role) {
         registry.register(new SessionRegistry.SessionInfo("MARKET", compId, firm,
@@ -44,39 +40,18 @@ class RfqDealerPolicyTest {
     }
 
     private RfqDealerPolicy policy(final RfqDealerRelationships relationships) {
-        return new RfqDealerPolicy(registry, dealerIds, relationships, null, 2, 5, RfqWindowType.TIMER,
+        return new RfqDealerPolicy(registry, relationships, null, 2, 5, RfqWindowType.TIMER,
                 RfqDisclosure.POST_TRADE, 3);
     }
 
     @Test
-    @DisplayName("an id the map does not name and a dealer with no session have no firm until the registry changes")
-    void anIdTheMapDoesNotNameAndADealerWithNoSessionHaveNoFirmUntilTheRegistryChanges() {
+    @DisplayName("ADR 065: a session's firm is its CompID's in the registry, as it is now")
+    void aSessionsFirmIsItsCompIdsInTheRegistry() {
         RfqDealerPolicy policy = policy(RfqDealerRelationships.NONE);
-        int ghost = DealerListLoader.dealerIdFor(dealerIds, "GHOST");
-
-        assertThat(policy.firmOf(DealerListLoader.DEALER_ID_BASE + 500)).isEqualTo(DealerPolicy.NO_FIRM);
-        assertThat(policy.firmOf(ghost)).isEqualTo(DealerPolicy.NO_FIRM);
-        assertThat(policy.firmOf(ghost)).as("the answer kept").isEqualTo(DealerPolicy.NO_FIRM);
+        assertThat(policy.firmOf("GHOST")).isEqualTo(RfqDealerPolicy.NO_FIRM);
 
         register("GHOST", 6, RfqRole.DEALER);
-        assertThat(policy.firmOf(ghost)).as("drawn again after the registry changed").isEqualTo(6);
-        assertThat(policy.firmOf(ghost)).isEqualTo(6);
-    }
-
-    @Test
-    @DisplayName("a dealers firm is found even when its id is given after the policy has answered")
-    void aDealersFirmIsFoundEvenWhenItsIdIsGivenAfterThePolicyHasAnswered() {
-        register("D2", 2, RfqRole.DEALER);
-        register("D5", 5, RfqRole.BOTH);
-        RfqDealerPolicy policy = policy(RfqDealerRelationships.NONE);
-        int d2 = DealerListLoader.dealerIdFor(dealerIds, "D2");
-        assertThat(policy.firmOf(d2)).isEqualTo(2);
-        assertThat(policy.isDealerFirm(5)).isTrue();
-
-        // D5 is given its dealer id only at its first logon, after the policy has answered.
-        int d5 = DealerListLoader.dealerIdFor(dealerIds, "D5");
-
-        assertThat(policy.firmOf(d5)).isEqualTo(5);
+        assertThat(policy.firmOf("GHOST")).isEqualTo(6);
     }
 
     @Test
@@ -84,11 +59,13 @@ class RfqDealerPolicyTest {
     void aSessionWithNoFirmIsNoFirmAndARequesterOnlyFirmIsNoDealerFirm() {
         register("LONE", 0, RfqRole.BOTH);
         register("R7", 7, RfqRole.REQUESTER);
+        register("D5", 5, RfqRole.BOTH);
         RfqDealerPolicy policy = policy(RfqDealerRelationships.NONE);
 
-        assertThat(policy.firmOf(DealerListLoader.dealerIdFor(dealerIds, "LONE"))).isEqualTo(DealerPolicy.NO_FIRM);
+        assertThat(policy.firmOf("LONE")).isEqualTo(RfqDealerPolicy.NO_FIRM);
         assertThat(policy.isDealerFirm(7)).isFalse();
         assertThat(policy.isDealerFirm(0)).isFalse();
+        assertThat(policy.isDealerFirm(5)).isTrue();
     }
 
     @Test
@@ -121,7 +98,7 @@ class RfqDealerPolicyTest {
         assertThat(policy.minDealers(1)).isEqualTo(2);
         assertThat(policy.maxDealers(1)).isEqualTo(5);
         assertThat(policy.singleDealerWindow(1)).isFalse();
-        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+        assertThat(new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, null, 1, 5,
                 RfqWindowType.FIRST_RESPONSE, RfqDisclosure.ANONYMOUS, 1).singleDealerWindow(1)).isTrue();
     }
 
@@ -145,7 +122,7 @@ class RfqDealerPolicyTest {
                         null, null, null, null, null, null, null, null, null, null, null,
                         RfqDisclosure.FULL_DISCLOSURE, 4) : null,
                 new InMemoryInstrumentGroupService().catalog(), venue());
-        RfqDealerPolicy policy = new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, resolver,
+        RfqDealerPolicy policy = new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, resolver,
                 1, 5, RfqWindowType.TIMER, RfqDisclosure.FULL_DISCLOSURE, 9);
 
         assertThat(policy.disclosure(1)).isEqualTo(RfqDisclosure.FULL_DISCLOSURE);
@@ -159,7 +136,7 @@ class RfqDealerPolicyTest {
     @Test
     @DisplayName("the dealer feedback level is the venues without the resolver and each instruments with it")
     void theDealerFeedbackLevelIsTheVenuesWithoutTheResolverAndEachInstrumentsWithIt() {
-        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+        assertThat(new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, null, 1, 5,
                 RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE).dealerFeedback(1))
                 .isEqualTo(RfqDealerFeedback.NONE);
         assertThat(policy(RfqDealerRelationships.NONE).dealerFeedback(1)).as("the venue's default")
@@ -170,7 +147,7 @@ class RfqDealerPolicyTest {
                         null, null, null, null, null, null, null, null, null, null, null, null, null,
                         RfqDealerFeedback.BEST) : null,
                 new InMemoryInstrumentGroupService().catalog(), venue());
-        RfqDealerPolicy policy = new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, resolver,
+        RfqDealerPolicy policy = new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, resolver,
                 1, 5, RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE);
 
         assertThat(policy.dealerFeedback(1)).isEqualTo(RfqDealerFeedback.BEST);
@@ -181,7 +158,7 @@ class RfqDealerPolicyTest {
     @Test
     @DisplayName("size disclosure is the venues without the resolver and each instruments with it")
     void sizeDisclosureIsTheVenuesWithoutTheResolverAndEachInstrumentsWithIt() {
-        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+        assertThat(new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, null, 1, 5,
                 RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, false).showsSize(1))
                 .isFalse();
         assertThat(policy(RfqDealerRelationships.NONE).showsSize(1)).as("the venue's default").isTrue();
@@ -191,7 +168,7 @@ class RfqDealerPolicyTest {
                         null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                         Boolean.FALSE) : null,
                 new InMemoryInstrumentGroupService().catalog(), venue());
-        RfqDealerPolicy policy = new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, resolver,
+        RfqDealerPolicy policy = new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, resolver,
                 1, 5, RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, false);
 
         assertThat(policy.showsSize(1)).isFalse();
@@ -202,11 +179,11 @@ class RfqDealerPolicyTest {
     @Test
     @DisplayName("the minimum quote size is the venues without the resolver and each instruments with it")
     void theMinimumQuoteSizeIsTheVenuesWithoutTheResolverAndEachInstrumentsWithIt() {
-        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+        assertThat(new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, null, 1, 5,
                 RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, true, 75L).minQuoteSize(1))
                 .isEqualTo(75L);
         assertThat(policy(RfqDealerRelationships.NONE).minQuoteSize(1)).as("the venue's default").isZero();
-        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+        assertThat(new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, null, 1, 5,
                 RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, false).minQuoteSize(1))
                 .as("the form before T-0358").isZero();
 
@@ -215,7 +192,7 @@ class RfqDealerPolicyTest {
                         null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                         null, 40L) : null,
                 new InMemoryInstrumentGroupService().catalog(), venue());
-        RfqDealerPolicy policy = new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, resolver,
+        RfqDealerPolicy policy = new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, resolver,
                 1, 5, RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, true, 75L);
 
         assertThat(policy.minQuoteSize(1)).isEqualTo(40L);
@@ -226,10 +203,10 @@ class RfqDealerPolicyTest {
     @Test
     @DisplayName("the quote life is the venues without the resolver and each instruments with it")
     void theQuoteLifeIsTheVenuesWithoutTheResolverAndEachInstrumentsWithIt() {
-        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+        assertThat(new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, null, 1, 5,
                 RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, true, 0L,
                 RfqQuoteLife.END_AT_CLOSE).quoteLife(1)).isEqualTo(RfqQuoteLife.END_AT_CLOSE);
-        assertThat(new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, null, 1, 5,
+        assertThat(new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, null, 1, 5,
                 RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, true, 0L).quoteLife(1))
                 .as("the form before T-0361").isEqualTo(RfqQuoteLife.PAST_CLOSE);
 
@@ -238,7 +215,7 @@ class RfqDealerPolicyTest {
                         null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                         null, null, RfqQuoteLife.END_AT_CLOSE) : null,
                 new InMemoryInstrumentGroupService().catalog(), venue());
-        RfqDealerPolicy policy = new RfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE, resolver,
+        RfqDealerPolicy policy = new RfqDealerPolicy(registry, RfqDealerRelationships.NONE, resolver,
                 1, 5, RfqWindowType.TIMER, RfqDisclosure.ANONYMOUS, 1, RfqDealerFeedback.NONE, true, 0L,
                 RfqQuoteLife.END_AT_CLOSE);
 
@@ -272,10 +249,10 @@ class RfqDealerPolicyTest {
 
         assertThat(policy.mayAsk(1, 2)).isTrue();
         assertThat(policy.mayAsk(1, 5)).isFalse();
-        assertThat(policy.mayAsk(1, DealerPolicy.NO_FIRM)).isFalse();
+        assertThat(policy.mayAsk(1, RfqDealerPolicy.NO_FIRM)).isFalse();
         assertThat(policy.mayAsk(2, 5)).as("an empty list: any").isTrue();
         assertThat(policy.mayAsk(3, 2)).as("C, given id 3 in order, asks only 1").isFalse();
         assertThat(policy.mayAsk(3, 1)).isTrue();
-        assertThat(policy.mayAsk(DealerPolicy.NO_FIRM, 5)).as("no firm: no relationships").isTrue();
+        assertThat(policy.mayAsk(RfqDealerPolicy.NO_FIRM, 5)).as("no firm: no relationships").isTrue();
     }
 }

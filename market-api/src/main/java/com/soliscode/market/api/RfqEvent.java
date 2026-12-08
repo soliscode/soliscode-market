@@ -60,6 +60,49 @@ public interface RfqEvent {
     /// record's; the target and the participant id are 0, so that no poller routes it.
     int BEST_EXECUTION = 15;
 
+    /// ADR 065 (T-0310): no FIX message, never sent: the first time the engine numbers a CompID (the
+    /// RFQ participant number). [#participantId] is the number, [#text] the CompID.
+    int PARTICIPANT = 16;
+
+    /// ADR 065: no FIX message, never sent: the client's id behind a command, journaled before the
+    /// first event that echoes it (a refused command has one too). [#commandSeqNo] is the command's
+    /// number, [#venueId] the venue id it gave (an RFQ id, a quote id, a response reference) or 0,
+    /// [#clientIdKind] which id the client sent, [#text] the client's id, [#participantId] the sender's
+    /// participant number, [#rfqId] the RFQ when known.
+    int RFQ_CONTEXT = 17;
+
+    /// ADR 065: no FIX message, never sent to a client: the engine asks the requester's gateway to check
+    /// a trade it holds. [#checkId] is the check, [#rfqId] and [#quoteId] the RFQ and the quote,
+    /// [#instrumentId] the instrument; the requester's leg is [#price], [#side], [#quantity],
+    /// [#participantId], [#firmId] and [#accountId]; the dealer's leg is [#counterpartyPrice],
+    /// [#counterpartySide], [#counterpartyQuantity], [#counterpartyId], [#counterpartyFirmId] and
+    /// [#counterpartyAccountId].
+    int RISK_CHECK = 18;
+
+    /// ADR 065: no FIX message, never sent: a pending risk check ended, by its answer, its timeout, its
+    /// RFQ's end or a start. [#checkId] is the check, [#rfqId] its RFQ, [#status] the outcome
+    /// ([#RISK_TRADED], [#RISK_REFUSED] or [#RISK_ENDED]). After a trade it follows both legs.
+    int RISK_RESOLVED = 19;
+
+    /// ADR 065: an [#RFQ_CONTEXT]'s [#clientIdKind]: a requester's QuoteReqID (131).
+    int CLIENT_ID_QUOTE_REQ_ID = 1;
+    /// ADR 065: a dealer's own QuoteID (117).
+    int CLIENT_ID_QUOTE_ID = 2;
+    /// ADR 065: a QuoteRespID (693).
+    int CLIENT_ID_QUOTE_RESP_ID = 3;
+    /// ADR 065: a QuoteStatusReqID (649).
+    int CLIENT_ID_QUOTE_STATUS_REQ_ID = 4;
+    /// ADR 065: the QuoteID (117) a QuoteStatusRequest named, as sent (the dealer's own or a venue id),
+    /// under the request's reference: an answer that finds nothing echoes it.
+    int CLIENT_ID_STATUS_QUOTE_ID = 5;
+
+    /// ADR 065: a [#RISK_RESOLVED]'s [#status]: the check passed and the trade was journaled.
+    int RISK_TRADED = 1;
+    /// ADR 065: the check was refused, by the answer or its timeout.
+    int RISK_REFUSED = 2;
+    /// ADR 065: the check ended unanswered: its RFQ ended, or the venue started again.
+    int RISK_ENDED = 3;
+
     /// T-0312 (RQ-12): an [#INVITATION]'s [#status] when its RFQ hides the size from dealers: the event keeps
     /// the true quantity, and the session layer leaves OrderQty (38) out. 0, the value before T-0312, is
     /// shown.
@@ -244,5 +287,81 @@ public interface RfqEvent {
     /// @return the counter's price (fixed-point, `PriceScale`), or 0
     default long counterPrice() {
         return 0L;
+    }
+
+    /// ADR 065 (T-0310): the risk check's id, `(command number << 16) | n`: on [#RISK_CHECK],
+    /// [#RISK_RESOLVED] and each leg of a [#TRADE_EXECUTED] the check passed; 0 on every other event.
+    ///
+    /// @return the check id, or 0
+    default long checkId() {
+        return 0L;
+    }
+
+    /// ADR 065: on [#RFQ_CONTEXT], the number of the RFQ command whose client id it records; 0 on
+    /// every other event.
+    ///
+    /// @return the command's number, or 0
+    default long commandSeqNo() {
+        return 0L;
+    }
+
+    /// ADR 065: on [#RFQ_CONTEXT], the venue id the command was given (an RFQ id, a quote id or a
+    /// response reference); 0 when none.
+    ///
+    /// @return the venue id, or 0
+    default long venueId() {
+        return 0L;
+    }
+
+    /// ADR 065: on [#RFQ_CONTEXT], which id the client sent: [#CLIENT_ID_QUOTE_REQ_ID] and the other
+    /// `CLIENT_ID_` codes; 0 on every other event.
+    ///
+    /// @return the kind, or 0
+    default int clientIdKind() {
+        return 0;
+    }
+
+    /// ADR 065: on [#RISK_CHECK], the requester's firm; 0 when none, and on every other event.
+    ///
+    /// @return the firm id, or 0
+    default int firmId() {
+        return 0;
+    }
+
+    /// ADR 065: on [#RISK_CHECK], the side the dealer takes (0 buy, 1 sell); 0 on every other event.
+    ///
+    /// @return the dealer's side
+    default int counterpartySide() {
+        return 0;
+    }
+
+    /// ADR 065: on [#RISK_CHECK], the dealer leg's price (fixed-point, `PriceScale`); 0 on every other
+    /// event.
+    ///
+    /// @return the price, or 0
+    default long counterpartyPrice() {
+        return 0L;
+    }
+
+    /// ADR 065: on [#RISK_CHECK], the dealer leg's quantity; 0 on every other event.
+    ///
+    /// @return the quantity, or 0
+    default long counterpartyQuantity() {
+        return 0L;
+    }
+
+    /// ADR 065: on [#RISK_CHECK], the dealer's firm; 0 when none, and on every other event.
+    ///
+    /// @return the firm id, or 0
+    default int counterpartyFirmId() {
+        return 0;
+    }
+
+    /// ADR 065: on [#RISK_CHECK], the account the dealer's quote named; 0 when none, and on every other
+    /// event.
+    ///
+    /// @return the account id, or 0
+    default int counterpartyAccountId() {
+        return 0;
     }
 }

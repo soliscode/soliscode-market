@@ -30,14 +30,19 @@ public enum RfqCommandType {
     STATUS_REQUEST(10),
     /// T-0303: an instrument entered continuous trading; RFQs may open on it again.
     INSTRUMENT_OPEN(11),
-    /// ADR 048 (T-0306): the venue restarted; with `market.rfq.restart.open-rfqs` END every RFQ the
-    /// RFQ event journal shows open ends, "Venue restarted". Logged and applied at start-up, before
-    /// any other command.
+    /// ADR 048 (T-0306), ADR 065 (T-0310): the start command, logged at every start (the first
+    /// included) before any other command. It carries the run's venue settings and the mode of
+    /// `market.rfq.restart.open-rfqs` ([RfqCommand#runSettings]); under END every RFQ still open ends,
+    /// "Venue restarted".
     VENUE_RESTARTED(12),
     /// T-0307 (ADR 049): the end of a business date, sent by the end-of-day run after matching's
     /// `EOD_CUT`; the date as `yyyymmdd` in [RfqCommand#quantity]. The engine writes
     /// [RfqEvent#EOD_CUT] to its journal and changes no RFQ.
-    EOD_CUT(13);
+    EOD_CUT(13),
+    /// ADR 065 (T-0310): the requester's gateway answers the engine's risk check
+    /// ([RfqEvent#RISK_CHECK]): [RfqCommand#checkId], [RfqCommand#riskVerdict], [RfqCommand#riskText]
+    /// and, for a blocked dealer, [RfqCommand#blockedScopeKind] and [RfqCommand#blockedScopeId].
+    RISK_ANSWER(14);
 
     private final int wireValue;
 

@@ -61,8 +61,13 @@ class RfqProcessorAutoBestTest {
         assertThat(processor.onQuote(q, windowManager, publisher, false, 1)).isTrue();
     }
 
+    /// ADR 065: the candidate is held for its risk check, here passed at once.
     private void execute(final long nowMs) {
-        processor.autoExecuteBest(selector, RfqTradeReporter.none(), publisher, nowMs);
+        processor.autoExecuteBest(selector, publisher, nowMs);
+        if (processor.selection().pending()) {
+            processor.executeHeld(publisher, RfqTradeReporter.none(), 1L);
+            processor.selection().release();
+        }
     }
 
     @Test
@@ -85,7 +90,7 @@ class RfqProcessorAutoBestTest {
         processor.closeWindow(publisher);
         publisher.events().clear();
 
-        processor.autoExecuteBest(selector, RfqTradeReporter.none(), publisher);
+        execute(0L);
 
         assertThat(processor.state()).isEqualTo(RfqSessionState.EXECUTED);
         assertThat(publisher.eventsByMethod("QuoteExpired")).isEmpty();

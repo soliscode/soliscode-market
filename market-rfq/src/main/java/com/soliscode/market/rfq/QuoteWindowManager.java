@@ -4,30 +4,42 @@
  */
 package com.soliscode.market.rfq;
 
-import com.soliscode.market.api.QuoteWindowStrategy;
-import com.soliscode.market.api.VenueClock;
+import org.jspecify.annotations.Nullable;
 
-/// Manages quote window lifecycle for all active RFQs.
+import com.soliscode.market.api.QuoteWindowStrategy;
+import com.soliscode.market.api.RfqWindowType;
+
+/// Works out when an RFQ's quote window closes, and whether a quote closes it early.
 ///
-/// Holds the active `QuoteWindowStrategy` (injected at startup).
-/// Records timer deadlines as absolute epoch-millisecond timestamps.
-/// Fires window-close signals via `RfqTimerCommandPublisher`.
+/// ADR 065 (T-0310): the window is decided from the facts the RFQ opened under (its window type,
+/// duration and minimum dealers, carried in its QuoteRequest entry) and the command's logged time
+/// (`nowMs`); the manager reads no clock and schedules nothing: the engine arms the deadline it returns,
+/// so that a replay sets the same deadline and arms none. The strategy logic of the window types (TIMER,
+/// MIN_DEALER, FIRST_RESPONSE, REQUESTER_CLOSE) is applied here from the type the RFQ holds.
 ///
-/// Thread safety: called from the RFQ consumer thread (openWindow,
-/// onQuoteReceived). Timer scheduling is delegated to the timer thread;
-/// timer-fire signals arrive on the consumer thread via the inbound transport.
+/// A manager made with a [QuoteWindowStrategy] (a processor driven without an entry's facts, in tests)
+/// asks the strategy instead, for an RFQ that holds no window type, and arms the window itself.
+///
+/// Thread safety: called from the RFQ consumer thread only.
 public class QuoteWindowManager {
 
-    /// The venue clock (T-0218).
-    private final VenueClock clock;
-
-    private final QuoteWindowStrategy strategy;
-    private final RfqTimerCommandPublisher timerPublisher;
-    private final long maxTimerSeconds;
+    private final @Nullable QuoteWindowStrategy fallback;
+    private final @Nullable RfqTimerCommandPublisher timerPublisher;
+    private long maxTimerSeconds;
     /// T-0361: the shortest window a requested expiry may give; 0, none.
     private long minTimerSeconds;
 
-    /// Creates a window manager with the given strategy and timer publisher.
+    /// ADR 065: a window manager deciding from the RFQ's own facts.
+    ///
+    /// @param maxTimerSecondsArg maximum allowed window duration in seconds
+    public QuoteWindowManager(final long maxTimerSecondsArg) {
+        this.fallback = null;
+        this.timerPublisher = null;
+        this.maxTimerSeconds = maxTimerSecondsArg;
+    }
+
+    /// A window manager asking `strategyArg` for an RFQ that holds no window type, and arming its
+    /// window on `timerPublisherArg`.
     ///
     /// @param strategyArg the quote window strategy
     /// @param timerPublisherArg publisher for scheduling window expiry timers
@@ -35,64 +47,110 @@ public class QuoteWindowManager {
     public QuoteWindowManager(final QuoteWindowStrategy strategyArg,
                               final RfqTimerCommandPublisher timerPublisherArg,
                               final long maxTimerSecondsArg) {
-        this(strategyArg, timerPublisherArg, maxTimerSecondsArg, VenueClock.SYSTEM);
-    }
-
-    /// As the constructor without a clock, on the given venue clock (T-0218).
-    ///
-    /// @param strategyArg see the constructor without a clock
-    /// @param timerPublisherArg see the constructor without a clock
-    /// @param maxTimerSecondsArg see the constructor without a clock
-    /// @param clockArg the venue clock
-    public QuoteWindowManager(final QuoteWindowStrategy strategyArg,
-                              final RfqTimerCommandPublisher timerPublisherArg,
-                              final long maxTimerSecondsArg,
-                              final VenueClock clockArg) {
-        this.strategy = strategyArg;
+        this.fallback = strategyArg;
         this.timerPublisher = timerPublisherArg;
         this.maxTimerSeconds = maxTimerSecondsArg;
-        this.clock = clockArg;
     }
 
-    /// Opens a new window for an RFQ. Returns the absolute deadline epoch ms.
-    /// Schedules a timer if the strategy produces a time-based deadline.
+    /// Opens the quote window of an RFQ holding no window type (the strategy decides), at `nowMs`.
     ///
-    /// @param rfqId the RFQ identifier
-    /// @param instrumentId the instrument identifier
-    /// @param requestedExpiry requester-supplied expiry (0 = use strategy default), raised to the minimum (T-0361)
-    /// @return absolute deadline in epoch milliseconds
-    public long openWindow(final long rfqId, final int instrumentId, final long requestedExpiry) {
-        long now = clock.millis();
-        // T-0361 (Rule W-1): a requested expiry closer than the minimum is raised to it.
-        long expiry = requestedExpiry > 0 ? Math.max(requestedExpiry, now + minTimerSeconds * 1000) : requestedExpiry;
-        long deadline = strategy.onRfqOpened(rfqId, instrumentId, expiry);
+    /// @param rfqId the RFQ
+    /// @param instrumentId the instrument
+    /// @param requestedExpiry the request's ExpireTime, or 0
+    /// @param nowMs the command's logged time, epoch ms
+    /// @return the deadline, epoch ms
+    public long openWindow(final long rfqId, final int instrumentId, final long requestedExpiry, final long nowMs) {
+        return openWindow(rfqId, instrumentId, null, 0L, requestedExpiry, nowMs);
+    }
 
-        long maxDeadline = now + maxTimerSeconds * 1000;
+    /// Opens the quote window: its close, from the request's ExpireTime when it gives one (raised to the
+    /// minimum, T-0361), else from the window type and duration, capped at `max-timer-seconds` from `nowMs`.
+    ///
+    /// @param rfqId the RFQ
+    /// @param instrumentId the instrument
+    /// @param type the RFQ's window type, or `null` to ask the strategy
+    /// @param durationMs the window's duration, ms (0 or less: up to the cap)
+    /// @param requestedExpiry the request's ExpireTime, or 0
+    /// @param nowMs the command's logged time, epoch ms
+    /// @return the deadline, epoch ms
+    public long openWindow(final long rfqId, final int instrumentId, final @Nullable RfqWindowType type,
+                           final long durationMs, final long requestedExpiry, final long nowMs) {
+        // T-0361 (Rule W-1): a requested expiry closer than the minimum is raised to it.
+        long expiry = requestedExpiry > 0 ? Math.max(requestedExpiry, nowMs + minTimerSeconds * 1000)
+            : requestedExpiry;
+        QuoteWindowStrategy strategy = fallback;
+        long deadline;
+        if (type == null && strategy != null) {
+            deadline = strategy.onRfqOpened(rfqId, instrumentId, expiry);
+        } else if (expiry > 0) {
+            deadline = expiry; // T-0303 (Rule W-1): the request's ExpireTime, whatever the type
+        } else if (type == RfqWindowType.REQUESTER_CLOSE || durationMs <= 0) {
+            deadline = Long.MAX_VALUE; // Rule W-3: the cap is its safety bound
+        } else {
+            deadline = nowMs + durationMs;
+        }
+        long maxDeadline = nowMs + maxTimerSeconds * 1000;
         if (deadline > maxDeadline) {
             deadline = maxDeadline;
         }
-
-        if (deadline != Long.MAX_VALUE) {
-            timerPublisher.scheduleWindowExpiry(rfqId, deadline);
+        RfqTimerCommandPublisher timers = timerPublisher;
+        if (timers != null && deadline != Long.MAX_VALUE) {
+            timers.scheduleWindowExpiry(rfqId, deadline);
         }
         return deadline;
     }
 
-    /// T-0361 (Rule W-1): sets the shortest window a requested expiry may give dealers
-    /// (`market.rfq.quote-window.min-timer-seconds`); a closer one is raised to it.
+    /// T-0361 (Feature 011 Rule W-1): sets the shortest window a request's ExpireTime may give.
     ///
-    /// @param seconds the minimum in seconds, 0 for none; below 0 is taken as 0
+    /// @param seconds the minimum, 0 or more
     public void setMinTimerSeconds(final long seconds) {
         this.minTimerSeconds = Math.max(0L, seconds);
     }
 
-    /// Called after each quote is received. Returns `true` if the window should
-    /// close immediately (e.g. FIRST_RESPONSE or MIN_DEALER threshold met).
+    /// ADR 065: sets the window's maximum and the cap on a request's ExpireTime, for the run.
     ///
-    /// @param rfqId the RFQ identifier
-    /// @param tradeableQuoteCount number of tradeable quotes received so far
-    /// @return `true` if the window should close now
+    /// @param seconds the maximum
+    public void setMaxTimerSeconds(final long seconds) {
+        this.maxTimerSeconds = seconds;
+    }
+
+    /// Whether a quote closes the window early, for an RFQ holding no window type (the strategy decides).
+    ///
+    /// @param rfqId the RFQ
+    /// @param tradeableQuoteCount the tradeable quotes it holds
+    /// @return `true` if the window closes now
     public boolean onQuoteReceived(final long rfqId, final int tradeableQuoteCount) {
-        return strategy.onQuoteReceived(rfqId, tradeableQuoteCount);
+        return onQuoteReceived(rfqId, null, 1, tradeableQuoteCount);
+    }
+
+    /// Whether a quote closes the window early: under MIN_DEALER once it holds `minDealers` tradeable
+    /// quotes, under FIRST_RESPONSE at the first; never under TIMER or REQUESTER_CLOSE.
+    ///
+    /// @param rfqId the RFQ
+    /// @param type the RFQ's window type, or `null` to ask the strategy
+    /// @param minDealers the quotes a MIN_DEALER window waits for
+    /// @param tradeableQuoteCount the tradeable quotes it holds
+    /// @return `true` if the window closes now
+    public boolean onQuoteReceived(final long rfqId, final @Nullable RfqWindowType type, final int minDealers,
+                                   final int tradeableQuoteCount) {
+        QuoteWindowStrategy strategy = fallback;
+        if (type == null) {
+            return strategy != null && strategy.onQuoteReceived(rfqId, tradeableQuoteCount);
+        }
+        return switch (type) {
+            case MIN_DEALER -> tradeableQuoteCount >= Math.max(1, minDealers);
+            case FIRST_RESPONSE -> tradeableQuoteCount >= 1;
+            default -> false;
+        };
+    }
+
+    /// T-0271: the RFQ has ended; a strategy keeping per-RFQ state forgets it.
+    ///
+    /// @param rfqId the RFQ
+    public void onRfqClosed(final long rfqId) {
+        QuoteWindowStrategy strategy = fallback;
+        if (strategy != null) {
+            strategy.onRfqClosed(rfqId);
+        }
     }
 }

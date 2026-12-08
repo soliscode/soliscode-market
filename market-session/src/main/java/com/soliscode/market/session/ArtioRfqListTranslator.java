@@ -49,7 +49,6 @@ final class ArtioRfqListTranslator {
     private final ArtioFixTranslator translator;
     private int maxLines = 50;
     private boolean rejectWholeList;
-    private boolean wholeListInvitation;
     /// The line refusals of the last list translated, held until its command is sent.
     private final List<LineRefusal> pending = new ArrayList<>();
     private String pendingQuoteReqId = "";
@@ -72,11 +71,9 @@ final class ArtioRfqListTranslator {
     ///
     /// @param maxLinesArg the most lines a list may have, 1 or more
     /// @param rejectWholeListArg whether a refused line refuses the list (`reject-mode: WHOLE_LIST`)
-    /// @param wholeListInvitationArg whether dealers are invited with one QuoteRequest for the list
-    void settings(final int maxLinesArg, final boolean rejectWholeListArg, final boolean wholeListInvitationArg) {
+    void settings(final int maxLinesArg, final boolean rejectWholeListArg) {
         this.maxLines = Math.max(1, maxLinesArg);
         this.rejectWholeList = rejectWholeListArg;
-        this.wholeListInvitation = wholeListInvitationArg;
     }
 
     /// Translates a list.
@@ -84,12 +81,11 @@ final class ArtioRfqListTranslator {
     /// @param a the request as read
     /// @param sessionId the requester's session
     /// @param firmId its firm, 0 for none
-    /// @param senderCompId its CompID
     /// @param rateLimitCtx its rate-limit state, or `null`
     /// @param rejectCallback where refusals are sent
     /// @return the command, or `null` when the request was answered here (refused or throttled)
     @Nullable RfqCommand translate(final QuoteRequestAcceptor a, final int sessionId, final int firmId,
-                                   final String senderCompId, final @Nullable SessionRateLimitContext rateLimitCtx,
+                                   final @Nullable SessionRateLimitContext rateLimitCtx,
                                    final ArtioFixTranslator.RejectionCallback rejectCallback) {
         pending.clear();
         String quoteReqId = a.quoteReqId();
@@ -111,9 +107,11 @@ final class ArtioRfqListTranslator {
         if (!linesResolved(a, count, instruments, instrumentRefusals, sent, rejectCallback)) {
             return null;
         }
-        RfqIds ids = translator.rfqIds();
-        if (ids.isQuoteReqIdUsed(sessionId, quoteReqId)) {
-            rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_OTHER, "Duplicate QuoteReqID: " + quoteReqId);
+        // ADR 065 (section 4): the engine checks the QuoteReqID; the command log holds 64 ASCII characters.
+        String idProblem = quoteReqId.isEmpty() ? "QuoteReqID (131) is required"
+                : RfqIds.clientIdRefusal(quoteReqId, "QuoteReqID (131)");
+        if (idProblem != null) {
+            rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_OTHER, idProblem);
             return null;
         }
         LineRefusal dealersRefusal = namedDealersRefusal(a, count);
@@ -135,32 +133,7 @@ final class ArtioRfqListTranslator {
         if (translator.throttled("R", rateLimitCtx)) {
             return null; // throttled (Feature 027): its reply is the session layer's
         }
-        int[] lineSides = new int[valid];
-        RfqIds.RfqList list = openList(a, sessionId, senderCompId, count, instruments, refusals, lineSides);
-        if (list == null) {
-            rejectCallback.rejectQuoteList(quoteReqId, sent, QRR_OTHER, "Duplicate QuoteReqID: " + quoteReqId);
-            return null;
-        }
-        return listCommand(a, sessionId, firmId, list, count, instruments, lineSides, refusals, expiries);
-    }
-
-    /// Opens the list of its valid lines in the RFQ id store, their sides into `lineSides`.
-    ///
-    /// @return the list, or `null` when its QuoteReqID was taken meanwhile
-    private RfqIds.@Nullable RfqList openList(final QuoteRequestAcceptor a, final int sessionId,
-                                              final String senderCompId, final int count, final int[] instruments,
-                                              final @Nullable LineRefusal[] refusals, final int[] lineSides) {
-        int[] lineInstruments = new int[lineSides.length];
-        int n = 0;
-        for (int i = 0; i < count; i++) {
-            if (refusals[i] == null) {
-                lineInstruments[n] = instruments[i];
-                lineSides[n] = domainSide(a.line(i));
-                n++;
-            }
-        }
-        return translator.rfqIds().openList(sessionId, a.quoteReqId(), senderCompId, wholeListInvitation,
-                lineInstruments, lineSides);
+        return listCommand(a, sessionId, firmId, count, instruments, refusals, expiries);
     }
 
     /// The request as a whole: the session may request, its NoRelatedSym is what was read, and the list
@@ -252,18 +225,16 @@ final class ArtioRfqListTranslator {
         return valid;
     }
 
-    /// The command for a list that opened, its refused lines held to be sent after it ([#pending]).
+    /// The command for a list that passed, its refused lines held to be sent after it ([#pending]). ADR 065:
+    /// the engine gives the list's id and its lines'; the entry carries the facts each line opens under.
     private RfqCommand listCommand(final QuoteRequestAcceptor a, final int sessionId, final int firmId,
-                                   final RfqIds.RfqList list, final int count, final int[] instruments,
-                                   final int[] lineSides, final @Nullable LineRefusal[] refusals,
+                                   final int count, final int[] instruments, final @Nullable LineRefusal[] refusals,
                                    final long[] expiries) {
         MutableRfqCommand cmd = new MutableRfqCommand();
         cmd.commandType(1)
                 .sessionId(sessionId)
-                .participantId(translator.rfqIds().participantId(translator.participant(sessionId)))
-                .rfqId(list.listId())
+                .clientId(a.quoteReqId())
                 .firmId(firmId);
-        int n = 0;
         for (int i = 0; i < count; i++) {
             LineRefusal r = refusals[i];
             if (r != null) {
@@ -272,11 +243,11 @@ final class ArtioRfqListTranslator {
             }
             RequestLine line = a.line(i);
             int named = line.parties.distinctNamed();
-            cmd.addLine(list.lineRfqId(n), instruments[i], lineSides[n], line.orderQtySet ? line.orderQty : 0L,
+            cmd.addLine(0L, instruments[i], domainSide(line), line.orderQtySet ? line.orderQty : 0L,
                     expiries[i], line.requestQuoteType(), translator.accountIdOf(line.account()),
                     named > 0 ? line.parties.named() : NO_NAMED_DEALERS, i + 1);
-            n++;
         }
+        RfqEntryTerms.apply(translator.entryTerms(), cmd, firmId);
         return cmd;
     }
 

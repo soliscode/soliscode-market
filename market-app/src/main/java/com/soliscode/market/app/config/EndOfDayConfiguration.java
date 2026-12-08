@@ -24,9 +24,7 @@ import org.springframework.context.annotation.Profile;
 import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
-import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqCommandType;
-import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.cluster.ClusterSessionTransport;
@@ -36,6 +34,7 @@ import com.soliscode.market.rfq.RfqEngine;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.MutableRfqCommand;
+import com.soliscode.market.session.RfqCommandOutbox;
 
 /// Wires the venue's end of day (T-0238, ADR-040 decision 5) in the session layer's process: the run,
 /// its triggers, and (T-0523, ADR 061) the venue command sender and the view of each shard's date, which
@@ -105,7 +104,7 @@ public class EndOfDayConfiguration {
     /// @param poller the outbound-event poller, which reports each instrument's close
     /// @param testReset the test reset, where it is enabled: it starts end of day afresh
     /// @param beans the bean definitions: whether the RFQ engine runs here (T-0307)
-    /// @param rfqTransport the RFQ engine's inbound transport (T-0307)
+    /// @param rfqVenueCommands the venue's outbox to the RFQ engine (T-0307; ADR 065: never dropped)
     /// @param matchingCluster the matching cluster's channel, where the matching channel is one (T-0522)
     /// @param rfqLatest the RFQ source's latest marker date, where RFQ runs (T-0523)
     /// @param matchingSources matching's settlement sources, where settlement is configured (T-0599)
@@ -124,7 +123,7 @@ public class EndOfDayConfiguration {
             final ObjectProvider<ArtioOutboundEventPoller> poller,
             final ObjectProvider<TestResetService> testReset,
             final ListableBeanFactory beans,
-            final ObjectProvider<Transport<RfqCommand, RfqEvent>> rfqTransport,
+            final ObjectProvider<RfqCommandOutbox> rfqVenueCommands,
             final ObjectProvider<MatchingChannelCluster> matchingCluster,
             final ObjectProvider<EodConfiguration.RfqSettlementSource> rfqLatest,
             final ObjectProvider<EodConfiguration.MatchingSources> matchingSources) {
@@ -161,7 +160,7 @@ public class EndOfDayConfiguration {
         // Whether the RFQ engine runs here, from the bean definitions (creating it now would bring its
         // beans forward, before the configuration database is migrated); its transport when the cut is sent.
         if (beans.getBeanNamesForType(RfqEngine.class, false, false).length > 0) {
-            run.setRfqCut(date -> sendRfqCut(rfqTransport.getIfAvailable(), date));
+            run.setRfqCut(date -> sendRfqCut(rfqVenueCommands.getIfAvailable(), date));
             run.setRfqLatestMarker(() -> {
                 EodConfiguration.RfqSettlementSource latest = rfqLatest.getIfAvailable();
                 return latest == null ? 0L : latest.latestMarkerDate();
@@ -209,12 +208,13 @@ public class EndOfDayConfiguration {
                 : instrumentsProps.instruments().stream().map(InstrumentsProperties.InstrumentConfig::id).toList();
     }
 
-    /// T-0307 (ADR 049): sends the RFQ engine the end of a business date.
+    /// T-0307 (ADR 049): sends the RFQ engine the end of a business date. ADR 065 (section 2): a full queue
+    /// keeps it, to be offered again, so it is taken.
     ///
-    /// @param rfq the RFQ engine's inbound transport, or `null` where it is not made
+    /// @param rfq the venue's outbox to the RFQ engine, or `null` where it is not made
     /// @param date the business date, as the cut's quantity
-    /// @return whether it was sent
-    static boolean sendRfqCut(final @Nullable Transport<RfqCommand, RfqEvent> rfq, final long date) {
+    /// @return whether it was sent (or kept)
+    static boolean sendRfqCut(final @Nullable RfqCommandOutbox rfq, final long date) {
         return rfq != null && rfq.send(new MutableRfqCommand()
                 .commandType(RfqCommandType.EOD_CUT.wireValue()).quantity(date));
     }

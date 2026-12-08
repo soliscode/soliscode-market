@@ -31,8 +31,9 @@ class ArtioRfqResponsePollerCounterTest {
     private static final int DEALER = 7;
 
     private final RfqIds ids = new RfqIds(4);
-    private final long rfqId = ids.openRfq(REQUESTER, "MY-QR", 1);
-    private final long quoteId = ids.newQuote("DLR", DEALER, "DLR-Q", rfqId);
+    private final RfqIdsSeed seed = new RfqIdsSeed(ids);
+    private final long rfqId = seed.openRfq(REQUESTER, "MY-QR", 1);
+    private final long quoteId = seed.newQuote("DLR", DEALER, "DLR-Q", rfqId);
     private final ArtioRfqResponsePoller poller = poller();
 
     private ArtioRfqResponsePoller poller() {
@@ -76,7 +77,7 @@ class ArtioRfqResponsePollerCounterTest {
     @Test
     @DisplayName("a re-quote shown and a report about the counter carry the counter's QuoteRespID")
     void aReQuoteShownAndAReportAboutTheCounterCarryTheCountersQuoteRespId() {
-        long ref = ids.registerResponse("C-1");
+        long ref = seed.response("C-1");
 
         String requote = fix(poller.buildPresentedQuote(new Ev(RfqEvent.QUOTE_PRESENTED, REQUESTER, 0, rfqId,
                 quoteId, 0, 0L, 50L, PX_102, 3, "", ref, 0L)));
@@ -93,7 +94,7 @@ class ArtioRfqResponsePollerCounterTest {
     @Test
     @DisplayName("the dealer's fill from its accept carries the accept's QuoteRespID")
     void theDealersFillFromItsAcceptCarriesTheAcceptsQuoteRespId() {
-        long ref = ids.registerResponse("D-1");
+        long ref = seed.response("D-1");
 
         String fill = fix(poller.buildTradeExecuted(new Ev(RfqEvent.TRADE_EXECUTED, DEALER, 0, rfqId, quoteId, 1,
                 PX_100, 50L, 0L, -1, "", ref, 0L)));

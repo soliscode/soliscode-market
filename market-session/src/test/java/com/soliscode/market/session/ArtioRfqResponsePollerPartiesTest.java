@@ -37,11 +37,17 @@ class ArtioRfqResponsePollerPartiesTest {
     private static final int UNKNOWN_PARTICIPANT = 99;
 
     private final RfqIds ids = new RfqIds(4);
-    private final long rfqId = ids.openRfq(REQUESTER_SESSION, "MY-QR", 1, 0, "REQ1");
-    private final int requester = ids.participantId("REQ1");
-    private final int dealer = ids.participantId("DLR2");
-    private final int lone = ids.participantId("LONE");
-    private final long quoteId = ids.newQuote("DLR2", DEALER_SESSION, "DLR-Q", rfqId);
+    private final RfqIdsSeed seed = new RfqIdsSeed(ids);
+    private final long rfqId = seed.openRfq(REQUESTER_SESSION, "MY-QR", 1, 0, "REQ1");
+    /// ADR 065: the participants numbered by the session ids the test uses for them, as the journal names them.
+    private final int requester = REQUESTER_SESSION;
+    private final int dealer = DEALER_SESSION;
+    private final int lone = 5;
+    private final long quoteId = seed.newQuote("DLR2", DEALER_SESSION, "DLR-Q", rfqId);
+
+    {
+        seed.participant(lone, "LONE");
+    }
 
     private ArtioRfqResponsePoller poller(final QueueRfqEventReader queue, final Map<Integer, Session> sessions) {
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions, new SessionRegistry(),
@@ -68,6 +74,7 @@ class ArtioRfqResponsePollerPartiesTest {
         return new RfqEvent() {
             @Override public int eventType()       { return type; }
             @Override public int targetSessionId() { return target; }
+            @Override public int participantId()   { return target; }
             @Override public int status()          { return 0; }
             @Override public long rfqId()          { return rfq; }
             @Override public long quoteId()        { return quote; }

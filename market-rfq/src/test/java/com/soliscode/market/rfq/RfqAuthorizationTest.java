@@ -12,8 +12,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
-import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturedEvent;
 import com.soliscode.market.rfq.RfqEngineTestSupport.CapturingRfqEventPublisher;
 import com.soliscode.market.rfq.RfqEngineTestSupport.NoopTransport;
@@ -27,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// only the requester responds, a dealer's QuoteCancel withdraws its own quotes only, the winning
 /// dealer's fill goes to that dealer, and live RFQs per requester and instrument are capped.
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqAuthorizationTest {
 
     private static final int REQUESTER = 1;
@@ -38,7 +39,7 @@ class RfqAuthorizationTest {
 
     private CapturingRfqEventPublisher publisher;
     private RfqProcessorPool pool;
-    private RfqEngine engine;
+    private TestRfqEngine engine;
 
     @BeforeEach
     void setUp() {
@@ -49,7 +50,7 @@ class RfqAuthorizationTest {
                         OTHER_INSTRUMENT, new int[] {DEALER, OTHER_DEALER}),
                 new int[] {DEALER, OTHER_DEALER});
         RfqTradeReporter tradeReporter = RfqTradeReporter.none();
-        engine = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        engine = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(60), new BestPriceStrategy(),
                 dealerRouter, tradeReporter, null, new RfqTimerCommandPublisher(new NoopTransport()),
                 new QuoteTypeEnforcer(false, 1), 4, false, false, 0, 0, 0, 0, 60L);
@@ -99,7 +100,7 @@ class RfqAuthorizationTest {
         RfqProcessor processor = new RfqProcessor(8, new QuoteTypeEnforcer(false, 1));
         processor.open(TestRfqCommand.quoteRequest(9, REQUESTER, INSTRUMENT, 0, 100L), both,
                 new QuoteWindowManager(new TimerWindowStrategy(60), new RfqTimerCommandPublisher(new NoopTransport()),
-                        60L, VenueClock.SYSTEM),
+                        60L),
                 publisher);
 
         assertThat(processor.isInvited(DEALER)).isTrue();

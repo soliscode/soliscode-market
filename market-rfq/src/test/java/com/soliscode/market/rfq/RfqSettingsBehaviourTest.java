@@ -58,12 +58,12 @@ class RfqSettingsBehaviourTest {
     private final CapturingTransport timers = new CapturingTransport();
     private final RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(timers);
     private final RfqProcessorPool pool = new RfqProcessorPool(4, 8, new QuoteTypeEnforcer(false, 1));
-    private RfqEngine engine;
+    private TestRfqEngine engine;
 
-    private RfqEngine engine(final int quantityPolicy, final boolean autoBest, final boolean allowNegotiation,
+    private TestRfqEngine engine(final int quantityPolicy, final boolean autoBest, final boolean allowNegotiation,
                              final QuoteSelectionStrategy selection, final DealerRouter router) {
         RfqTradeReporter tradeReporter = RfqTradeReporter.none();
-        return new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        return new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), selection,
                 router, tradeReporter, null, timerPublisher,
                 new QuoteTypeEnforcer(false, 1), 4, true, allowNegotiation, quantityPolicy,

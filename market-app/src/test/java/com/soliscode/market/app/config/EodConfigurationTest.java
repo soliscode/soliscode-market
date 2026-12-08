@@ -263,9 +263,11 @@ class EodConfigurationTest {
         Transport<RfqCommand, RfqEvent> rfq = mock(Transport.class);
         when(rfq.send(any())).thenReturn(true, false);
 
+        com.soliscode.market.session.RfqCommandOutbox outbox = new com.soliscode.market.session.RfqCommandOutbox(rfq);
         assertThat(EndOfDayConfiguration.sendRfqCut(null, 20260105L)).isFalse();
-        assertThat(EndOfDayConfiguration.sendRfqCut(rfq, 20260105L)).isTrue();
-        assertThat(EndOfDayConfiguration.sendRfqCut(rfq, 20260106L)).as("queue full").isFalse();
+        assertThat(EndOfDayConfiguration.sendRfqCut(outbox, 20260105L)).isTrue();
+        assertThat(EndOfDayConfiguration.sendRfqCut(outbox, 20260106L)).as("ADR 065: a full queue keeps it").isTrue();
+        assertThat(outbox.keptNow()).isEqualTo(1);
 
         org.mockito.ArgumentCaptor<RfqCommand> sent = org.mockito.ArgumentCaptor.forClass(RfqCommand.class);
         verify(rfq, org.mockito.Mockito.times(2)).send(sent.capture());

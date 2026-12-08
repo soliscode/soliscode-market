@@ -210,7 +210,7 @@ class ArtioMarketAcceptorSessionReportsTest {
         return new ArtioMarketAcceptor(registry, new InMemoryInstrumentService(), new OrderContextStore(), dispatcher,
                 rfq, mock(DropCopyService.class), cod, translator, mock(ArtioExecutionReportBuilder.class),
                 new PendingCancelAllRegistry(), null, new FeatureSetHolder(allFeatures()), Map.of(), matching, null,
-                true, dealers, MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null, oe);
+                true, MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null, oe);
     }
 
     private static MarketFeatureSet allFeatures() {

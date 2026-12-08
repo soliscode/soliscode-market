@@ -26,6 +26,7 @@ import com.soliscode.market.api.ParticipantIdWriter;
 import com.soliscode.market.api.RealTime;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqRole;
 import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.api.VenueClockAware;
@@ -166,9 +167,12 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// participant's logon on a dealer's invites it to RFQs. T-0342: a new session object at that
     /// logon is not a displacement.
     private final Set<String> registeredAway = ConcurrentHashMap.newKeySet();
-    /// T-0304: the dealers that have quoted since their quotes were last withdrawn; only their
+    /// T-0304: the dealers that have quoted since their quotes were last withdrawn, by CompID; only their
     /// logon waits for a withdrawal (Rule DC-3).
-    private final Set<Integer> quotingDealers = ConcurrentHashMap.newKeySet();
+    private final Set<String> quotingDealers = ConcurrentHashMap.newKeySet();
+    /// ADR 065 (T-0310, section 2): the library thread's session commands to the RFQ engine, kept for a
+    /// full queue and offered again, in order, never dropped.
+    private final RfqCommandOutbox rfqSessionCommands;
     @SuppressWarnings("UnusedVariable")
     private final FeatureSetHolder featureSet;
     @SuppressWarnings("UnusedVariable")
@@ -181,7 +185,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private final @Nullable ArtioThrottle throttle;
     /// T-0376 (Feature 027 Rules TX-1 to TX-7): the FIX throttle extension; `null` without a throttle.
     private final @Nullable FixThrottleExtension throttleExtension;
-    private final Map<String, Integer> dealerCompIdToId;
 
     /// T-0131 — venue-wide allocator that resolves a stable
     /// `participantId` for each participant CompID (ADR 023 / T-0062).
@@ -339,7 +342,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @param defaultTransportArg            fallback transport
     /// @param rateLimitContextFactoryArg     rate-limit context factory (nullable)
     /// @param recovered                      whether it starts recovered (it has nothing to recover)
-    /// @param dealerCompIdToIdArg            dealer-CompID → dealer-id map
     /// @param orderIdAllocatorArg            venue-wide order-id allocator
     ///        (nullable; Topology A falls back to process-local)
     /// @param massCancelSemanticsArg         total-affected semantics for mass-cancel confirmation
@@ -365,7 +367,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             final Transport<MatchingCommand, MatchingEvent> defaultTransportArg,
             final @Nullable SessionRateLimitContextFactory rateLimitContextFactoryArg,
             final boolean recovered,
-            final Map<String, Integer> dealerCompIdToIdArg,
             final MassCancelTotalAffectedSemantics massCancelSemanticsArg,
             final int massCancelConfirmationTimeoutSecondsArg,
             final @Nullable ScheduledExecutorService massCancelTimeoutExecutorArg,
@@ -381,6 +382,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         this.dispatchFailureHandler = new MatchingDispatchFailureHandler(this.orderContextStore);
         this.sessionDispatcher = sessionDispatcherArg;
         this.rfqTransport = rfqTransportArg;
+        this.rfqSessionCommands = new RfqCommandOutbox(rfqTransportArg);
         this.dropCopyService = dropCopyServiceArg;
         this.cancelOnDisconnectHandler = cancelOnDisconnectHandlerArg;
         this.artioFixTranslator = artioFixTranslatorArg;
@@ -395,8 +397,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
                 : new ArtioThrottle(rateLimitContextFactoryArg.checker());
         this.throttleExtension = rateLimitContextFactoryArg == null ? null
                 : new FixThrottleExtension(oeSenderArg, rateLimitContextFactoryArg.checker().weightTable());
-        this.dealerCompIdToId = dealerCompIdToIdArg;
-        this.logonGates = new LogonGates(recovered, pendingCancelAllRegistryArg, dealerCompIdToIdArg);
+        this.logonGates = new LogonGates(recovered, pendingCancelAllRegistryArg);
         this.participantIdAllocator = participantIdAllocatorArg;
         this.orderEntrySessions = new ArtioOrderEntrySessions(this::allocateSessionId, otherProtocolSessionIds,
                 sessionRegistryArg, participantIdAllocatorArg, participantIdByIntSessionId, rateLimitContextFactoryArg,
@@ -709,6 +710,14 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         this.sessionReports = reports;
     }
 
+    /// ADR 065 (T-0310, section 2): the session commands this acceptor sends the RFQ engine, kept for a full
+    /// queue; the RFQ response poller offers them again at each pass.
+    ///
+    /// @return the outbox
+    public RfqCommandOutbox rfqSessionCommands() {
+        return rfqSessionCommands;
+    }
+
     /// T-0303: the RFQ logon gate shared with the RFQ response poller (Feature 011 Rule DC-3).
     ///
     /// @param gate the gate
@@ -829,7 +838,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private void reattach(final Session session, final String compositeKey, final String targetCompId) {
         Session registered = sessionByCompositeKey.get(compositeKey);
         Integer intId = intSessionIdByCompositeKey.get(compositeKey);
-        Integer takenOverDealer = dealerCompIdToId.get(targetCompId);
         // T-0543: its logon entry, once its participant is connected. T-0513: on a matching cluster
         // the entry is sent once the session's waiting reports are (registerOrderEntry).
         if (sessionReports == null) {
@@ -839,21 +847,18 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         if (registered != null && registered != session && intId != null) {
             sessionByCompositeKey.put(compositeKey, session);
             sessionByIntId.put(intId, session);
-            if (takenOverDealer != null) {
-                sessionByIntId.put(takenOverDealer, session);
-            }
             if (throttle != null) {
                 throttle.rebind(intId, new FixThrottleHost(session, intId));
             }
             LOG.info("Session taken over offline is logged on: {}", compositeKey);
         }
-        // T-0303: a dealer's session registered while it was away (Artio reattaches the same
-        // object, or hands a new one): at its logon it is invited again, once.
+        // T-0303: a session registered while it was away (Artio reattaches the same object, or hands a
+        // new one): at its logon it logs on to RFQ (ADR 065: requesters too), once.
         boolean awayNowBack = session.state() != SessionState.DISCONNECTED
                 && registeredAway.remove(compositeKey);
         extensionReattached(session, intId, awayNowBack);
-        if (awayNowBack && takenOverDealer != null && intId != null) {
-            sendRfqSessionCommand(8 /* SESSION_UP */, intId, takenOverDealer, 0, targetCompId);
+        if (awayNowBack) {
+            rfqSessionBack(intId, targetCompId);
         }
     }
 
@@ -892,7 +897,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             throttle.register(intSessionId, new FixThrottleHost(session, intSessionId), rlCtx);
             extensionLoggedOn(session, rlCtx);
         }
-        registerDealer(session, info, compositeKey, targetCompId, intSessionId);
+        registerRfqSession(session, info, compositeKey, targetCompId, intSessionId);
         LOG.info("Session logged on: {} intSessionId={}", compositeKey, intSessionId);
         final boolean connected = session.state() != SessionState.DISCONNECTED;
         final long logonNumber = session.lastReceivedMsgSeqNum();
@@ -935,26 +940,34 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
     }
 
-    /// Dealer routing (RFQ). T-0304: every session that may quote has a dealer id, so that a dealer
-    /// list changed at runtime can invite it; a requester-only session is never invited.
-    private void registerDealer(final Session session, final SessionRegistry.SessionInfo info,
+    /// ADR 065 (T-0310, section 3): every order-entry session logs on to RFQ (requesters too), so that the
+    /// engine knows its participant, firm and whether it deals from its logon; not a session a spare
+    /// acquires offline in a takeover (T-0269), whose participant is away (T-0342: registered away until
+    /// its participant logs on).
+    private void registerRfqSession(final Session session, final SessionRegistry.SessionInfo info,
             final String compositeKey, final String targetCompId, final int intSessionId) {
-        Integer dealerId = info.rfqRole().mayQuote()
-                ? Integer.valueOf(DealerListLoader.dealerIdFor(dealerCompIdToId, targetCompId)) : null;
-        // T-0342: any session a spare acquires offline in a takeover (T-0269) is registered away,
-        // dealer or not, until its participant logs on.
         boolean away = session.state() == SessionState.DISCONNECTED;
         if (away) {
             registeredAway.add(compositeKey);
+        } else {
+            rfqSessionUp(intSessionId, targetCompId, info);
         }
-        if (dealerId != null) {
-            sessionByIntId.put(dealerId, session);
-            // T-0303: a dealer logged on is invited to the RFQs opened from now on; not a session a
-            // spare acquires offline in a takeover (T-0269), whose participant is away.
-            if (!away) {
-                sendRfqSessionCommand(8 /* SESSION_UP */, intSessionId, dealerId, 0, targetCompId);
-            }
+    }
+
+    /// ADR 065: a session registered away whose participant has logged on: its logon to RFQ.
+    private void rfqSessionBack(final @Nullable Integer intId, final String compId) {
+        SessionRegistry.SessionInfo info = intId != null ? sessionRegistry.getBySessionId(intId) : null;
+        if (intId != null && info != null) {
+            rfqSessionUp(intId, compId, info);
         }
+    }
+
+    /// ADR 065: the session's logon, as the session registry holds it: its CompID, its firm, whether it
+    /// deals (its RFQ role may quote), its account (none: a session names its account on each message).
+    private void rfqSessionUp(final int intSessionId, final String compId, final SessionRegistry.SessionInfo info) {
+        RfqRole role = info.rfqRole() != null ? info.rfqRole() : RfqRole.BOTH;
+        sendRfqSessionCommand(new MutableRfqCommand().commandType(8 /* SESSION_UP */).sessionId(intSessionId)
+                .compId(compId).firmId(info.firmId()).firmDeals(role.mayQuote()));
     }
 
     /// Applies the logon-time admission gates (recovery / planned maintenance /
@@ -1033,12 +1046,6 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
             }
         }
 
-        // Remove dealer mapping if present.
-        Integer dealerId = dealerCompIdToId.get(ck.remoteCompId());
-        if (dealerId != null) {
-            sessionByIntId.remove(dealerId);
-        }
-
         // T-0148: drop the participant lookup only if it still points at
         // THIS session — a displacement re-logon has already replaced it.
         final boolean last = sessionByParticipantCompId.remove(ck.remoteCompId(), session);
@@ -1105,23 +1112,23 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// the participant is back already), and its logon waits until they are (Rule DC-3).
     private void rfqSessionDown(final int intSessionId, final String compositeKey, final CompositeKey ck,
             final boolean displaced) {
-        Integer dealerOrNull = dealerCompIdToId.get(ck.remoteCompId());
-        int rfqDealer = dealerOrNull != null ? dealerOrNull : 0;
-        SessionRegistry.SessionInfo rfqInfo = sessionRegistry.get(ck.localCompId(), ck.remoteCompId());
+        String compId = ck.remoteCompId();
+        SessionRegistry.SessionInfo rfqInfo = sessionRegistry.get(ck.localCompId(), compId);
         boolean removed = removedSessions.remove(compositeKey);
         registeredAway.remove(compositeKey);
         // T-0304: only a dealer that has quoted has quotes to withdraw.
-        boolean withdraw = rfqDealer != 0 && quotingDealers.contains(rfqDealer)
+        boolean withdraw = quotingDealers.contains(compId)
                 && (removed || (!displaced && (rfqInfo == null || rfqInfo.rfqCancelOnDisconnect())));
         if (withdraw) {
-            quotingDealers.remove(rfqDealer);
-            logonGates.rfqLogonGate().withdrawing(rfqDealer);
+            quotingDealers.remove(compId);
+            logonGates.rfqLogonGate().withdrawing(compId);
         }
-        // T-0363: under the participant, which keeps its CompID across logons, the engine keeps
-        // what the disconnect ended for the participant's QuoteStatusRequests.
-        if (!sendRfqSessionCommand(7, intSessionId, rfqDealer, withdraw ? 1 : 0, ck.remoteCompId())
-                && withdraw) {
-            logonGates.rfqLogonGate().withdrawn(rfqDealer);
+        artioFixTranslator.rfqIds().forgetSession(intSessionId);
+        // T-0363: under the participant, which keeps its CompID across logons, the engine keeps what the
+        // disconnect ended for the participant's QuoteStatusRequests. ADR 065: never dropped.
+        if (!sendRfqSessionCommand(new MutableRfqCommand().commandType(7 /* SESSION_DOWN */)
+                .sessionId(intSessionId).side(withdraw ? 1 : 0)) && withdraw) {
+            logonGates.rfqLogonGate().withdrawn(compId);
         }
     }
 
@@ -1446,35 +1453,25 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         if (messageType == MSG_TYPE_QUOTE_REQUEST) {
             RfqCommand cmd = artioFixTranslator.translateQuoteRequest(
                     buffer, offset, length, intSessionId, firmId, participantCompId, rateLimitCtx, rejectCallback);
-            // T-0304: the requester's own dealer id, so that it is never invited to its RFQ.
-            Integer requesterDealerId = dealerCompIdToId.get(participantCompId);
-            if (cmd instanceof MutableRfqCommand request && requesterDealerId != null) {
-                request.dealerId(requesterDealerId);
-            }
             // T-0355: a list's line refusals go out only once its command is sent.
             artioFixTranslator.rfqLists().afterDispatch(dispatchRfq(cmd, session, "R"), rejectCallback);
         } else if (messageType == MSG_TYPE_QUOTE) {
-            int quotingDealer = rfqDealerId(participantCompId, intSessionId);
             RfqCommand cmd = artioFixTranslator.translateQuote(
-                    buffer, offset, length, intSessionId, quotingDealer, firmId, rateLimitCtx, rejectCallback);
-            if (cmd != null) {
-                quoted(quotingDealer);
+                    buffer, offset, length, intSessionId, firmId, rateLimitCtx, rejectCallback);
+            if (dispatchRfq(cmd, session, "S")) {
+                quoted(participantCompId);
             }
-            dispatchRfq(cmd, session, "S");
         } else if (messageType == MSG_TYPE_QUOTE_CANCEL) {
             RfqCommand cmd = artioFixTranslator.translateQuoteCancel(
-                    buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
-                    rateLimitCtx, rejectCallback);
+                    buffer, offset, length, intSessionId, rateLimitCtx, rejectCallback);
             dispatchRfq(cmd, session, "Z");
         } else if (messageType == MSG_TYPE_QUOTE_RESPONSE) {
-            // T-0357: a dealer's answer to a counter goes to the engine under its dealer id.
             RfqCommand cmd = artioFixTranslator.translateQuoteResponse(
-                    buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId), firmId,
-                    rateLimitCtx, rejectCallback);
+                    buffer, offset, length, intSessionId, firmId, rateLimitCtx, rejectCallback);
             dispatchRfq(cmd, session, "AJ");
         } else {
             return dispatchRfqDealerMessage(buffer, offset, length, session, messageType, intSessionId,
-                    participantCompId, rejectCallback);
+                    rejectCallback);
         }
         return true;
     }
@@ -1484,19 +1481,17 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     ///
     /// @return whether the message was one of them
     private boolean dispatchRfqDealerMessage(final DirectBuffer buffer, final int offset, final int length,
-            final Session session, final long messageType, final int intSessionId, final String participantCompId,
+            final Session session, final long messageType, final int intSessionId,
             final ArtioFixTranslator.RejectionCallback rejectCallback) {
         if (messageType == MSG_TYPE_QUOTE_REQUEST_REJECT) {
             RfqCommand cmd = artioFixTranslator.translateQuoteRequestReject(
-                    buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
-                    rejectCallback);
+                    buffer, offset, length, intSessionId, rejectCallback);
             dispatchRfq(cmd, session, "AG");
             return true;
         }
         if (messageType == MSG_TYPE_QUOTE_STATUS_REQUEST) {
             RfqCommand cmd = artioFixTranslator.translateQuoteStatusRequest(
-                    buffer, offset, length, intSessionId, rfqDealerId(participantCompId, intSessionId),
-                    rejectCallback);
+                    buffer, offset, length, intSessionId, rejectCallback);
             dispatchRfq(cmd, session, "a");
             return true;
         }
@@ -1848,28 +1843,17 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         }
     }
 
-    /// T-0303: tells the RFQ engine a session went down (7) or logged on (8); T-0363: of which participant.
+    /// T-0303: tells the RFQ engine a session went down (7) or logged on (8). ADR 065 (section 2): never
+    /// dropped for a full queue: kept, and offered again before any later one.
     ///
-    /// @return whether the engine's queue took the command
-    private boolean sendRfqSessionCommand(final int type, final int intSessionId, final int dealerId,
-                                          final int side, final String compId) {
-        // The RFQ transport is absent when RFQ is disabled (market.rfq.enabled false).
-        final @Nullable Transport<RfqCommand, RfqEvent> transport = rfqTransport;
-        if (transport == null) {
-            return false;
-        }
-        MutableRfqCommand cmd = new MutableRfqCommand();
-        cmd.commandType(type).sessionId(intSessionId).dealerId(dealerId).side(side)
-                .participantId(artioFixTranslator.rfqIds().participantId(compId));
-        boolean sent = transport.send(cmd);
-        if (!sent) {
-            LOG.error("RFQ session command dropped (queue full): type={} sessionId={} dealerId={}",
-                    type, intSessionId, dealerId);
-        }
-        return sent;
+    /// @return `false` only where RFQ is not wired
+    private boolean sendRfqSessionCommand(final MutableRfqCommand cmd) {
+        return rfqSessionCommands.send(cmd);
     }
 
-    /// Sends an RFQ command to the engine; a full queue is answered "venue busy".
+    /// Sends an RFQ command to the engine; a full queue is answered "venue busy". ADR 065 (section 2): so
+    /// is a command while this thread's session commands wait for room, so that the engine never sees a
+    /// session's request before its logon, nor after its logoff.
     ///
     /// @return whether the command was sent (`false` for none, or a full queue)
     private boolean dispatchRfq(final @Nullable RfqCommand cmd,
@@ -1877,7 +1861,7 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
         if (cmd == null) {
             return false;
         }
-        if (!rfqTransport.send(cmd)) {
+        if (rfqSessionCommands.holdsKept() || !rfqTransport.send(cmd)) {
             // T-0150: deterministic client-visible outcome — 35=j
             // BusinessMessageReject referencing the inbound MsgType.
             LOG.error("RFQ dispatch FAILED (queue full): msgType={} sessionId={}",
@@ -1903,17 +1887,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     }
 
     /// T-0304: the dealer has quoted.
-    /// @param dealerId the dealer's id
-    void quoted(final int dealerId) {
-        quotingDealers.add(dealerId);
-    }
-
-    /// T-0301: the id the RFQ engine knows a dealer by: its dealer id, under which it is invited and
-    /// its reports are routed, else its session id. T-0304: every session whose RFQ role may quote
-    /// has a dealer id, assigned at its first logon if no dealer list named it at start-up.
-    private int rfqDealerId(final String participantCompId, final int intSessionId) {
-        Integer dealerId = dealerCompIdToId.get(participantCompId);
-        return dealerId != null ? dealerId : intSessionId;
+    /// @param dealerCompId the dealer's CompID
+    void quoted(final String dealerCompId) {
+        quotingDealers.add(dealerCompId);
     }
 
     /// T-0219 — Supplies the exposure tracker hook, so a cancel/replace that cannot be queued

@@ -16,6 +16,7 @@ import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.RfqBestExecutionView;
@@ -35,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// instrument's minimum, each side on its own size; the requester accepts at most the size quoted and at
 /// least the minimum, and the trade is that size. Checked on the events the engine journals.
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqEnginePartialSizeTest {
 
     private static final int REQUESTER = 1;
@@ -68,25 +70,28 @@ class RfqEnginePartialSizeTest {
     private final RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(new CapturingTransport());
     private final List<Long> printedSizes = new ArrayList<>();
     private final SizePolicy policy = new SizePolicy();
-    private RfqEngine engine = engine(DEALER_QUANTITY, false);
+    private final RfqEngineTestSupport.RecordingCommandLog log = new RfqEngineTestSupport.RecordingCommandLog();
+    private TestRfqEngine engine = engine(DEALER_QUANTITY, false);
 
-    private RfqEngine engine(final int quantityPolicy, final boolean autoBest) {
+    private TestRfqEngine engine(final int quantityPolicy, final boolean autoBest) {
         return engine(quantityPolicy, autoBest, new BestPriceStrategy());
     }
 
-    private RfqEngine engine(final int quantityPolicy, final boolean autoBest,
+    private TestRfqEngine engine(final int quantityPolicy, final boolean autoBest,
                              final QuoteSelectionStrategy strategy) {
         int[] every = {D2, D3};
         RfqTradeReporter reporter = new RfqTradeReporter((instrument, trade, price, qty, buy, nanos) -> {
             printedSizes.add(qty);
             return true;
         }, () -> true);
-        RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        TestRfqEngine e = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), strategy,
                 new DealerRouter(Map.of(SHOWN, every, HIDDEN, every), every), reporter, null, timerPublisher,
                 new QuoteTypeEnforcer(false, 1), POOL, true, true, quantityPolicy, autoBest ? 1 : 0, 0, 0, 120L,
                 clock);
         e.setDealerPolicy(policy);
+        e.setCommandLog(log);
+        e.declare(D2, 600); // ADR 065: the participant its disconnect names, from its logon
         return e;
     }
 
@@ -489,30 +494,20 @@ class RfqEnginePartialSizeTest {
     }
 
     @Test
-    @DisplayName("a remembered quote keeps each side's size across a restart, and an older entry its one size")
+    @DisplayName("a remembered quote keeps each side's size across a restart")
     void aRememberedQuotesSizesSurviveARestart() {
         request(1L, SHOWN, TWO_WAY);
         quote(1L, D2, 1L, 99L, 101L, 0L, SIZE, 50L);
         dealerDown(D2, 600);
-        List<RfqEvent> firstRun = new ArrayList<>(journal.all());
 
+        TestRfqEngine previous = engine;
         engine = engine(DEALER_QUANTITY, false);
-        engine.recover(journal.readerAfter(0));
-        engine.restart();
+        engine.continueFrom(previous);
+        engine.start(log, journal.readerAfter(0), RfqEventComparator.FIELDS,
+                RfqEngineTestSupport.settings(com.soliscode.market.api.RfqRunSettings.RESTART_END));
         assertThat(statusAnswersOf(D2, 600, 1L)).singleElement().satisfies(s -> {
             assertThat(s.bidSize()).isEqualTo(SIZE);
             assertThat(s.offerSize()).isEqualTo(50L);
-        });
-
-        // An entry journaled before T-0358: BidSize and OfferSize 0, its one size in the quantity.
-        ListRfqEventJournal older = new ListRfqEventJournal();
-        firstRun.forEach(e -> older.all().add(e.eventType() == RfqEvent.ENDED_RECORD ? new OneSize(e) : e));
-        engine = engine(DEALER_QUANTITY, false);
-        engine.recover(older.readerAfter(0));
-        engine.restart();
-        assertThat(statusAnswersOf(D2, 600, 1L)).singleElement().satisfies(s -> {
-            assertThat(s.bidSize()).as("the one size at both sides").isEqualTo(SIZE);
-            assertThat(s.offerSize()).isEqualTo(SIZE);
         });
     }
 
@@ -530,23 +525,6 @@ class RfqEnginePartialSizeTest {
             assertThat(r.strategyRank(d3)).as("bought: 60 offered beats 50").isEqualTo(1);
             assertThat(r.strategyRank(1 - d3)).isEqualTo(2);
         });
-    }
-
-    /// An `ENDED_RECORD` as one journaled before T-0358 reads back: no BidSize or OfferSize.
-    private record OneSize(RfqEvent e) implements RfqEvent {
-        @Override public int eventType() { return e.eventType(); }
-        @Override public int targetSessionId() { return e.targetSessionId(); }
-        @Override public int status() { return e.status(); }
-        @Override public long rfqId() { return e.rfqId(); }
-        @Override public long quoteId() { return e.quoteId(); }
-        @Override public int instrumentId() { return e.instrumentId(); }
-        @Override public int side() { return e.side(); }
-        @Override public long price() { return e.price(); }
-        @Override public long quantity() { return e.quantity(); }
-        @Override public long offerPrice() { return e.offerPrice(); }
-        @Override public String text() { return e.text(); }
-        @Override public int participantId() { return e.participantId(); }
-        @Override public int schemaVersion() { return e.schemaVersion(); }
     }
 
     /// Every dealer's own firm; a minimum per instrument, [#MINIMUM] by default.

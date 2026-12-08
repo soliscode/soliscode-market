@@ -12,8 +12,8 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// T-0303 (Feature 011 Rule DC-3): a dealer waits while its quotes are withdrawn, and never longer
-/// than the gate's limit, so that a lost report cannot lock it out.
+/// T-0303 (Feature 011 Rule DC-3), ADR 065 (by its CompID): a dealer waits while its quotes are withdrawn,
+/// and never longer than the gate's limit, so that a lost report cannot lock it out.
 @Tag("unit")
 class RfqLogonGateTest {
 
@@ -21,27 +21,27 @@ class RfqLogonGateTest {
     @DisplayName("a dealer waits until the engine reports its quotes withdrawn")
     void aDealerWaitsUntilTheEngineReportsItsQuotesWithdrawn() {
         RfqLogonGate gate = new RfqLogonGate();
-        assertThat(gate.isPending(7)).isFalse();
+        assertThat(gate.isPending("DLR7")).isFalse();
 
-        gate.withdrawing(7);
-        assertThat(gate.isPending(7)).isTrue();
-        assertThat(gate.isPending(8)).as("another dealer").isFalse();
+        gate.withdrawing("DLR7");
+        assertThat(gate.isPending("DLR7")).isTrue();
+        assertThat(gate.isPending("DLR8")).as("another dealer").isFalse();
 
-        gate.withdrawn(7);
-        assertThat(gate.isPending(7)).isFalse();
+        gate.withdrawn("DLR7");
+        assertThat(gate.isPending("DLR7")).isFalse();
     }
 
     @Test
     @DisplayName("the gate opens by itself when the report is lost")
     void theGateOpensByItselfWhenTheReportIsLost() {
         RfqLogonGate gate = new RfqLogonGate(20_000_000L);
-        gate.withdrawing(7);
+        gate.withdrawing("DLR7");
 
         long until = System.nanoTime() + 40_000_000L;
         while (System.nanoTime() < until) {
             LockSupport.parkNanos(5_000_000L);
         }
 
-        assertThat(gate.isPending(7)).isFalse();
+        assertThat(gate.isPending("DLR7")).isFalse();
     }
 }

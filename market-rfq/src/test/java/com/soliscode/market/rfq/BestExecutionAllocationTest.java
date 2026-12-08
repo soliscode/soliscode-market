@@ -60,7 +60,7 @@ class BestExecutionAllocationTest {
         }
         RfqProcessor processor = new RfqProcessor(DEALERS, new QuoteTypeEnforcer(false, 1));
         QuoteWindowManager window = new QuoteWindowManager(new TimerWindowStrategy(60, null, clock),
-                new RfqTimerCommandPublisher(new NoopTransport()), 120L, clock);
+                new RfqTimerCommandPublisher(new NoopTransport()), 120L);
         processor.configure(false, false, 2 /* MINIMUM */);
         publisher.beginCommand(1L, START);
         TestRfqCommand request = TestRfqCommand.quoteRequest(1L, 1, INSTRUMENT, 2 /* two-way */, 100L);

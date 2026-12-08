@@ -59,6 +59,9 @@ class ArtioFixTranslatorExactValuesTest {
     private final List<Integer> codes = new ArrayList<>();
     private long acceptedPrice;
 
+    @SuppressWarnings("NullAway")
+    private SessionRegistry sessionRegistry;
+
     @BeforeEach
     void setUp() {
         InMemoryInstrumentService instrumentService = new InMemoryInstrumentService();
@@ -70,7 +73,7 @@ class ArtioFixTranslatorExactValuesTest {
         membershipService.applyFirmCreated(new Firm(1, "firm1", false, false, 0L, 0L), Principal.SYSTEM);
         membershipService.applyAccountCreated(
                 new Account(1, 1, "ACCT1", false, 0, 0, 0, 0, 0, 0, 0, 0L, 0L), Principal.SYSTEM);
-        SessionRegistry sessionRegistry = new SessionRegistry();
+        sessionRegistry = new SessionRegistry();
         sessionRegistry.register(new SessionRegistry.SessionInfo(
                 "MARKET", "CLIENT1", 0, SessionRegistry.SessionType.ORDER_ENTRY, Set.of(), true));
         sessionRegistry.bindSessionId(1, Objects.requireNonNull(sessionRegistry.get("MARKET", "CLIENT1")));
@@ -290,8 +293,9 @@ class ArtioFixTranslatorExactValuesTest {
         group.side('1');
         group.orderQtyData().orderQty(10L, 0);
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        assertThat(translator.translateQuoteRequest(f.buffer(), f.offset(), f.length(), 1, 0, "CLIENT1",
-                null, callback())).isNotNull();
+        // ADR 065: the engine gives the RFQ its id (R1, the first) and the poller reads it back.
+        assertThat(new RfqEngineEcho(translator.rfqIds(), sessionRegistry).sent(translator.translateQuoteRequest(
+                f.buffer(), f.offset(), f.length(), 1, 0, "CLIENT1", null, callback()))).isNotNull();
     }
 
     private static QuoteEncoder quoteMsg(final String quoteId) {
@@ -305,7 +309,7 @@ class ArtioFixTranslatorExactValuesTest {
 
     private @Nullable RfqCommand quote(final Encoder enc) {
         ArtioOutboundTestSupport.EncodedFrame f = ArtioOutboundTestSupport.encode(enc);
-        return translator.translateQuote(f.buffer(), f.offset(), f.length(), 2, 2, 0, null, callback());
+        return translator.translateQuote(f.buffer(), f.offset(), f.length(), 2, 0, null, callback());
     }
 
     private static QuoteResponseEncoder quoteResponse(final String quoteId) {

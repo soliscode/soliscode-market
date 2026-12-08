@@ -59,7 +59,7 @@ class RfqProcessorRiskTest {
     private final RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(timers);
     private final RfqProcessorPool pool = new RfqProcessorPool(4, 8, new QuoteTypeEnforcer(false, 1));
     private final FakeRisk risk = new FakeRisk();
-    private RfqEngine engine;
+    private TestRfqEngine engine;
 
     /// A risk check whose verdicts the test sets per dealer.
     private final class FakeRisk implements RfqRiskCheck {
@@ -113,8 +113,8 @@ class RfqProcessorRiskTest {
         }
     }
 
-    private RfqEngine engine(final boolean autoBest, final boolean withdrawOnDealerLimit) {
-        RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+    private TestRfqEngine engine(final boolean autoBest, final boolean withdrawOnDealerLimit) {
+        TestRfqEngine e = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), new BestPriceStrategy(),
                 new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER_A, DEALER_B}), new int[0]),
                 RfqTradeReporter.none(), null, timerPublisher, new QuoteTypeEnforcer(false, 1), 4, true, false,
@@ -447,7 +447,7 @@ class RfqProcessorRiskTest {
     @Test
     @DisplayName("without a risk check every trade passes")
     void withoutARiskCheckEveryTradePasses() {
-        RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        TestRfqEngine e = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), new BestPriceStrategy(),
                 new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER_A, DEALER_B}), new int[0]),
                 RfqTradeReporter.none(), null, timerPublisher, new QuoteTypeEnforcer(false, 1), 4, true, false,

@@ -263,7 +263,7 @@ class ArtioOrderEntrySessionsTest {
                 mock(CancelOnDisconnectHandler.class), MockTranslators.translator(),
                 mock(ArtioExecutionReportBuilder.class), pending, null,
                 new FeatureSetHolder(MarketFeatureSet.empty()), Map.of(), mock(Transport.class), null, true,
-                new ConcurrentHashMap<>(), MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null,
+                MassCancelTotalAffectedSemantics.DISPATCHED, 5, null, null,
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
 
         Registration registration = acceptor.orderEntrySessions().register(INFO, "k", host);

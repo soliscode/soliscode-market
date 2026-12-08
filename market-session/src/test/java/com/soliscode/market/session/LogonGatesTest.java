@@ -4,7 +4,6 @@
  */
 package com.soliscode.market.session;
 
-import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -27,8 +26,8 @@ class LogonGatesTest {
     @Test
     @DisplayName("a venue that starts recovered admits a logon; one that does not, once it has recovered")
     void recovery() {
-        assertThat(new LogonGates(true, pendingCancelAll, Map.of()).check(VENUE, CLIENT)).isNull();
-        LogonGates gates = new LogonGates(false, pendingCancelAll, Map.of());
+        assertThat(new LogonGates(true, pendingCancelAll).check(VENUE, CLIENT)).isNull();
+        LogonGates gates = new LogonGates(false, pendingCancelAll);
         assertThat(gates.recoveryComplete()).isFalse();
         assertThat(gates.check(VENUE, CLIENT)).isEqualTo(LogonGates.Cause.RECOVERING);
         gates.setRecoveryComplete();
@@ -40,13 +39,13 @@ class LogonGatesTest {
     @DisplayName("each gate refuses with its cause, the first that holds answering")
     void eachGateInOrder() {
         RfqLogonGate rfq = new RfqLogonGate();
-        LogonGates gates = new LogonGates(false, pendingCancelAll, Map.of(CLIENT, 5));
+        LogonGates gates = new LogonGates(false, pendingCancelAll);
         gates.setRfqLogonGate(rfq);
         assertThat(gates.rfqLogonGate()).isSameAs(rfq);
         gates.setOverdueExpiryHold(() -> true);
         gates.setQuiescenceWaiting(true);
         when(pendingCancelAll.contains(VENUE, CLIENT)).thenReturn(true);
-        rfq.withdrawing(5);
+        rfq.withdrawing(CLIENT);
 
         assertThat(gates.check(VENUE, CLIENT)).isEqualTo(LogonGates.Cause.RECOVERING);
         gates.setRecoveryComplete();
@@ -58,7 +57,7 @@ class LogonGatesTest {
         when(pendingCancelAll.contains(VENUE, CLIENT)).thenReturn(false);
         assertThat(gates.check(VENUE, CLIENT)).isEqualTo(LogonGates.Cause.RFQ_WITHDRAWING);
         assertThat(gates.check(VENUE, "NOT-A-DEALER")).isNull();
-        rfq.withdrawn(5);
+        rfq.withdrawn(CLIENT);
         assertThat(gates.check(VENUE, CLIENT)).isNull();
     }
 

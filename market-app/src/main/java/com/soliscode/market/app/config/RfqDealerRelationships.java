@@ -107,6 +107,16 @@ public final class RfqDealerRelationships {
         return allowed == null || (dealerFirmId > 0 && Arrays.binarySearch(allowed, dealerFirmId) >= 0);
     }
 
+    /// ADR 065 (T-0310, section 3): the dealer firms the requester firm may ask, for its QuoteRequests'
+    /// entries.
+    ///
+    /// @param requesterFirmId the requesting session's firm; 0 for none
+    /// @return the dealer firms, sorted (a copy; never empty), or `null` when it may ask any
+    public int @Nullable [] allowed(final int requesterFirmId) {
+        int[] allowed = requesterFirmId > 0 ? byFirm.get(requesterFirmId) : null;
+        return allowed != null ? allowed.clone() : null;
+    }
+
     /// Whether the firm has relationships.
     ///
     /// @param firmId a firm id

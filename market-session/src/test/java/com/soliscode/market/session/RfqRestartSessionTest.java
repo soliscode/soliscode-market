@@ -4,7 +4,6 @@
  */
 package com.soliscode.market.session;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -13,7 +12,6 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
 import com.soliscode.market.api.RfqEvent;
@@ -31,8 +29,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/// ADR 048 (T-0306): the session layer's side of RFQ across a restart. The RFQ context log brings
-/// back the clients' ids and continues the venue's; the response poller reads the RFQ event journal
+/// ADR 048 (T-0306), ADR 065 (T-0310): the session layer's side of RFQ across a restart. The journal's
+/// context records bring back the clients' ids; the response poller reads the RFQ event journal
 /// from its reported position, never past a report still pending, derives each report's ExecID from
 /// its position, and at start-up sends what the last run journaled but did not send to the
 /// participant's session, found by participant id.
@@ -41,9 +39,6 @@ class RfqRestartSessionTest {
 
     private static final int REQUESTER_PARTICIPANT = 11;
     private static final int DEALER_PARTICIPANT = 21;
-
-    @TempDir
-    Path dir;
 
     private record Ev(int eventType, int targetSessionId, int status, long rfqId, long quoteId, int side,
                       int participantId, long tradeId, String text) implements RfqEvent {
@@ -69,39 +64,71 @@ class RfqRestartSessionTest {
         return "|" + ArtioOutboundTestSupport.encode(last).toString().replace('\u0001', '|');
     }
 
+    /// ADR 065 (T-0310, section 4): the poller's start reads the journal from its first record for the
+    /// participants and the clients' ids, delivering nothing and answering no risk check; then it delivers from
+    /// its reported position, so an event after it finds the client's id however long before its context is.
     @Test
-    @DisplayName("the context log brings back the clients ids and the venues ids continue")
-    void theContextLogBringsBackTheClientsIdsAndTheVenuesIdsContinue() {
-        RfqIds before = new RfqIds(16);
-        try (RfqContextLog log = new RfqContextLog(dir.resolve("context"))) {
-            before.setContextLog(log);
-            long rfqId = before.openRfq(3, "MY-QR", 1, 0, "REQ1");
-            before.newQuote("DLR1", 5, "DLR-Q1", rfqId);
-            before.registerResponse("HIT-1");
-        }
+    @DisplayName("the start takes in the context from the journal's first record, then delivers from reported")
+    void theStartTakesInTheContextThenDeliversFromReported() {
+        QueueRfqEventReader fromStart = new QueueRfqEventReader();
+        fromStart.offer(TestRfqEvent.participant(REQUESTER_PARTICIPANT, "REQ1"));
+        fromStart.offer(TestRfqEvent.participant(DEALER_PARTICIPANT, "DLR1"));
+        fromStart.offer(TestRfqEvent.request(REQUESTER_PARTICIPANT, "MY-QR", 4L));
+        fromStart.offer(TestRfqEvent.of(RfqEvent.INVITATION).target(5).participant(DEALER_PARTICIPANT).rfq(4L));
+        fromStart.offer(TestRfqEvent.quote(DEALER_PARTICIPANT, "DLR-Q", 1L, 4L));
+        fromStart.offer(TestRfqEvent.of(RfqEvent.RISK_CHECK).check(9L).rfq(4L).participant(REQUESTER_PARTICIPANT));
+        QueueRfqEventReader fromReported = new QueueRfqEventReader();
+        Session requesterAway = session("REQ1");
+        Session dealerAway = session("DLR1");
+        Map<String, Session> held = Map.of("REQ1", requesterAway, "DLR1", dealerAway);
+        RfqIds ids = new RfqIds(16);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(fromReported, new HashMap<>(),
+                new SessionRegistry(), new OeOutboundSender(new Fix44OeStandardPlugin()));
+        poller.setRfqIds(ids);
+        poller.setOfflineRoute(held::get, compId -> null);
+        BoundedRfqTransport engine = new BoundedRfqTransport(10);
+        poller.setRiskAnswers(new RfqRiskAnswers(new RfqPreTradeRisk(new KillSwitchRegistry(),
+                mock(com.soliscode.market.api.MembershipService.class), null, new PositionStore(),
+                new DailyVolumeStore(), new RfqTradesInFlight()), new RfqCommandOutbox(engine), ids, compId -> -1));
 
-        RfqIds after = new RfqIds(16);
-        try (RfqContextLog log = new RfqContextLog(dir.resolve("context"))) {
-            log.replayInto(after);
-        }
+        assertThat(poller.takeInContext(fromStart)).isEqualTo(6L);
+        verify(requesterAway, never()).trySend(any(Encoder.class));
+        verify(dealerAway, never()).trySend(any(Encoder.class));
+        assertThat(engine.taken()).as("no risk check answered").isEmpty();
+        assertThat(ids.compIdOf(DEALER_PARTICIPANT)).isEqualTo("DLR1");
 
-        RfqIds.Rfq rfq = after.rfq(1L);
-        assertThat(rfq).isNotNull();
-        assertThat(rfq.quoteReqId()).isEqualTo("MY-QR");
-        assertThat(rfq.requesterCompId()).isEqualTo("REQ1");
-        // No session of this run is the requester; its participant is.
-        assertThat(rfq.requesterSessionId()).isZero();
-        assertThat(rfq.isRequester(3, 0)).isFalse();
-        assertThat(rfq.isRequester(0, rfq.requesterParticipantId())).isTrue();
-        assertThat(after.requesterRfq(3, "MY-QR")).isNull();
-        assertThat(after.dealerQuote("DLR1", "DLR-Q1")).isNotNull();
-        assertThat(after.response(1L)).isEqualTo("HIT-1");
-        // The venue's ids continue: none is used twice.
-        assertThat(after.openRfq(4, "NEXT", 1, 0, "REQ1")).isEqualTo(2L);
-        assertThat(after.newQuote("DLR1", 6, "DLR-Q2", 2L)).isEqualTo(2L);
-        assertThat(after.registerResponse("HIT-2")).isEqualTo(2L);
-        // A dealer's QuoteID stays its own across the restart (T-0353).
-        assertThat(after.newQuote("DLR1", 6, "DLR-Q1", 2L)).isEqualTo(-1L);
+        // After the reported position: the restart's notices, by participant number alone.
+        fromReported.offerAt(new Ev(RfqEvent.RFQ_ENDED, 0, 6, 4L, 0, 0, REQUESTER_PARTICIPANT, 0,
+                "Venue restarted"), 7L);
+        fromReported.offer(new Ev(RfqEvent.QUOTE_STATUS, 0, 6, 4L, 1L, 1, DEALER_PARTICIPANT, 0, "Venue restarted"));
+        assertThat(poller.catchUp()).isEqualTo(2);
+
+        assertThat(sent(requesterAway)).contains("|35=AI|", "|131=MY-QR|", "|117=R4|", "|297=6|");
+        assertThat(sent(dealerAway)).contains("|35=AI|", "|131=R4|", "|117=DLR-Q|", "|297=6|");
+        assertThat(engine.taken()).as("the start's check came before the reported position").isEmpty();
+    }
+
+    /// ADR 065 (section 6): a check the start-up's catch-up reads, which no RISK_RESOLVED follows, is answered
+    /// once the catch-up is done; one resolved is not.
+    @Test
+    @DisplayName("the catch-up answers only the risk checks still pending at its end")
+    void theCatchUpAnswersOnlyThePendingRiskChecks() {
+        QueueRfqEventReader journal = new QueueRfqEventReader();
+        RfqIds ids = new RfqIds(16);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, new HashMap<>(), new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
+        poller.setRfqIds(ids);
+        BoundedRfqTransport engine = new BoundedRfqTransport(10);
+        poller.setRiskAnswers(new RfqRiskAnswers(new RfqPreTradeRisk(new KillSwitchRegistry(),
+                mock(com.soliscode.market.api.MembershipService.class), null, new PositionStore(),
+                new DailyVolumeStore(), new RfqTradesInFlight()), new RfqCommandOutbox(engine), ids, compId -> -1));
+
+        journal.offer(TestRfqEvent.of(RfqEvent.RISK_CHECK).check(1L).rfq(4L));
+        journal.offer(TestRfqEvent.of(RfqEvent.RISK_RESOLVED).check(1L).rfq(4L).status(RfqEvent.RISK_ENDED));
+        journal.offer(TestRfqEvent.of(RfqEvent.RISK_CHECK).check(2L).rfq(5L));
+        assertThat(poller.catchUp()).isZero();
+
+        assertThat(engine.taken()).extracting(com.soliscode.market.api.RfqCommand::checkId).containsExactly(2L);
     }
 
     @Test
@@ -109,7 +136,8 @@ class RfqRestartSessionTest {
     void theReportedPositionNeverPassesAReportStillPendingAndMovesOnOnceItIsSent() {
         QueueRfqEventReader journal = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(16);
-        long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1, 0, "REQ1");
         Session requester = session("REQ1");
         Map<Integer, Session> sessions = new HashMap<>();
         sessions.put(42, requester);
@@ -119,7 +147,7 @@ class RfqRestartSessionTest {
         List<Long> reported = new ArrayList<>();
         poller.setReportedSink(reported::add);
         Map<String, Session> live = new HashMap<>();
-        poller.setOfflineRoute(compId -> null, live::get, dealerId -> null);
+        poller.setOfflineRoute(compId -> null, live::get);
         poller.offlineRetryInterval(0L);
 
         journal.offer(new Ev(RfqEvent.REQUEST_ACCEPTED, 42, 0, rfqId, 0, 0, 0, 0, ""));
@@ -133,9 +161,9 @@ class RfqRestartSessionTest {
 
         Session dealer = session("DLR1");
         when(dealer.isActive()).thenReturn(true);
-        ids.newQuote("DLR1", 7, "DLR-Q", rfqId);
+        seed.newQuote("DLR1", 7, "DLR-Q", rfqId);
+        seed.participant(DEALER_PARTICIPANT, "DLR1"); // ADR 065: its CompID, from the journal
         live.put("DLR1", dealer);
-        poller.setOfflineRoute(compId -> null, live::get, dealerId -> "DLR1");
         assertThat(poller.retryPending()).isTrue();
         poller.drainAll();
 
@@ -154,13 +182,14 @@ class RfqRestartSessionTest {
     void whileAReportAtADailyRollWaitsTheReportedPositionIsTheEventReadBeforeIt() {
         QueueRfqEventReader journal = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(16);
-        long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(42, "MY-QR", 1, 0, "REQ1");
         Map<Integer, Session> sessions = new HashMap<>();
         sessions.put(42, session("REQ1"));
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, sessions, new SessionRegistry(),
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
-        poller.setOfflineRoute(compId -> null, compId -> null, dealerId -> null);
+        poller.setOfflineRoute(compId -> null, compId -> null);
         long dayOne = (20_000L << 32) | 7L;
         long dayTwo = 20_001L << 32;
 
@@ -177,7 +206,8 @@ class RfqRestartSessionTest {
     void anExecutionReportsExecIdIsItsJournalPositionAndTheTradeIdIsSecondaryExecId() {
         QueueRfqEventReader journal = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(16);
-        long rfqId = ids.openRfq(42, "MY-QR", 1, 0, "REQ1");
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        long rfqId = seed.openRfq(REQUESTER_PARTICIPANT, "MY-QR", 1, 0, "REQ1");
         Session requester = session("REQ1");
         Map<Integer, Session> sessions = new HashMap<>();
         sessions.put(42, requester);
@@ -199,16 +229,16 @@ class RfqRestartSessionTest {
     void atStartUpWhatTheLastRunJournaledIsSentToEachParticipantsSessionByParticipantId() {
         QueueRfqEventReader journal = new QueueRfqEventReader();
         RfqIds ids = new RfqIds(16);
-        ids.setParticipantIds(compId -> compId.equals("REQ1") ? REQUESTER_PARTICIPANT : DEALER_PARTICIPANT,
-                id -> id == REQUESTER_PARTICIPANT ? "REQ1" : id == DEALER_PARTICIPANT ? "DLR1" : null);
-        ids.restoreRfq(new RfqIds.Rfq(4L, 0, "MY-QR", 1, 0, "REQ1", REQUESTER_PARTICIPANT));
+        RfqIdsSeed seed = new RfqIdsSeed(ids);
+        seed.participant(REQUESTER_PARTICIPANT, "REQ1").participant(DEALER_PARTICIPANT, "DLR1");
+        ids.onJournaled(TestRfqEvent.request(REQUESTER_PARTICIPANT, "MY-QR", 4L));
         Session requesterAway = session("REQ1");
         Session dealerAway = session("DLR1");
         Map<String, Session> held = Map.of("REQ1", requesterAway, "DLR1", dealerAway);
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, new HashMap<>(), new SessionRegistry(),
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(ids);
-        poller.setOfflineRoute(held::get, compId -> null, dealerId -> null);
+        poller.setOfflineRoute(held::get, compId -> null);
         List<Long> reported = new ArrayList<>();
         poller.setReportedSink(reported::add);
 

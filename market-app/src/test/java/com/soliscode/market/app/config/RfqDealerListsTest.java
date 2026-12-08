@@ -5,9 +5,9 @@
 package com.soliscode.market.app.config;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
@@ -21,13 +21,12 @@ import com.soliscode.market.api.FieldOverride;
 import com.soliscode.market.api.GroupUpdate;
 import com.soliscode.market.api.NewGroupRequest;
 import com.soliscode.market.api.Principal;
+import com.soliscode.market.api.RfqInstrumentTerms;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.RiskLimitsConfig;
 import com.soliscode.market.api.TradingMode;
 import com.soliscode.market.refdata.InMemoryInstrumentGroupService;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
-import com.soliscode.market.rfq.DealerRouter;
-import com.soliscode.market.session.DealerListLoader;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -46,14 +45,14 @@ class RfqDealerListsTest {
             new AtomicReference<>(overrides(null));
     private final InstrumentEffectiveConfigResolver resolver = new InstrumentEffectiveConfigResolver(
             id -> id == INSTRUMENT ? overrides.get() : null, groups.catalog(), new VenueDefaults());
-    private final Map<String, Integer> dealerIds = new ConcurrentHashMap<>();
-
-    private RfqDealerLists lists(final Map<Integer, int[]> database) {
-        return new RfqDealerLists(resolver, database, dealerIds, RfqProperties.NoDealerList.EVERYONE);
+    private RfqDealerLists lists(final Map<Integer, List<String>> database) {
+        return new RfqDealerLists(resolver, database, RfqProperties.NoDealerList.EVERYONE);
     }
 
-    private int id(final String compId) {
-        return DealerListLoader.dealerIdFor(dealerIds, compId);
+    /// ADR 065: an instrument's listed dealers, as the QuoteRequest's entry carries them: their CompIDs.
+    private static List<String> compIds(final RfqDealerLists.Dealers dealers) {
+        assertThat(dealers.kind()).isEqualTo(RfqInstrumentTerms.LISTED);
+        return dealers.compIds();
     }
 
     private static InstrumentEffectiveConfigResolver.InstrumentOverrides overrides(
@@ -75,7 +74,7 @@ class RfqDealerListsTest {
     void anInstrumentNamingNoListIsQuotedByEveryDealer() {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null), OPERATOR, "c");
 
-        assertThat(lists(Map.of()).dealersFor(INSTRUMENT)).isSameAs(DealerRouter.EVERY_DEALER);
+        assertThat(lists(Map.of()).dealersFor(INSTRUMENT).kind()).isEqualTo(RfqInstrumentTerms.EVERY_DEALER);
     }
 
     @Test
@@ -83,13 +82,13 @@ class RfqDealerListsTest {
     void anInstrumentNamingNoListIsRefusedWhenTheVenueIsSetToReject() {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, null, null, null, null), OPERATOR, "c");
         RfqDealerLists lists =
-                new RfqDealerLists(resolver, Map.of(), dealerIds, RfqProperties.NoDealerList.REJECT);
+                new RfqDealerLists(resolver, Map.of(), RfqProperties.NoDealerList.REJECT);
 
-        assertThat(lists.dealersFor(INSTRUMENT)).isSameAs(DealerRouter.NO_DEALER_LIST);
+        assertThat(lists.dealersFor(INSTRUMENT).kind()).isEqualTo(RfqInstrumentTerms.NO_LIST);
 
         // A list named later is used for the next RFQ.
         groupDealers(Set.of("D1"));
-        assertThat(lists.dealersFor(INSTRUMENT)).containsExactly(id("D1"));
+        assertThat(compIds(lists.dealersFor(INSTRUMENT))).containsExactly("D1");
     }
 
     @Test
@@ -98,10 +97,10 @@ class RfqDealerListsTest {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, Set.of("D1", "D2"), null, null, null),
                 OPERATOR, "c");
         RfqDealerLists lists = lists(Map.of());
-        assertThat(lists.dealersFor(INSTRUMENT)).containsExactlyInAnyOrder(id("D1"), id("D2"));
+        assertThat(compIds(lists.dealersFor(INSTRUMENT))).containsExactly("D1", "D2");
 
         groupDealers(Set.of("D3"));
-        assertThat(lists.dealersFor(INSTRUMENT)).containsExactly(id("D3"));
+        assertThat(compIds(lists.dealersFor(INSTRUMENT))).containsExactly("D3");
     }
 
     @Test
@@ -111,11 +110,11 @@ class RfqDealerListsTest {
                 OPERATOR, "c");
         overrides.set(overrides(Set.of("D2")));
         RfqDealerLists lists = lists(Map.of());
-        assertThat(lists.dealersFor(INSTRUMENT)).containsExactly(id("D2"));
+        assertThat(compIds(lists.dealersFor(INSTRUMENT))).containsExactly("D2");
 
         overrides.set(overrides(null));
         resolver.rebuildForInstrument(INSTRUMENT, ChangeSource.REST);
-        assertThat(lists.dealersFor(INSTRUMENT)).containsExactly(id("D1"));
+        assertThat(compIds(lists.dealersFor(INSTRUMENT))).containsExactly("D1");
     }
 
     @Test
@@ -123,12 +122,18 @@ class RfqDealerListsTest {
     void theDatabasesListWinsOverTheGroupsButNotOverTheInstrumentsOwn() {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, Set.of("D1"), null, null, null),
                 OPERATOR, "c");
-        int[] database = {id("DB1")};
-        assertThat(lists(Map.of(INSTRUMENT, database)).dealersFor(INSTRUMENT)).containsExactly(id("DB1"));
+        List<String> database = List.of("DB1");
+        assertThat(compIds(lists(Map.of(INSTRUMENT, database)).dealersFor(INSTRUMENT))).containsExactly("DB1");
 
         overrides.set(overrides(Set.of("D2")));
         resolver.rebuildForInstrument(INSTRUMENT, ChangeSource.REST);
-        assertThat(lists(Map.of(INSTRUMENT, database)).dealersFor(INSTRUMENT)).containsExactly(id("D2"));
+        assertThat(compIds(lists(Map.of(INSTRUMENT, database)).dealersFor(INSTRUMENT))).containsExactly("D2");
+    }
+
+    @Test
+    @DisplayName("ADR 065: a list's CompIDs are sorted and given once")
+    void aListsCompIdsAreSortedAndGivenOnce() {
+        assertThat(RfqDealerLists.listed(List.of("D2", "D1", "D2")).compIds()).containsExactly("D1", "D2");
     }
 
     @Test
@@ -137,7 +142,7 @@ class RfqDealerListsTest {
         groups.createGroup(new NewGroupRequest("G1", "G1", null, null, Set.of("D1"), null, null, null),
                 OPERATOR, "c");
         RfqDealerLists lists = lists(Map.of());
-        int[] first = lists.dealersFor(INSTRUMENT);
+        RfqDealerLists.Dealers first = lists.dealersFor(INSTRUMENT);
 
         assertThat(lists.dealersFor(INSTRUMENT)).isSameAs(first);
     }

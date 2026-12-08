@@ -12,6 +12,7 @@ import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqQuoteLife;
@@ -32,6 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// pass and ValidUntilTime; the RFQ ending as soon as no dealer is left; the selection timeout;
 /// AUTO_BEST under every window; disconnects, logons and the instrument's close; QuoteStatusRequest.
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqLifecycleTest {
 
     private static final int REQUESTER = 1;
@@ -52,17 +54,20 @@ class RfqLifecycleTest {
     private final CapturingTransport timers = new CapturingTransport();
     private final RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(timers);
     private final RfqProcessorPool pool = new RfqProcessorPool(4, 8, new QuoteTypeEnforcer(false, 1));
-    private RfqEngine engine = engine(false, 0, new TimerWindowStrategy(WINDOW_SECONDS, null, clock));
+    private TestRfqEngine engine = engine(false, 0, new TimerWindowStrategy(WINDOW_SECONDS, null, clock));
 
-    private RfqEngine engine(final boolean autoBest, final int selectionTimeoutSeconds,
+    private TestRfqEngine engine(final boolean autoBest, final int selectionTimeoutSeconds,
                              final com.soliscode.market.api.QuoteWindowStrategy window) {
         DealerRouter dealerRouter = new DealerRouter(Map.of(INSTRUMENT, new int[] {DEALER, OTHER_DEALER}),
                 new int[] {DEALER, OTHER_DEALER});
         RfqTradeReporter tradeReporter = RfqTradeReporter.none();
-        RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        TestRfqEngine e = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, window, new BestPriceStrategy(), dealerRouter, tradeReporter, null, timerPublisher,
                 new QuoteTypeEnforcer(false, 1), 4, true, false, 0, autoBest ? 1 : 0,
                 selectionTimeoutSeconds, 0, MAX_TIMER_SECONDS, clock);
+        // ADR 065: the participants the tests name at a disconnect are their logons' from the start.
+        e.declare(REQUESTER, 500);
+        e.declare(DEALER, 600);
         return e;
     }
 

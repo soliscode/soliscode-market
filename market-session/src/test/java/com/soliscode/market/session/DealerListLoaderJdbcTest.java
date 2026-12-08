@@ -10,7 +10,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -31,7 +30,6 @@ import static org.mockito.Mockito.when;
 class DealerListLoaderJdbcTest {
 
     private SessionRegistry registry;
-    private Map<String, Integer> compIdToDealerId;
     private DealerListLoader loader;
     private Connection connection;
 
@@ -43,8 +41,7 @@ class DealerListLoaderJdbcTest {
                 "MARKET", "DEALER_A", 1, SessionRegistry.SessionType.RFQ, Set.of(), false));
         registry.register(new SessionRegistry.SessionInfo(
                 "MARKET", "DEALER_B", 2, SessionRegistry.SessionType.RFQ, Set.of(), false));
-        compIdToDealerId = new HashMap<>();
-        loader = new DealerListLoader(registry, compIdToDealerId);
+        loader = new DealerListLoader(registry);
         connection = mock(Connection.class);
     }
 
@@ -80,14 +77,9 @@ class DealerListLoaderJdbcTest {
 
         loader.loadFromJdbc(connection);
 
-        Map<Integer, int[]> map = loader.buildInstrumentDealerMap();
-        assertThat(map.get(10)).hasSize(2);
-        assertThat(map.get(20)).hasSize(1);
-        // Distinct dealer IDs per CompID.
-        assertThat(loader.buildAllDealers()).hasSize(2);
-        assertThat(loader.compIdToDealerId()).containsKeys("DEALER_A", "DEALER_B");
-        assertThat(loader.compIdToDealerId().get("DEALER_A"))
-                .isNotEqualTo(loader.compIdToDealerId().get("DEALER_B"));
+        Map<Integer, java.util.List<String>> map = loader.buildInstrumentDealerMap();
+        assertThat(map.get(10)).containsExactly("DEALER_A", "DEALER_B");
+        assertThat(map.get(20)).containsExactly("DEALER_A");
     }
 
     @Test
@@ -100,28 +92,15 @@ class DealerListLoaderJdbcTest {
         loader.loadFromJdbc(connection);
 
         // Only the resolvable dealer is registered.
-        assertThat(loader.buildInstrumentDealerMap().get(10)).hasSize(1);
-        assertThat(loader.compIdToDealerId()).containsOnlyKeys("DEALER_A");
+        assertThat(loader.buildInstrumentDealerMap().get(10)).containsExactly("DEALER_A");
     }
 
     @Test
-    @DisplayName("comp id to dealer id is unmodifiable")
-    void compIdToDealerIdIsUnmodifiable() {
-        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
-                loader.compIdToDealerId().put("X", 1))
-                .isInstanceOf(UnsupportedOperationException.class);
-    }
-
-    @Test
-    @DisplayName("add dealer same comp id across instruments reuses dealer id")
-    void addDealerSameCompIdAcrossInstrumentsReusesDealerId() {
+    @DisplayName("the lists built cannot be changed")
+    void theListsBuiltAreUnmodifiable() {
         loader.addDealer(1, "DEALER_A");
-        loader.addDealer(2, "DEALER_A");
-
-        int idForInstrument1 = loader.buildInstrumentDealerMap().get(1)[0];
-        int idForInstrument2 = loader.buildInstrumentDealerMap().get(2)[0];
-        assertThat(idForInstrument1).isEqualTo(idForInstrument2);
-        // allDealers de-duplicates the shared id.
-        assertThat(loader.buildAllDealers()).hasSize(1);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                loader.buildInstrumentDealerMap().get(1).add("X"))
+                .isInstanceOf(UnsupportedOperationException.class);
     }
 }

@@ -409,7 +409,7 @@ class RfqLifecycleSystemTest extends RfqVenueSupport {
     void aDealersLogonIsRefusedWhileTheLogonGateIsShut() {
         RfqLogonGate gate = venue.getBean(RfqLogonGate.class);
         ArtioMarketAcceptor acceptor = venue.getBean("artioMarketAcceptor", ArtioMarketAcceptor.class);
-        int dealerId = dealerIdOf("ARTIOCLIENT3");
+        String dealerId = "ARTIOCLIENT3"; // ADR 065: the gate is keyed by the dealer's CompID
         otherDealer().stop();
         otherDealer = null;
         // The venue handles the dealer's own disconnect first: its withdrawal opens the gate again.

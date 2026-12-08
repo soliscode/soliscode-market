@@ -4,6 +4,8 @@
  */
 package com.soliscode.market.api;
 
+import org.jspecify.annotations.Nullable;
+
 /// A command from the session layer to the RFQ engine.
 ///
 /// Implementations may be flyweights backed by a buffer or standalone POJOs.
@@ -28,6 +30,36 @@ public interface RfqCommand {
     int RESPONSE_SIDE_BUY = 1;
     /// T-0312: [#responseSide] Sell, FIX Side 2.
     int RESPONSE_SIDE_SELL = 2;
+
+    /// ADR 065 (T-0310): the longest client id ([#clientId], [#quoteClientId]), in ASCII characters.
+    int MAX_CLIENT_ID_LENGTH = 64;
+    /// ADR 065 (T-0310): the longest CompID ([#compId], an instrument's listed dealers), in ASCII
+    /// characters: the most the command log's encoding holds.
+    int MAX_COMP_ID_LENGTH = 254;
+
+    /// ADR 065: a [RfqCommandType#RISK_ANSWER]'s [#riskVerdict]: the trade may go ahead. The verdicts
+    /// have [RfqRiskCheck]'s codes.
+    int RISK_PASS = 0;
+    /// ADR 065: the requester can't trade (a kill switch on it, or its firm suspended).
+    int RISK_REQUESTER_BLOCKED = 1;
+    /// ADR 065: the trade would break one of the requester's limits.
+    int RISK_REQUESTER_LIMIT = 2;
+    /// ADR 065: the dealer can't trade; the scope blocked in [#blockedScopeKind] and [#blockedScopeId].
+    int RISK_DEALER_BLOCKED = 3;
+    /// ADR 065: the trade would break one of the dealer's limits.
+    int RISK_DEALER_LIMIT = 4;
+
+    /// ADR 065: [#blockedScopeKind] when the answer names no scope.
+    int BLOCKED_SCOPE_NONE = 0;
+    /// ADR 065: the kill switch is on the dealer's session; [#blockedScopeId] is its RFQ participant
+    /// number.
+    int BLOCKED_SCOPE_PARTICIPANT = 1;
+    /// ADR 065: the kill switch is on the dealer's firm, or the firm is suspended; [#blockedScopeId] is
+    /// the firm.
+    int BLOCKED_SCOPE_FIRM = 2;
+    /// ADR 065: the kill switch is on the account the dealer's quote named; [#blockedScopeId] is the
+    /// account.
+    int BLOCKED_SCOPE_ACCOUNT = 3;
 
     /// Command type discriminator: an [RfqCommandType] wire value.
     ///
@@ -138,8 +170,8 @@ public interface RfqCommand {
         return 0;
     }
 
-    /// T-0311 (RQ-11): on a QuoteRequest, the requesting session's firm (`market.firms[*].id`); 0 for
-    /// a session with no firm, or where not given.
+    /// T-0311 (RQ-11): on a QuoteRequest, the requesting session's firm (`market.firms[*].id`); ADR 065:
+    /// on a SESSION_UP, the participant's firm. 0 for a session with no firm, or where not given.
     ///
     /// @return the firm id, or 0
     default int firmId() {
@@ -164,8 +196,8 @@ public interface RfqCommand {
     }
 
     /// T-0307 (RQ-7, ADR 049): the sender's account, the venue's id for the Account (1) it sent: the
-    /// requester's on a QuoteRequest, the dealer's on a Quote; 0 when none, or unknown, or on any
-    /// other command.
+    /// requester's on a QuoteRequest, the dealer's on a Quote, the participant's on a SESSION_UP (ADR 065);
+    /// 0 when none, or unknown, or on any other command.
     ///
     /// @return the account id, or 0
     default int accountId() {
@@ -275,5 +307,166 @@ public interface RfqCommand {
     /// @throws IndexOutOfBoundsException when either index is out of range
     default int lineNamedDealer(final int line, final int index) {
         throw new IndexOutOfBoundsException("No named dealer " + index + " on line " + line);
+    }
+
+    /// ADR 065 (T-0310): the client's own id for this message, ASCII, at most [#MAX_CLIENT_ID_LENGTH]
+    /// characters: the QuoteReqID (131) of a QuoteRequest, the dealer's QuoteID (117) of a Quote, the
+    /// QuoteRespID (693) of a QuoteResponse, the QuoteStatusReqID (649) of a QuoteStatusRequest; empty
+    /// when none. The engine checks and resolves it, and its context record echoes it.
+    ///
+    /// @return the client id, empty when none
+    default CharSequence clientId() {
+        return "";
+    }
+
+    /// ADR 065: the dealer's own QuoteID (117) that a QuoteCancel or a QuoteStatusRequest names, by
+    /// which the engine finds the quote, ASCII, at most [#MAX_CLIENT_ID_LENGTH] characters; empty when
+    /// the message names none (a venue quote id then travels in [#quoteId], as before).
+    ///
+    /// @return the dealer's quote id, empty when none
+    default CharSequence quoteClientId() {
+        return "";
+    }
+
+    /// ADR 065: on [RfqCommandType#SESSION_UP], the participant's CompID, ASCII, at most
+    /// [#MAX_COMP_ID_LENGTH] characters; with it come its firm ([#firmId]), whether the firm deals
+    /// ([#firmDeals]) and its account ([#accountId]). Empty on other commands.
+    ///
+    /// @return the CompID, empty when none
+    default CharSequence compId() {
+        return "";
+    }
+
+    /// ADR 065: on [RfqCommandType#SESSION_UP], whether the participant's firm is a dealer firm.
+    ///
+    /// @return `true` when the firm deals
+    default boolean firmDeals() {
+        return false;
+    }
+
+    /// ADR 065: on a single [RfqCommandType#QUOTE_REQUEST], the facts the gateway resolved for its
+    /// instrument when it was sent; `null` on a list (each line has its own,
+    /// [#lineInstrumentTerms]) and on every other command.
+    ///
+    /// @return the terms, or `null`
+    default @Nullable RfqInstrumentTerms instrumentTerms() {
+        return null;
+    }
+
+    /// ADR 065: the facts the gateway resolved for line `line`'s instrument; `null` when not given.
+    ///
+    /// @param line the line's index
+    /// @return the terms, or `null`
+    /// @throws IndexOutOfBoundsException when `line` is not below [#lineCount]
+    default @Nullable RfqInstrumentTerms lineInstrumentTerms(final int line) {
+        throw new IndexOutOfBoundsException("No line " + line);
+    }
+
+    /// ADR 065: on a [RfqCommandType#QUOTE_REQUEST], how many dealer firms it gives the facts of: each
+    /// firm the request (or a line) names, and each firm of a dealer its instruments' dealer lists
+    /// hold, once.
+    ///
+    /// @return the number of firms
+    default int dealerFirmCount() {
+        return 0;
+    }
+
+    /// ADR 065: the firm at `index`, from 0 to [#dealerFirmCount] less one.
+    ///
+    /// @param index the position among the firms
+    /// @return the firm id
+    /// @throws IndexOutOfBoundsException when `index` is not below [#dealerFirmCount]
+    default int dealerFirmId(final int index) {
+        throw new IndexOutOfBoundsException("No dealer firm " + index);
+    }
+
+    /// ADR 065: whether the firm at `index` is a dealer firm (it has a session that may quote).
+    ///
+    /// @param index the position among the firms
+    /// @return `true` when it deals
+    /// @throws IndexOutOfBoundsException when `index` is not below [#dealerFirmCount]
+    default boolean dealerFirmDeals(final int index) {
+        throw new IndexOutOfBoundsException("No dealer firm " + index);
+    }
+
+    /// ADR 065: whether the requester's firm may ask the firm at `index` (the dealer relationships).
+    ///
+    /// @param index the position among the firms
+    /// @return `true` when it may be asked
+    /// @throws IndexOutOfBoundsException when `index` is not below [#dealerFirmCount]
+    default boolean dealerFirmMayBeAsked(final int index) {
+        throw new IndexOutOfBoundsException("No dealer firm " + index);
+    }
+
+    /// ADR 065: on a [RfqCommandType#QUOTE_REQUEST], the requester's relationship policy: `false` when
+    /// the venue has no relationships for its firm (it may ask every dealer firm), `true` when it may ask
+    /// only the [#allowedDealerFirm]s, which may be none.
+    ///
+    /// @return `true` when restricted
+    default boolean relationshipsRestricted() {
+        return false;
+    }
+
+    /// ADR 065: how many dealer firms a restricted requester may ask.
+    ///
+    /// @return the number of firms
+    default int allowedDealerFirmCount() {
+        return 0;
+    }
+
+    /// ADR 065: the allowed dealer firm at `index`, from 0 to [#allowedDealerFirmCount] less one.
+    ///
+    /// @param index the position among the allowed firms
+    /// @return the firm id
+    /// @throws IndexOutOfBoundsException when `index` is not below [#allowedDealerFirmCount]
+    default int allowedDealerFirm(final int index) {
+        throw new IndexOutOfBoundsException("No allowed dealer firm " + index);
+    }
+
+    /// ADR 065: on a [RfqCommandType#RISK_ANSWER], the id of the check it answers
+    /// ([RfqEvent#checkId]); 0 on every other command.
+    ///
+    /// @return the check id, or 0
+    default long checkId() {
+        return 0L;
+    }
+
+    /// ADR 065: on a [RfqCommandType#RISK_ANSWER], the verdict: [#RISK_PASS] or one of the other
+    /// `RISK_` codes.
+    ///
+    /// @return the verdict
+    default int riskVerdict() {
+        return RISK_PASS;
+    }
+
+    /// ADR 065: on a refusing [RfqCommandType#RISK_ANSWER], the refusal's text; empty otherwise.
+    ///
+    /// @return the text
+    default String riskText() {
+        return "";
+    }
+
+    /// ADR 065: on a [#RISK_DEALER_BLOCKED] answer, what the kill switch names: one of the
+    /// `BLOCKED_SCOPE_` codes; [#BLOCKED_SCOPE_NONE] otherwise.
+    ///
+    /// @return the scope's kind
+    default int blockedScopeKind() {
+        return BLOCKED_SCOPE_NONE;
+    }
+
+    /// ADR 065: the blocked scope's id, by [#blockedScopeKind]: an RFQ participant number, a firm or an
+    /// account; 0 when none.
+    ///
+    /// @return the id, or 0
+    default int blockedScopeId() {
+        return 0;
+    }
+
+    /// ADR 065: on the start command ([RfqCommandType#VENUE_RESTARTED]), the run's venue settings and
+    /// restart mode; `null` on every other command.
+    ///
+    /// @return the settings, or `null`
+    default @Nullable RfqRunSettings runSettings() {
+        return null;
     }
 }

@@ -40,6 +40,7 @@ class RfqListPollerTest {
     private final QueueRfqEventReader queue = new QueueRfqEventReader();
     private final Map<Integer, Session> sessions = new HashMap<>();
     private final RfqIds ids = new RfqIds(16);
+    private final RfqIdsSeed seed = new RfqIdsSeed(ids);
     private final Session requester = mockSession("REQ1");
     private final Session dealer = mockSession("DEALER1");
     private final ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(queue, sessions, new SessionRegistry(),
@@ -164,7 +165,7 @@ class RfqListPollerTest {
     @Test
     @DisplayName("a single request's invitation carries no rfq req id")
     void aSingleRequestsInvitationCarriesNoRfqReqId() {
-        long rfqId = ids.openRfq(REQUESTER, "ONE", 1);
+        long rfqId = seed.openRfq(REQUESTER, "ONE", 1);
 
         assertThat(fix(poller.buildInvitation(line(RfqEvent.INVITATION, DEALER, 0, rfqId, 1, 0, 0, ""))))
                 .contains("|131=R" + rfqId + "|").doesNotContain("|644=");
@@ -206,12 +207,14 @@ class RfqListPollerTest {
 
     private RfqIds.RfqList list(final boolean wholeList, final int lines, final String quoteReqId) {
         int[] instruments = new int[lines];
-        int[] sides = new int[lines];
         for (int i = 0; i < lines; i++) {
             instruments[i] = i + 1;
         }
-        RfqIds.RfqList list = ids.openList(REQUESTER, quoteReqId, "REQ1", wholeList, instruments, sides);
+        long listId = seed.openList(REQUESTER, quoteReqId, wholeList, instruments);
+        RfqIds.RfqList list = ids.list(listId);
         assertThat(list).isNotNull();
+        assertThat(list.lineCount()).isEqualTo(lines);
+        assertThat(list.wholeListInvitation()).isEqualTo(wholeList);
         return list;
     }
 
@@ -220,6 +223,7 @@ class RfqListPollerTest {
         return new RfqEvent() {
             @Override public int eventType()       { return type; }
             @Override public int targetSessionId() { return target; }
+            @Override public int participantId()   { return target; }
             @Override public int status()          { return status; }
             @Override public long rfqId()          { return rfqId; }
             @Override public long quoteId()        { return 0L; }

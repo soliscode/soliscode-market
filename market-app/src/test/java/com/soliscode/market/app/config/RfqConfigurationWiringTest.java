@@ -11,9 +11,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntPredicate;
 
 import javax.sql.DataSource;
@@ -28,24 +26,21 @@ import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqInstrumentTerms;
 import com.soliscode.market.api.RfqRole;
+import com.soliscode.market.api.RfqRunSettings;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.TradingState;
 import com.soliscode.market.api.Transport;
-import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
+import com.soliscode.market.rfq.QuoteTypeEnforcer;
 import com.soliscode.market.rfq.strategy.BestPriceAndSizeStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
-import com.soliscode.market.rfq.strategy.FirstResponseStrategy;
-import com.soliscode.market.rfq.strategy.MinDealerWindowStrategy;
-import com.soliscode.market.rfq.strategy.PerInstrumentWindowStrategy;
-import com.soliscode.market.rfq.strategy.RequesterControlledStrategy;
-import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
 import com.soliscode.market.rfq.strategy.WeightedStrategy;
+import com.soliscode.market.session.ArtioFixTranslator;
 import com.soliscode.market.session.DealerListLoader;
 import com.soliscode.market.session.FirmConfigLoader;
-import com.soliscode.market.session.RfqIds;
-import com.soliscode.market.session.RfqPreTradeRisk;
+import com.soliscode.market.session.RfqCommandOutbox;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
 
@@ -55,18 +50,16 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /// T-0423: the decisions `RfqConfiguration` makes when it wires the RFQ engine: the stores, the dealer
-/// lists, a dealer's session and firm, the venue's window type, the strategies, the presentation and the
-/// instrument-state commands.
+/// lists, a participant's firm, the venue's window type, the strategies, the presentation, the
+/// instrument-state commands, and (ADR 065) the facts each QuoteRequest opens under.
 @Tag("unit")
 class RfqConfigurationWiringTest {
 
     private final RfqConfiguration configuration = new RfqConfiguration();
     private final SessionRegistry registry = new SessionRegistry();
-    private final ConcurrentHashMap<String, Integer> dealerIds = new ConcurrentHashMap<>();
 
     private SessionRegistry.SessionInfo dealer(final String compId, final int firm) {
         SessionRegistry.SessionInfo info = new SessionRegistry.SessionInfo("MARKET", compId, firm,
@@ -96,7 +89,7 @@ class RfqConfigurationWiringTest {
             final @Nullable InstrumentEffectiveConfigResolver resolver) {
         return configuration.dealerListLoader(new ConfigSourceProperties(source, null),
                 instrumentWithDealers(List.of("DEALER_A", "UNKNOWN")), registry, mock(FirmConfigLoader.class),
-                dataSource, dealerIds, resolver);
+                dataSource, resolver);
     }
 
     @Test
@@ -107,26 +100,10 @@ class RfqConfigurationWiringTest {
              RfqStores none = configuration.rfqStores(new PersistenceProperties(true, 0, null, null, null), 64);
              RfqStores on = configuration.rfqStores(new PersistenceProperties(true, 0, null, path, null), 64)) {
             assertThat(off.isDurable()).isFalse();
-            assertThat(off.contextLog()).isNull();
             assertThat(blank.isDurable()).isFalse();
             assertThat(none.isDurable()).isFalse();
             assertThat(on.isDurable()).isTrue();
-            assertThat(on.contextLog()).isNotNull();
-        }
-    }
-
-    @Test
-    void theContextLogIsReplayedIntoTheRfqIdsOnlyWhenThereIsOne(@TempDir final Path dir) {
-        RfqIds inMemoryIds = mock(RfqIds.class);
-        try (RfqStores inMemory = RfqStores.inMemory(64)) {
-            RfqConfiguration.replayContextLog(inMemory, inMemoryIds);
-        }
-        verifyNoInteractions(inMemoryIds);
-
-        RfqIds durableIds = mock(RfqIds.class);
-        try (RfqStores durable = RfqStores.durable(dir.resolve("events").toString())) {
-            RfqConfiguration.replayContextLog(durable, durableIds);
-            verify(durableIds).setContextLog(durable.contextLog());
+            assertThat(dir.resolve("events-rfq").resolve("context")).as("ADR 065: no context log").doesNotExist();
         }
     }
 
@@ -136,9 +113,9 @@ class RfqConfigurationWiringTest {
 
         DealerListLoader loader = loader(ConfigSourceProperties.Source.YAML, null, null);
 
-        int dealerA = dealerIds.get("DEALER_A");
         assertThat(loader.buildInstrumentDealerMap()).containsOnlyKeys(1);
-        assertThat(loader.buildInstrumentDealerMap().get(1)).containsExactly(dealerA);
+        assertThat(loader.buildInstrumentDealerMap().get(1)).as("by CompID; one the registry does not know left out")
+                .containsExactly("DEALER_A");
     }
 
     @Test
@@ -153,11 +130,11 @@ class RfqConfigurationWiringTest {
 
     @Test
     void noInstrumentsMeansNoDealerLists() {
-        DealerListLoader loader = new DealerListLoader(registry, dealerIds);
+        DealerListLoader loader = new DealerListLoader(registry);
 
         RfqConfiguration.addSettingsDealers(loader, new InstrumentsProperties(null));
 
-        assertThat(loader.buildAllDealers()).isEmpty();
+        assertThat(loader.buildInstrumentDealerMap()).isEmpty();
     }
 
     @Test
@@ -195,29 +172,9 @@ class RfqConfigurationWiringTest {
     }
 
     @Test
-    void aDealersSessionIsItsCompIdsOrItsOwnIdBelowTheDealerIdBase() {
-        SessionRegistry.SessionInfo info = dealer("DEALER_A", 3);
-        registry.bindSessionId(42, info);
-        int dealerA = DealerListLoader.dealerIdFor(dealerIds, "DEALER_A");
-        dealer("DEALER_OFF", 3);
-        int dealerOff = DealerListLoader.dealerIdFor(dealerIds, "DEALER_OFF");
-
-        assertThat(RfqConfiguration.sessionOfDealer(dealerIds, registry, dealerA)).isEqualTo(42);
-        assertThat(RfqConfiguration.sessionOfDealer(dealerIds, registry, dealerOff))
-                .as("named, but not logged on").isEqualTo(RfqPreTradeRisk.NO_SESSION);
-        assertThat(RfqConfiguration.sessionOfDealer(dealerIds, registry, 17))
-                .as("a session id").isEqualTo(17);
-        assertThat(RfqConfiguration.sessionOfDealer(dealerIds, registry, DealerListLoader.DEALER_ID_BASE + 99))
-                .isEqualTo(RfqPreTradeRisk.NO_SESSION);
-    }
-
-    @Test
-    void aDealersCompIdAndAParticipantsFirmAreLookedUp() {
+    void aParticipantsFirmIsLookedUp() {
         dealer("DEALER_A", 3);
-        int dealerA = DealerListLoader.dealerIdFor(dealerIds, "DEALER_A");
 
-        assertThat(RfqConfiguration.compIdOfDealer(dealerIds, dealerA)).isEqualTo("DEALER_A");
-        assertThat(RfqConfiguration.compIdOfDealer(dealerIds, dealerA + 1)).isNull();
         assertThat(RfqConfiguration.firmOfCompId(registry, "DEALER_A")).isEqualTo(3);
         assertThat(RfqConfiguration.firmOfCompId(registry, "NOBODY")).isZero();
         assertThat(RfqConfiguration.firmOfCompId(registry, null)).isZero();
@@ -235,9 +192,9 @@ class RfqConfigurationWiringTest {
         RfqProperties firstResponse = rfq(new RfqProperties.QuoteWindow(
                 RfqProperties.QuoteWindow.WindowType.FIRST_RESPONSE, 30, 2), null);
 
-        RfqDealerPolicy capped = configuration.rfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE,
+        RfqDealerPolicy capped = configuration.rfqDealerPolicy(registry, RfqDealerRelationships.NONE,
                 null, firstResponse, 2, 5);
-        RfqDealerPolicy uncapped = configuration.rfqDealerPolicy(registry, dealerIds, RfqDealerRelationships.NONE,
+        RfqDealerPolicy uncapped = configuration.rfqDealerPolicy(registry, RfqDealerRelationships.NONE,
                 null, rfq(null, null), 1, 0);
 
         assertThat(capped.minDealers(1)).isEqualTo(2);
@@ -245,28 +202,6 @@ class RfqConfigurationWiringTest {
         assertThat(capped.singleDealerWindow(1)).isTrue();
         assertThat(uncapped.maxDealers(1)).as("max-dealers").isEqualTo(8);
         assertThat(uncapped.singleDealerWindow(1)).isFalse();
-    }
-
-    @Test
-    void eachWindowTypeHasItsStrategyAndTheResolverChoosesPerInstrument() {
-        VenueClock clock = VenueClock.SYSTEM;
-        assertThat(RfqConfiguration.resolveWindowStrategy(null, null, clock)).isInstanceOf(TimerWindowStrategy.class);
-        assertThat(RfqConfiguration.resolveWindowStrategy(rfq(null, null), null, clock))
-                .isInstanceOf(TimerWindowStrategy.class);
-        assertThat(window(RfqProperties.QuoteWindow.WindowType.TIMER)).isInstanceOf(TimerWindowStrategy.class);
-        assertThat(window(RfqProperties.QuoteWindow.WindowType.MIN_DEALER))
-                .isInstanceOf(MinDealerWindowStrategy.class);
-        assertThat(window(RfqProperties.QuoteWindow.WindowType.REQUESTER_CLOSE))
-                .isInstanceOf(RequesterControlledStrategy.class);
-        assertThat(window(RfqProperties.QuoteWindow.WindowType.FIRST_RESPONSE))
-                .isInstanceOf(FirstResponseStrategy.class);
-        assertThat(RfqConfiguration.resolveWindowStrategy(rfq(null, null),
-                mock(InstrumentEffectiveConfigResolver.class), clock)).isInstanceOf(PerInstrumentWindowStrategy.class);
-    }
-
-    private static Object window(final RfqProperties.QuoteWindow.WindowType type) {
-        return RfqConfiguration.resolveWindowStrategy(rfq(new RfqProperties.QuoteWindow(type, 30, 2), null), null,
-                VenueClock.SYSTEM);
     }
 
     @Test
@@ -326,33 +261,157 @@ class RfqConfigurationWiringTest {
     void theEngineIsToldOfEachInstrumentStateChange() {
         SessionTradingStateCache cache = mock(SessionTradingStateCache.class);
         Transport<RfqCommand, RfqEvent> transport = mock(Transport.class);
-        when(transport.send(any())).thenReturn(true, true, true, false);
+        when(transport.send(any())).thenReturn(true, true, true, false, true);
+        RfqCommandOutbox outbox = configuration.rfqVenueCommands(transport);
 
         SessionTradingStateCache.TransitionListener listener =
-                configuration.rfqInstrumentStateListener(cache, transport);
+                configuration.rfqInstrumentStateListener(cache, outbox);
         verify(cache).addTransitionListener(listener);
         listener.onTransition(1, TradingState.CONTINUOUS, 0, 0L);
         listener.onTransition(2, TradingState.HALTED, 0, 0L);
         listener.onTransition(3, TradingState.CLOSED, 0, 0L);
-        // A full queue is logged, not thrown.
+        // ADR 065: a full queue keeps the command, offered again at the next pass, never dropped.
         listener.onTransition(4, TradingState.SUSPENDED, 0, 0L);
+        assertThat(outbox.keptNow()).isEqualTo(1);
+        assertThat(outbox.flush()).isTrue();
 
         ArgumentCaptor<RfqCommand> sent = ArgumentCaptor.forClass(RfqCommand.class);
-        verify(transport, org.mockito.Mockito.times(4)).send(sent.capture());
-        List<RfqCommand> commands = sent.getAllValues();
+        verify(transport, org.mockito.Mockito.times(5)).send(sent.capture());
+        List<RfqCommand> commands = sent.getAllValues().subList(0, 4);
         assertThat(commands).extracting(RfqCommand::commandType).containsExactly(11, 9, 9, 9);
         assertThat(commands).extracting(RfqCommand::instrumentId).containsExactly(1, 2, 3, 4);
         // A halt or suspension is marked (side 1); a close is not.
         assertThat(commands.subList(1, 4)).extracting(RfqCommand::side).containsExactly(1, 0, 1);
     }
 
+    // ------------------------------------------------- ADR 065: the run's settings, in its start command
+
+    private static RfqRunSettings settings(final RfqProperties.@Nullable QuoteSelection selection,
+            final RfqProperties.@Nullable ExecutionMode mode, final @Nullable Double price,
+            final @Nullable Double size, final String restart, final String dealerLimit) {
+        RfqProperties rfq = new RfqProperties(true, 4, 8, null, null, selection, null, mode, 7, null, null, true, 9,
+                null, 0, 0);
+        return RfqConfiguration.runSettings(rfq, new QuoteTypeEnforcer(true, 1, 0),
+                new RfqConfiguration.RunValues(2, false, 60L, 5L, price, size, restart, dealerLimit, 0, 1_500L),
+                RfqListConfig.DEFAULTS);
+    }
+
     @Test
-    void theDealerIdMapIsShared() {
-        Map<String, Integer> shared = dealerIds;
+    void theRunsSettingsCarryEveryVenueSetting() {
+        RfqRunSettings plain = settings(null, null, null, null, "END", "KEEP_QUOTE");
+        assertThat(plain.restartMode()).isEqualTo(RfqRunSettings.RESTART_END);
+        assertThat(plain.selectionStrategy()).isEqualTo(RfqRunSettings.SELECTION_BEST_PRICE);
+        assertThat(plain.dealerLimitAction()).isEqualTo(RfqRunSettings.DEALER_LIMIT_KEEP_QUOTE);
+        assertThat(plain.executionMode()).isZero();
+        assertThat(plain.maxConcurrentRfqs()).isEqualTo(4);
+        assertThat(plain.maxPerRequesterInstrument()).isEqualTo(2);
+        assertThat(plain.quoteTimerHorizonMs()).isEqualTo(60_000L);
+        assertThat(plain.selectionTimeoutSeconds()).isEqualTo(7);
+        assertThat(plain.negotiationTimeoutSeconds()).isEqualTo(9);
+        assertThat(plain.riskAnswerTimeoutMs()).isEqualTo(1_500L);
+        assertThat(plain.requireQuoteTypeSpecification()).isTrue();
+        assertThat(plain.rememberedRfqs()).isEqualTo(com.soliscode.market.session.RfqIds.REMEMBERED_RFQS);
+        assertThat(plain.priceWeight()).isZero();
+
+        RfqRunSettings rebuild = settings(new RfqProperties.QuoteSelection(
+                RfqProperties.QuoteSelection.SelectionStrategy.WEIGHTED), RfqProperties.ExecutionMode.AUTO_BEST, 0.6,
+                0.4, " rebuild ", "WITHDRAW_QUOTE");
+        assertThat(rebuild.restartMode()).isEqualTo(RfqRunSettings.RESTART_REBUILD);
+        assertThat(rebuild.selectionStrategy()).isEqualTo(RfqRunSettings.SELECTION_WEIGHTED);
+        assertThat(rebuild.priceWeight()).isEqualTo(0.6);
+        assertThat(rebuild.sizeWeight()).isEqualTo(0.4);
+        assertThat(rebuild.executionMode()).isEqualTo(1);
+        assertThat(rebuild.dealerLimitAction()).isEqualTo(RfqRunSettings.DEALER_LIMIT_WITHDRAW_QUOTE);
+
+        RfqRunSettings noWeights = settings(new RfqProperties.QuoteSelection(
+                RfqProperties.QuoteSelection.SelectionStrategy.WEIGHTED), null, null, null, "END", "KEEP_QUOTE");
+        assertThat(noWeights.priceWeight()).isZero();
+        assertThat(noWeights.sizeWeight()).isZero();
+        RfqRunSettings sized = settings(new RfqProperties.QuoteSelection(
+                RfqProperties.QuoteSelection.SelectionStrategy.BEST_PRICE_AND_SIZE), null, 0.6, 0.4, "END",
+                "KEEP_QUOTE");
+        assertThat(sized.selectionStrategy()).isEqualTo(RfqRunSettings.SELECTION_BEST_PRICE_AND_SIZE);
+        assertThat(sized.priceWeight()).as("only WEIGHTED weighs").isZero();
+        assertThat(settings(new RfqProperties.QuoteSelection(RfqProperties.QuoteSelection.SelectionStrategy
+                .BEST_PRICE), null, null, null, "END", "KEEP_QUOTE").selectionStrategy())
+                .isEqualTo(RfqRunSettings.SELECTION_BEST_PRICE);
+        assertThatThrownBy(() -> settings(null, null, null, null, "END", "NEITHER"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    // ------------------------------------------------- ADR 065: the facts each QuoteRequest opens under
+
+    private RfqGatewayTerms terms(final RfqDealerRelationships relationships,
+            final RfqProperties.@Nullable QuoteWindow window,
+            final @Nullable InstrumentEffectiveConfigResolver resolver, final DealerListLoader lists) {
+        RfqProperties rfq = rfq(window, null);
+        RfqDealerPolicy policy = configuration.rfqDealerPolicy(registry, relationships, resolver, rfq, 1, 0);
+        ArtioFixTranslator translator = mock(ArtioFixTranslator.class);
+        RfqGatewayTerms terms = configuration.rfqEntryTerms(policy, relationships, lists, resolver, rfq, translator);
+        verify(translator).setEntryTerms(terms);
+        return terms;
+    }
+
+    @Test
+    void theGatewayResolvesTheVenuesWindowAndTheLoadedListsWithoutTheResolver() {
         dealer("DEALER_A", 3);
+        DealerListLoader lists = loader(ConfigSourceProperties.Source.YAML, null, null);
 
-        loader(ConfigSourceProperties.Source.YAML, null, null);
+        RfqGatewayTerms minDealer = terms(RfqDealerRelationships.NONE, new RfqProperties.QuoteWindow(
+                RfqProperties.QuoteWindow.WindowType.MIN_DEALER, 20, 3), null, lists);
+        RfqInstrumentTerms listed = minDealer.terms(1);
+        assertThat(listed.windowType()).isEqualTo(RfqWindowType.MIN_DEALER);
+        assertThat(listed.windowDurationMs()).isEqualTo(20_000L);
+        assertThat(listed.windowMinDealers()).isEqualTo(3);
+        assertThat(listed.dealerListKind()).isEqualTo(RfqInstrumentTerms.LISTED);
+        assertThat(listed.dealerCompIds()).containsExactly("DEALER_A");
+        assertThat(minDealer.terms(2).dealerCompIds()).as("no list of its own: every dealer any list names")
+                .containsExactly("DEALER_A");
+        assertThat(minDealer.firmOf("DEALER_A")).isEqualTo(3);
+        assertThat(minDealer.isDealerFirm(3)).isTrue();
+        assertThat(minDealer.allowedDealerFirms(1)).as("no relationships: unrestricted").isNull();
 
-        assertThat(shared).containsKey("DEALER_A").doesNotContainKey("UNKNOWN");
+        RfqInstrumentTerms requesterClose = terms(RfqDealerRelationships.NONE, new RfqProperties.QuoteWindow(
+                RfqProperties.QuoteWindow.WindowType.REQUESTER_CLOSE, 20, 3), null, lists).terms(1);
+        assertThat(requesterClose.windowDurationMs()).as("closed by the requester; the cap bounds it").isZero();
+        assertThat(requesterClose.windowMinDealers()).isEqualTo(1);
+        assertThat(terms(RfqDealerRelationships.NONE, null, null, lists).terms(1).windowType())
+                .isEqualTo(RfqWindowType.TIMER);
+    }
+
+    @Test
+    void theGatewayResolvesEachInstrumentsWindowWithTheResolver() {
+        InstrumentEffectiveConfigResolver resolver = mock(InstrumentEffectiveConfigResolver.class);
+        when(resolver.effectiveValue(1, GroupableField.RFQ_QUOTE_WINDOW_TYPE)).thenReturn(RfqWindowType.MIN_DEALER);
+        when(resolver.effectiveValue(1, GroupableField.RFQ_QUOTE_WINDOW)).thenReturn(java.time.Duration.ofSeconds(7));
+        when(resolver.effectiveValue(1, GroupableField.RFQ_MIN_DEALERS)).thenReturn(4);
+        when(resolver.effectiveValue(2, GroupableField.RFQ_MIN_DEALERS)).thenReturn(0);
+        when(resolver.effectiveValue(2, GroupableField.RFQ_QUOTE_WINDOW_TYPE)).thenReturn(RfqWindowType.MIN_DEALER);
+        RfqGatewayTerms terms = terms(RfqDealerRelationships.NONE, null, resolver,
+                new DealerListLoader(registry));
+
+        RfqInstrumentTerms one = terms.terms(1);
+        assertThat(one.windowType()).isEqualTo(RfqWindowType.MIN_DEALER);
+        assertThat(one.windowDurationMs()).isEqualTo(7_000L);
+        assertThat(one.windowMinDealers()).isEqualTo(4);
+        RfqInstrumentTerms two = terms.terms(2);
+        assertThat(two.windowDurationMs()).as("none resolved: the venue's").isEqualTo(30_000L);
+        assertThat(two.windowMinDealers()).as("none resolved: 1").isEqualTo(1);
+        assertThat(terms.terms(3).windowType()).as("none resolved: TIMER").isEqualTo(RfqWindowType.TIMER);
+    }
+
+    @Test
+    void theGatewayGivesEachRequesterFirmsRelationshipPolicy() {
+        RfqDealerRelationships relationships = RfqDealerRelationships.fromSettings(new FirmsProperties(List.of(
+                firm(1, List.of(4, 2)), firm(2, null))));
+        RfqGatewayTerms terms = terms(relationships, null, null, new DealerListLoader(registry));
+
+        assertThat(terms.allowedDealerFirms(1)).as("restricted to a set").containsExactly(2, 4);
+        assertThat(terms.allowedDealerFirms(2)).as("no relationships: unrestricted").isNull();
+        assertThat(terms.allowedDealerFirms(0)).as("no firm: unrestricted").isNull();
+    }
+
+    private static FirmsProperties.Firm firm(final int id, final @Nullable List<Integer> dealerFirms) {
+        return new FirmsProperties.Firm("F" + id, id, false, null, dealerFirms);
     }
 }

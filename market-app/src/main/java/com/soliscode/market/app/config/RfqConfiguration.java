@@ -6,9 +6,12 @@ package com.soliscode.market.app.config;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
@@ -18,8 +21,6 @@ import javax.sql.DataSource;
 
 import org.jctools.queues.MpscArrayQueue;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -39,10 +40,10 @@ import com.soliscode.market.api.LeaseManager;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.QuoteSelectionStrategy;
-import com.soliscode.market.api.QuoteWindowStrategy;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventReader;
+import com.soliscode.market.api.RfqRunSettings;
 import com.soliscode.market.api.RfqTradePrintSink;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.api.TradingState;
@@ -51,25 +52,19 @@ import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.marketdata.MdEventPump;
 import com.soliscode.market.marketdata.RfqTradePrintChannel;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
-import com.soliscode.market.rfq.DealerRouter;
 import com.soliscode.market.rfq.QuoteTypeEnforcer;
 import com.soliscode.market.rfq.RfqCommandConsumer;
 import com.soliscode.market.rfq.RfqEngine;
 import com.soliscode.market.rfq.RfqEventPublisher;
 import com.soliscode.market.rfq.RfqLeaseHolder;
-import com.soliscode.market.rfq.RfqListSettings;
 import com.soliscode.market.rfq.RfqProcessorPool;
 import com.soliscode.market.rfq.RfqTimerCommandPublisher;
 import com.soliscode.market.rfq.RfqTimerThread;
 import com.soliscode.market.rfq.RfqTradeReporter;
 import com.soliscode.market.rfq.strategy.BestPriceAndSizeStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
-import com.soliscode.market.rfq.strategy.FirstResponseStrategy;
-import com.soliscode.market.rfq.strategy.MinDealerWindowStrategy;
-import com.soliscode.market.rfq.strategy.PerInstrumentWindowStrategy;
-import com.soliscode.market.rfq.strategy.RequesterControlledStrategy;
-import com.soliscode.market.rfq.strategy.TimerWindowStrategy;
 import com.soliscode.market.rfq.strategy.WeightedStrategy;
+import com.soliscode.market.session.ArtioFixTranslator;
 import com.soliscode.market.session.ArtioMarketAcceptor;
 import com.soliscode.market.session.ArtioRfqResponsePoller;
 import com.soliscode.market.session.DailyVolumeStore;
@@ -85,10 +80,11 @@ import com.soliscode.market.session.OfflineSessions;
 import com.soliscode.market.session.PositionFillHandler;
 import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.RejectCodeMapper;
-import com.soliscode.market.session.RfqContextLog;
+import com.soliscode.market.session.RfqCommandOutbox;
 import com.soliscode.market.session.RfqIds;
 import com.soliscode.market.session.RfqLogonGate;
 import com.soliscode.market.session.RfqPreTradeRisk;
+import com.soliscode.market.session.RfqRiskAnswers;
 import com.soliscode.market.session.RfqTradeDownstream;
 import com.soliscode.market.session.RfqTradesInFlight;
 import com.soliscode.market.session.SessionRegistry;
@@ -106,7 +102,6 @@ public class RfqConfiguration {
     /// T-0304: the default of `market.rfq.quote-window.max-timer-seconds` (Feature 011; was 300).
     public static final long DEFAULT_MAX_TIMER_SECONDS = 120L;
 
-    private static final Logger LOG = LoggerFactory.getLogger(RfqConfiguration.class);
     /// T-0342: the setting giving what a QuoteRequest without QuoteType (537) asks for.
     private static final String REQUEST_DEFAULT_KEY = "market.rfq.quote-type.request-default";
 
@@ -194,7 +189,7 @@ public class RfqConfiguration {
         return new RfqCommandConsumer(new MpscArrayQueue<>(4096));
     }
 
-    /// ADR 048 (T-0306): RFQ's command log, event journal and context log: next to the event log with
+    /// ADR 048 (T-0306): RFQ's command log and event journal: next to the event log with
     /// persistence (Topology B/C), an in-memory journal without (Topology A).
     ///
     /// @param persistence the persistence settings
@@ -238,7 +233,6 @@ public class RfqConfiguration {
     /// @param sessionRegistry participant registry
     /// @param firmConfigLoader firm config loader
     /// @param dataSource application data source (optional)
-    /// @param dealerIdMap shared CompID → dealer-id map the loader populates
     /// @param effectiveConfigResolver the instrument → group → venue configuration, when wired: then
     ///     the YAML lists are the instruments' own overrides, not loaded here (T-0304)
     /// @return dealer list loader
@@ -250,11 +244,10 @@ public class RfqConfiguration {
             final SessionRegistry sessionRegistry,
             final FirmConfigLoader firmConfigLoader,
             final @Autowired(required = false) DataSource dataSource,
-            final ConcurrentHashMap<String, Integer> dealerIdMap,
             final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver) {
-        // firmConfigLoader dependency ensures SessionRegistry is populated before
-        // we try to resolve dealer CompIDs to session IDs.
-        var loader = new DealerListLoader(sessionRegistry, dealerIdMap);
+        // firmConfigLoader dependency ensures SessionRegistry is populated before the dealers' CompIDs are
+        // checked against it.
+        var loader = new DealerListLoader(sessionRegistry);
 
         boolean useJdbc = configSource.source() == ConfigSourceProperties.Source.JDBC;
         if (useJdbc && dataSource != null) {
@@ -319,55 +312,29 @@ public class RfqConfiguration {
         return RfqDealerRelationships.fromSettings(firms.getIfAvailable());
     }
 
-    /// T-0308 (RQ-8, Feature 011 Rule RK): the risk check the RFQ engine makes on both sides of each
-    /// trade ([RfqPreTradeRisk]): the order path's limits, stores and kill switch, with a dealer's firm
-    /// and session from its dealer id (a requester's firm comes with its QuoteRequest). Every lookup
-    /// here is safe on the RFQ engine thread: the dealer-id map and the CompID → session-id index are
-    /// concurrent, and `RfqDealerPolicy` is the engine's.
+    /// T-0308 (RQ-8, Feature 011 Rule RK), ADR 065 (T-0310, section 6): the risk check of both sides of each
+    /// RFQ trade, which the requester's gateway makes when the engine asks ([RfqPreTradeRisk]): the order
+    /// path's limits, stores and kill switch. The response poller answers on its own thread.
     ///
     /// @param killSwitchRegistry the kill switch
     /// @param membershipService the firms, for suspension
     /// @param limitResolver the limits
     /// @param positionStore the positions
     /// @param dailyVolumeStore the daily volume
-    /// @param sessionRegistry the session registry
-    /// @param dealerIdMap the shared CompID → dealer-id map
-    /// @param dealerPolicy a dealer's firm ([RfqDealerPolicy#firmOf])
     /// @param effectiveConfig each instrument's price basis and multiplier, when wired
     /// @return the risk check
     @Bean
     public RfqPreTradeRisk rfqPreTradeRisk(final KillSwitchRegistry killSwitchRegistry,
             final MembershipService membershipService, final LimitResolver limitResolver,
             final PositionStore positionStore, final DailyVolumeStore dailyVolumeStore,
-            final SessionRegistry sessionRegistry, final ConcurrentHashMap<String, Integer> dealerIdMap,
-            final RfqDealerPolicy dealerPolicy,
             final ObjectProvider<InstrumentEffectiveConfigResolver> effectiveConfig) {
         RfqPreTradeRisk risk = new RfqPreTradeRisk(killSwitchRegistry, membershipService, limitResolver,
-                positionStore, dailyVolumeStore, new RfqTradesInFlight(),
-                dealerPolicy::firmOf,
-                dealerId -> sessionOfDealer(dealerIdMap, sessionRegistry, dealerId));
+                positionStore, dailyVolumeStore, new RfqTradesInFlight());
         InstrumentEffectiveConfigResolver resolver = effectiveConfig.getIfAvailable();
         if (resolver != null) {
             risk.setNotionalBasisLookup(resolver);
         }
         return risk;
-    }
-
-    /// T-0308: a dealer's session ([#rfqPreTradeRisk]): the session of the CompID the dealer-id map
-    /// gives it; a dealer the map doesn't name is known by its session id.
-    ///
-    /// @param dealerIdMap the shared CompID → dealer-id map
-    /// @param sessionRegistry the session registry
-    /// @param dealerId the dealer id
-    /// @return the session id, or `RfqPreTradeRisk.NO_SESSION`
-    static int sessionOfDealer(final Map<String, Integer> dealerIdMap, final SessionRegistry sessionRegistry,
-            final int dealerId) {
-        for (final Map.Entry<String, Integer> e : dealerIdMap.entrySet()) {
-            if (e.getValue() == dealerId) {
-                return Math.max(RfqPreTradeRisk.NO_SESSION, sessionRegistry.sessionIdForCompId(e.getKey()));
-            }
-        }
-        return dealerId < DealerListLoader.DEALER_ID_BASE ? dealerId : RfqPreTradeRisk.NO_SESSION;
     }
 
     /// T-0308 (Rule RK-4): `market.rfq.risk.dealer-limit-refusal`, whether a trade refused for the
@@ -381,10 +348,10 @@ public class RfqConfiguration {
         };
     }
 
-    /// T-0311 (RQ-11): the RFQ engine's dealer policy ([RfqDealerPolicy]).
+    /// T-0311 (RQ-11): the venue's dealer policy ([RfqDealerPolicy]), which the gateway reads when it sends a
+    /// QuoteRequest (ADR 065).
     ///
     /// @param sessionRegistry the session registry
-    /// @param dealerIdMap the shared CompID → dealer-id map
     /// @param relationships the firms' relationships
     /// @param effectiveConfigResolver the instrument → group → venue configuration, when wired
     /// @param rfq the RFQ settings (`max-dealers`, the venue's window type, the venue's disclosure model,
@@ -394,7 +361,7 @@ public class RfqConfiguration {
     /// @return the policy
     @Bean
     public RfqDealerPolicy rfqDealerPolicy(final SessionRegistry sessionRegistry,
-            final ConcurrentHashMap<String, Integer> dealerIdMap, final RfqDealerRelationships relationships,
+            final RfqDealerRelationships relationships,
             final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver,
             final RfqProperties rfq,
             final @Value("${market.rfq.dealers-per-request.min:1}") int venueMin,
@@ -402,7 +369,7 @@ public class RfqConfiguration {
         RfqWindowType windowType = venueWindowType(rfq.quoteWindow());
         RfqProperties.Anonymization anonymization = rfq.anonymization() != null
                 ? rfq.anonymization() : RfqProperties.Anonymization.defaults();
-        return new RfqDealerPolicy(sessionRegistry, dealerIdMap, relationships, effectiveConfigResolver,
+        return new RfqDealerPolicy(sessionRegistry, relationships, effectiveConfigResolver,
                 venueMin, venueMax > 0 ? venueMax : rfq.maxDealers(), windowType, anonymization.strategy(),
                 anonymization.minDealers(), Objects.requireNonNull(rfq.dealerFeedback()),
                 !Boolean.FALSE.equals(rfq.showSizeToDealers()), rfq.minQuoteSize(),
@@ -418,26 +385,50 @@ public class RfqConfiguration {
                 ? RfqWindowType.valueOf(window.defaultType().name()) : RfqWindowType.TIMER;
     }
 
-    /// Creates the dealer router. T-0304 (Features 033, 039): with the effective-config resolver,
-    /// each RFQ's dealers are resolved when it opens (instrument, then the database's list, then
-    /// group, then by `market.rfq.no-dealer-list` every dealer logged on or none: [RfqDealerLists]);
-    /// without it, the lists loaded at start-up.
+    /// ADR 065 (T-0310, section 3): the facts each QuoteRequest opens under, which the gateway resolves and
+    /// carries in its entry ([RfqGatewayTerms]); set on the translator. T-0304 (Features 033, 039): with the
+    /// effective-config resolver, each instrument's dealers are resolved when a request is sent (instrument,
+    /// then the database's list, then group, then by `market.rfq.no-dealer-list` every dealer logged on or
+    /// none: [RfqDealerLists]); without it, the lists loaded at start-up (an instrument with none gets every
+    /// dealer any list names).
     ///
-    /// @param dealerListLoader dealer list loader
+    /// @param policy the dealer policy
+    /// @param relationships the firms' relationships
+    /// @param dealerListLoader the dealer lists loaded at start-up
     /// @param effectiveConfigResolver the instrument → group → venue configuration, when wired
-    /// @param dealerIdMap the shared CompID → dealer-id map
-    /// @param rfq the RFQ settings (`no-dealer-list`)
-    /// @return dealer router
+    /// @param rfq the RFQ settings (`no-dealer-list`, `quote-window`, `quote-presentation`)
+    /// @param translator the order-entry translator, which carries the facts in each QuoteRequest's entry
+    /// @return the terms
     @Bean
-    public DealerRouter dealerRouter(final DealerListLoader dealerListLoader,
+    public RfqGatewayTerms rfqEntryTerms(final RfqDealerPolicy policy, final RfqDealerRelationships relationships,
+            final DealerListLoader dealerListLoader,
             final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver,
-            final ConcurrentHashMap<String, Integer> dealerIdMap, final RfqProperties rfq) {
-        if (effectiveConfigResolver != null) {
-            return new DealerRouter(new RfqDealerLists(effectiveConfigResolver,
-                    dealerListLoader.buildInstrumentDealerMap(), dealerIdMap, rfq.noDealerList()));
-        }
-        return new DealerRouter(dealerListLoader.buildInstrumentDealerMap(),
-                                dealerListLoader.buildAllDealers());
+            final RfqProperties rfq, final ArtioFixTranslator translator) {
+        Map<Integer, List<String>> loaded = dealerListLoader.buildInstrumentDealerMap();
+        IntFunction<RfqDealerLists.Dealers> dealers = effectiveConfigResolver != null
+                ? new RfqDealerLists(effectiveConfigResolver, loaded, rfq.noDealerList())::dealersFor
+                : fixedDealers(loaded);
+        RfqProperties.QuoteWindow window = rfq.quoteWindow() != null ? rfq.quoteWindow()
+                : RfqProperties.QuoteWindow.defaults();
+        RfqGatewayTerms terms = new RfqGatewayTerms(policy, relationships, dealers, effectiveConfigResolver, window,
+                sealedPresentation(effectiveConfigResolver, rfq.quotePresentation()));
+        translator.setEntryTerms(terms);
+        return terms;
+    }
+
+    /// T-0304: an instrument's dealers without the effective-config resolver: its list loaded at start-up,
+    /// else every dealer any list names.
+    ///
+    /// @param loaded the lists loaded at start-up, by instrument
+    /// @return the dealers, by instrument
+    static IntFunction<RfqDealerLists.Dealers> fixedDealers(final Map<Integer, List<String>> loaded) {
+        Set<String> all = new TreeSet<>();
+        loaded.values().forEach(all::addAll);
+        RfqDealerLists.Dealers everyListed = RfqDealerLists.listed(all);
+        return instrumentId -> {
+            List<String> own = loaded.get(instrumentId);
+            return own != null ? RfqDealerLists.listed(own) : everyListed;
+        };
     }
 
     /// T-0307 (Feature 011 Rule MD-1, ADR 049): the channel the RFQ engine prints its trades into,
@@ -469,20 +460,19 @@ public class RfqConfiguration {
         return new RfqTradeReporter(sink, rfqLeaseManager::isHeld);
     }
 
-    /// Creates the RFQ engine with all strategies and configuration.
+    /// Creates the RFQ engine, and starts it (ADR 065, T-0310): the RFQ command log replayed and checked
+    /// against the RFQ event journal, then the start command logged and applied with the run's settings
+    /// ([#runSettings]), before the engine takes any other command.
     ///
     /// @param rfq RFQ properties
     /// @param processorPool RFQ processor pool
     /// @param commandConsumer command consumer
     /// @param eventPublisher event publisher
-    /// @param dealerRouter dealer router
     /// @param tradeReporter trade reporter
     /// @param leaseHolder lease holder
     /// @param timerCommandPublisher timer command publisher
     /// @param quoteTypeEnforcer quote type enforcer
-    /// @param effectiveConfigResolver per-instrument effective-config resolver
-    ///     (null when group-tier config is disabled)
-    /// @param venueClock the venue clock RFQ windows and timeouts run on (T-0218)
+    /// @param venueClock the venue clock each command's logged time is read from (T-0218)
     /// @param maxPerRequesterInstrument the limit on live RFQs per requester and instrument (T-0301)
     /// @param allowDealerQuoteUpdate whether a dealer's new quote replaces its live one (T-0303)
     /// @param maxTimerSeconds the cap on a request's ExpireTime and on every RFQ timer (T-0303)
@@ -491,10 +481,10 @@ public class RfqConfiguration {
     /// @param sizeWeight T-0304: the WEIGHTED strategy's weight on size, when given
     /// @param rfqStores ADR 048: the RFQ command log and event journal
     /// @param restartOpenRfqs ADR 048: what a restart does with an open RFQ (`market.rfq.restart.open-rfqs`)
-    /// @param dealerPolicy T-0311: the firms behind the dealers, the relationships and the bounds
-    /// @param riskCheck T-0308: both sides' risk, checked before each trade
     /// @param dealerLimitRefusal T-0308: `market.rfq.risk.dealer-limit-refusal`
     /// @param bestExecutionMaxQuotes T-0309: `market.rfq.best-execution.max-quotes`, 0 when unset
+    /// @param riskAnswerTimeout ADR 065: `market.rfq.risk.answer-timeout`, how long the engine waits for the
+    ///     gateway's answer to a risk check
     /// @param environment T-0355: the list settings (`market.rfq.list.*`)
     /// @return RFQ engine
     @Bean
@@ -503,12 +493,10 @@ public class RfqConfiguration {
             final RfqProcessorPool processorPool,
             final RfqCommandConsumer commandConsumer,
             final RfqEventPublisher eventPublisher,
-            final DealerRouter dealerRouter,
             final RfqTradeReporter tradeReporter,
             final RfqLeaseHolder leaseHolder,
             final RfqTimerCommandPublisher timerCommandPublisher,
             final QuoteTypeEnforcer quoteTypeEnforcer,
-            final @Autowired(required = false) InstrumentEffectiveConfigResolver effectiveConfigResolver,
             final VenueClock venueClock,
             final @Value("${market.rfq.max-concurrent-rfqs-per-requester-instrument:1}")
                     int maxPerRequesterInstrument,
@@ -519,86 +507,109 @@ public class RfqConfiguration {
             final @Value("${market.rfq.quote-selection.weighted.size-weight:#{null}}") @Nullable Double sizeWeight,
             final RfqStores rfqStores,
             final @Value("${market.rfq.restart.open-rfqs:END}") String restartOpenRfqs,
-            final RfqDealerPolicy dealerPolicy,
-            final RfqPreTradeRisk riskCheck,
             final @Value("${market.rfq.risk.dealer-limit-refusal:KEEP_QUOTE}") String dealerLimitRefusal,
             final @Value("${market.rfq.best-execution.max-quotes:0}") int bestExecutionMaxQuotes,
+            final @Value("${market.rfq.risk.answer-timeout:2s}") Duration riskAnswerTimeout,
             final Environment environment) {
-
-        int maxRfqs = rfq.maxConcurrentRfqs();
-        // T-0304 (Feature 011 Rule NEG-0): a setting, off by default (was on whenever EXPLICIT).
-        boolean allowNegotiation = rfq.allowNegotiation();
-        // T-0304 (Rule TE-4): 0 EXACT, 1 DEALER_QUANTITY, 2 MINIMUM (was always EXACT).
-        int quantityMatchingPolicy = quantityMatchingPolicy(Objects.requireNonNull(rfq.quantityMatching()));
-        int executionMode = executionModeCode(rfq.executionMode());
-        // T-0303 (Feature 011 Rule TE-8): 0, the default, arms no selection timeout (it used to be
-        // read as 10 s, and the timer was never armed).
-        int selectionTimeoutSeconds = Math.max(0, rfq.selectionTimeoutSeconds());
-        // T-0304: 0, the default, is the only value start-up accepts until T-0318 arms the timer
-        // (was a hard-coded 5 s that was never armed).
-        int negotiationTimeoutSeconds = Math.max(0, rfq.negotiationTimeoutSeconds());
-
-        // Quote window strategy — Feature 033 wires the per-instrument
-        // resolver into TimerWindowStrategy so RFQ_QUOTE_WINDOW overrides
-        // walk the three-tier (instrument → group → venue) chain.
-        var windowStrategy = resolveWindowStrategy(rfq, effectiveConfigResolver, venueClock);
-
-        // Quote selection strategy
-        var selectionStrategy = resolveSelectionStrategy(rfq, priceWeight, sizeWeight);
-
+        RfqRunSettings settings = runSettings(rfq, quoteTypeEnforcer, new RunValues(maxPerRequesterInstrument,
+                allowDealerQuoteUpdate, maxTimerSeconds > 0 ? maxTimerSeconds : DEFAULT_MAX_TIMER_SECONDS,
+                Math.max(0L, minTimerSeconds), priceWeight, sizeWeight, restartOpenRfqs, dealerLimitRefusal,
+                bestExecutionMaxQuotes, riskAnswerTimeout.toMillis()), RfqListConfig.from(environment));
+        // The engine's construction values are the run's settings too; the start command carries them.
         RfqEngine engine = new RfqEngine(
                 processorPool,
                 commandConsumer,
                 eventPublisher,
-                windowStrategy,
-                selectionStrategy,
-                dealerRouter,
+                resolveSelectionStrategy(rfq, priceWeight, sizeWeight),
                 tradeReporter,
                 leaseHolder,
                 timerCommandPublisher,
                 quoteTypeEnforcer,
-                maxRfqs,
-                allowDealerQuoteUpdate,
-                allowNegotiation,
-                quantityMatchingPolicy,
-                executionMode,
-                selectionTimeoutSeconds,
-                negotiationTimeoutSeconds,
-                maxTimerSeconds > 0 ? maxTimerSeconds : DEFAULT_MAX_TIMER_SECONDS,
+                rfq.maxConcurrentRfqs(),
+                settings.allowDealerQuoteUpdate(),
+                settings.allowNegotiation(),
+                settings.quantityMatchingPolicy(),
+                settings.executionMode(),
+                settings.selectionTimeoutSeconds(),
+                settings.negotiationTimeoutSeconds(),
+                settings.maxTimerSeconds(),
                 venueClock);
-        // T-0355 (Rule RF-LS): how a list is decided and its dealers invited, its window and selection timeout.
-        RfqListConfig lists = RfqListConfig.from(environment);
-        engine.setListSettings(new RfqListSettings(lists.rejectWholeList(), lists.wholeListInvitation(),
-                lists.quoteWindowSeconds(), lists.selectionTimeoutSeconds()));
-        // T-0361 (Rule W-1): a request's ExpireTime closer than the minimum is raised to it (start-up
-        // refuses a negative minimum or one above the maximum, RfqSettingsValidator).
-        engine.setMinWindowSeconds(Math.max(0L, minTimerSeconds));
-        // T-0301 (Feature 011 Rule RF-D-2): live RFQs per requester and instrument (0 = no limit).
-        engine.setMaxConcurrentRfqsPerRequesterInstrument(Math.max(0, maxPerRequesterInstrument));
-        // T-0363: what a disconnect ended is reported while the session layer remembers its RFQ.
-        engine.setRememberedRfqs(RfqIds.REMEMBERED_RFQS);
-        // T-0303: only dealers logged on are invited (the acceptor reports logons and disconnects).
-        engine.setTrackDealerSessions(true);
-        // T-0311 (RQ-11): named dealers, the requester firms' relationships and the bounds.
-        engine.setDealerPolicy(dealerPolicy);
-        // T-0308 (RQ-8): both sides' limits, kill switch and suspension before each trade.
-        engine.setRiskCheck(riskCheck, withdrawOnDealerLimit(dealerLimitRefusal));
-        // T-0303: LIVE or SEALED presentation, per instrument → group → venue (Feature 033).
-        engine.setSealedPresentation(sealedPresentation(effectiveConfigResolver, rfq.quotePresentation()));
-        // T-0309 (RQ-9): each RFQ's best-execution record, its quotes listed up to the cap (start-up
-        // refuses a cap below max-dealers or above the record's, RfqSettingsValidator), naming the
-        // strategy and this run's start, before recovery journals any partial record.
-        String strategyName = selectionStrategyName(rfq.quoteSelection());
-        engine.configureBestExecution(
-                RfqProperties.bestExecutionMaxQuotes(rfq.maxDealers(), bestExecutionMaxQuotes),
-                strategyName, venueClock.millis());
-        // ADR 048: every command numbered and logged; with persistence, the last runs' journal read
-        // back and, under END, each RFQ open at the restart ended, before the engine takes a command.
+        // T-0308 (RQ-8), ADR 065 (section 6): both sides' limits, kill switch and suspension before each trade
+        // are the requester's gateway's, which answers the engine's risk checks.
+        // ADR 048: every command numbered and logged; ADR 065: the log replayed and checked, then the start.
         engine.setCommandLog(rfqStores.commandLog());
-        if (rfqStores.isDurable()) {
-            recover(engine, rfqStores, restartOpenRfqs);
-        }
+        start(engine, rfqStores, settings);
         return engine;
+    }
+
+    /// ADR 065 (T-0310): the values of the run's settings that come from `@Value` settings.
+    ///
+    /// @param maxPerRequesterInstrument `market.rfq.max-concurrent-rfqs-per-requester-instrument`
+    /// @param allowDealerQuoteUpdate `market.rfq.allow-dealer-quote-update`
+    /// @param maxTimerSeconds `market.rfq.quote-window.max-timer-seconds`, resolved
+    /// @param minTimerSeconds `market.rfq.quote-window.min-timer-seconds`
+    /// @param priceWeight the WEIGHTED strategy's weight on price, when given
+    /// @param sizeWeight the WEIGHTED strategy's weight on size, when given
+    /// @param restartOpenRfqs `market.rfq.restart.open-rfqs`
+    /// @param dealerLimitRefusal `market.rfq.risk.dealer-limit-refusal`
+    /// @param bestExecutionMaxQuotes `market.rfq.best-execution.max-quotes`, 0 when unset
+    /// @param riskAnswerTimeoutMs `market.rfq.risk.answer-timeout`, milliseconds
+    record RunValues(int maxPerRequesterInstrument, boolean allowDealerQuoteUpdate, long maxTimerSeconds,
+                     long minTimerSeconds, @Nullable Double priceWeight, @Nullable Double sizeWeight,
+                     String restartOpenRfqs, String dealerLimitRefusal, int bestExecutionMaxQuotes,
+                     long riskAnswerTimeoutMs) { }
+
+    /// ADR 065 (T-0310, section 3): the venue's settings for the run, carried in its start command, so that a
+    /// replay applies each run's settings from that run's start command.
+    ///
+    /// @param rfq the RFQ properties
+    /// @param quoteTypeEnforcer the quote type rules, as [#quoteTypeEnforcer] made them
+    /// @param values the `@Value` settings
+    /// @param lists the list settings
+    /// @return the run's settings
+    static RfqRunSettings runSettings(final RfqProperties rfq, final QuoteTypeEnforcer quoteTypeEnforcer,
+            final RunValues values, final RfqListConfig lists) {
+        RfqProperties.QuoteSelection selection = rfq.quoteSelection();
+        int strategy = selection == null ? RfqRunSettings.SELECTION_BEST_PRICE : switch (selection.strategy()) {
+            case BEST_PRICE -> RfqRunSettings.SELECTION_BEST_PRICE;
+            case BEST_PRICE_AND_SIZE -> RfqRunSettings.SELECTION_BEST_PRICE_AND_SIZE;
+            case WEIGHTED -> RfqRunSettings.SELECTION_WEIGHTED;
+        };
+        boolean weighted = strategy == RfqRunSettings.SELECTION_WEIGHTED;
+        Double price = values.priceWeight();
+        Double size = values.sizeWeight();
+        return new RfqRunSettings(
+                "REBUILD".equalsIgnoreCase(values.restartOpenRfqs().trim()) ? RfqRunSettings.RESTART_REBUILD
+                        : RfqRunSettings.RESTART_END,
+                rfq.maxConcurrentRfqs(), rfq.maxDealers(), Math.max(0, values.maxPerRequesterInstrument()),
+                RfqProperties.bestExecutionMaxQuotes(rfq.maxDealers(), values.bestExecutionMaxQuotes()),
+                values.maxTimerSeconds(), values.minTimerSeconds(), Math.max(1L, values.maxTimerSeconds()) * 1000L,
+                // T-0303 (Rule TE-8): 0, the default, arms no selection timeout.
+                Math.max(0, rfq.selectionTimeoutSeconds()), Math.max(0, rfq.negotiationTimeoutSeconds()),
+                values.riskAnswerTimeoutMs(), rfq.allowNegotiation(), values.allowDealerQuoteUpdate(),
+                quantityMatchingPolicy(Objects.requireNonNull(rfq.quantityMatching())),
+                executionModeCode(rfq.executionMode()), quoteTypeEnforcer.requiresSpecification(),
+                quoteTypeEnforcer.defaultQuoteType(), quoteTypeEnforcer.requestDefaultQuoteType(), strategy,
+                weighted && price != null ? price : 0d, weighted && size != null ? size : 0d,
+                lists.rejectWholeList(), lists.wholeListInvitation(), lists.quoteWindowSeconds(),
+                lists.selectionTimeoutSeconds(), RfqIds.REMEMBERED_RFQS, true,
+                withdrawOnDealerLimit(values.dealerLimitRefusal()) ? RfqRunSettings.DEALER_LIMIT_WITHDRAW_QUOTE
+                        : RfqRunSettings.DEALER_LIMIT_KEEP_QUOTE);
+    }
+
+    /// ADR 065 (T-0310, section 5): the engine's start: with persistence, the command log replayed from its
+    /// start and every event checked against the journal (a difference refuses the start); then the start
+    /// command, which under END ends what was open and under REBUILD keeps it. The poller's first start reads
+    /// from the journal's end before the start.
+    ///
+    /// @param engine the engine
+    /// @param rfqStores the stores
+    /// @param settings the run's settings
+    static void start(final RfqEngine engine, final RfqStores rfqStores, final RfqRunSettings settings) {
+        rfqStores.recoveredTail(rfqStores.journal().lastPosition());
+        try (RfqEventReader reader = rfqStores.journal().readerAfter(0L)) {
+            engine.start(rfqStores.commandSource(), reader, RfqStores.ENCODED, settings);
+        }
     }
 
     /// T-0304 (Rule TE-4): the engine's code for how a quote's size is matched.
@@ -644,21 +655,6 @@ public class RfqConfiguration {
                     : null;
             return (p != null ? p : venue) == QuotePresentation.SEALED;
         };
-    }
-
-    /// ADR 048: the last runs' journal read back into the engine and, under END, each RFQ open at the
-    /// restart ended.
-    ///
-    /// @param engine the engine
-    /// @param rfqStores the durable stores
-    /// @param restartOpenRfqs `market.rfq.restart.open-rfqs`
-    static void recover(final RfqEngine engine, final RfqStores rfqStores, final String restartOpenRfqs) {
-        try (RfqEventReader reader = rfqStores.journal().readerAfter(0L)) {
-            rfqStores.recoveredTail(engine.recover(reader));
-        }
-        if ("END".equalsIgnoreCase(restartOpenRfqs.trim())) {
-            engine.restart();
-        }
     }
 
     /// Daemon thread firing the RFQ timers: quote windows, selection timeouts and quote expiries.
@@ -734,16 +730,27 @@ public class RfqConfiguration {
         return gate;
     }
 
+    /// ADR 065 (T-0310, section 2): the venue's own commands to the RFQ engine, an instrument closed or opened
+    /// and the end of day's cut, never dropped for a full queue: kept, and offered again (by the response
+    /// poller, at each pass) before any later one.
+    ///
+    /// @param rfqTransport the RFQ engine's inbound transport
+    /// @return the outbox
+    @Bean
+    public RfqCommandOutbox rfqVenueCommands(final Transport<RfqCommand, RfqEvent> rfqTransport) {
+        return new RfqCommandOutbox(rfqTransport);
+    }
+
     /// T-0303 (Feature 011 Rule RF-TS): RFQs follow the order book. When an instrument leaves
     /// continuous trading its open RFQs end: the engine is told on every state change that is not
-    /// CONTINUOUS (a halt or suspension, or a close or break).
+    /// CONTINUOUS (a halt or suspension, or a close or break). ADR 065: never dropped.
     ///
     /// @param stateCache the session layer's trading-state cache
-    /// @param rfqTransport the RFQ engine's inbound transport
+    /// @param rfqVenueCommands the venue's outbox to the RFQ engine
     /// @return the registered listener
     @Bean
     public SessionTradingStateCache.TransitionListener rfqInstrumentStateListener(
-            final SessionTradingStateCache stateCache, final Transport<RfqCommand, RfqEvent> rfqTransport) {
+            final SessionTradingStateCache stateCache, final RfqCommandOutbox rfqVenueCommands) {
         SessionTradingStateCache.TransitionListener listener = (instrumentId, state, reasonCode, nanos) -> {
             MutableRfqCommand cmd = new MutableRfqCommand();
             if (state == TradingState.CONTINUOUS) {
@@ -752,9 +759,7 @@ public class RfqConfiguration {
                 cmd.commandType(9 /* INSTRUMENT_CLOSED */).instrumentId(instrumentId)
                         .side(state == TradingState.HALTED || state == TradingState.SUSPENDED ? 1 : 0);
             }
-            if (!rfqTransport.send(cmd)) {
-                LOG.error("RFQ engine not told instrument {} is now {} (queue full)", instrumentId, state);
-            }
+            rfqVenueCommands.send(cmd);
         };
         stateCache.addTransitionListener(listener);
         return listener;
@@ -765,10 +770,12 @@ public class RfqConfiguration {
     /// [ArtioRfqResponsePoller] against
     /// [ArtioMarketAcceptor#idToSessionMap].
     ///
-    /// ADR 048: reads the RFQ event journal from the position it last reported. With persistence, the
-    /// RFQ context log is replayed first, and every event the last run journaled but did not report is
-    /// sent (to the participants' sessions held offline) before this returns: the session layer's
-    /// recovery, which opens logons, waits for it.
+    /// ADR 048: reads the RFQ event journal from the position it last reported. ADR 065 (T-0310, section 4):
+    /// first it reads the journal from its first record to its end for the participants and the clients'
+    /// ids, delivering nothing; then, with persistence, every event the last run journaled but did not
+    /// report is sent (to the participants' sessions held offline) before this returns: the session layer's
+    /// recovery, which opens logons, waits for it. It answers the engine's risk checks (section 6) and offers
+    /// again the commands the acceptor and the venue keep for a full queue (section 2).
     ///
     /// @param rfqStores the RFQ stores
     /// @param rfqEngine the RFQ engine, whose start-up (recovery, restart) comes first
@@ -781,12 +788,13 @@ public class RfqConfiguration {
     /// @param tradingSessions the trading dates for a fill's TradeDate, when scheduling runs (T-0302)
     /// @param rfqLogonGate the dealers' logon gate, opened when their quotes are withdrawn (T-0303)
     /// @param offlineSessions the sessions held offline for logged-off participants (T-0237, T-0303)
-    /// @param dealerIdMap dealer CompIDs to the ids the engine knows them by (T-0303)
     /// @param positionFillHandler daily volume and positions (T-0307)
     /// @param lastTradePriceCache the last trade prices: the RFQ slot (T-0307, Rule MD-3)
     /// @param dropCopyService drop copy, where it is on (T-0307; T-0606)
     /// @param membershipService the accounts' names, for Account (1) (T-0307)
-    /// @param riskCheck T-0308: told when a trade has been counted, so it is no longer in flight
+    /// @param riskCheck T-0308, ADR 065: checks both legs of each trade the engine asks about
+    /// @param rfqTransport ADR 065: the RFQ engine's inbound transport, for the risk answers
+    /// @param rfqVenueCommands ADR 065: the venue's outbox to the engine, offered again at each pass
     /// @param rejectCodeMapper T-0308: the venue's reject codes, for a refused acceptance (ADR 021)
     /// @param oeOutboundSender T-0182: sends each message in its session's dialect
     /// @param environment T-0355: the list settings (`market.rfq.list.*`)
@@ -809,32 +817,39 @@ public class RfqConfiguration {
             final ObjectProvider<TradingSessions> tradingSessions,
             final RfqLogonGate rfqLogonGate,
             final ObjectProvider<OfflineSessions> offlineSessions,
-            final ConcurrentHashMap<String, Integer> dealerIdMap,
             final PositionFillHandler positionFillHandler,
             final LastTradePriceCache lastTradePriceCache,
             final ObjectProvider<DropCopyService> dropCopyService,
             final MembershipService membershipService,
             final RfqPreTradeRisk riskCheck,
+            final Transport<RfqCommand, RfqEvent> rfqTransport,
+            final RfqCommandOutbox rfqVenueCommands,
             final RejectCodeMapper rejectCodeMapper,
             final OeOutboundSender oeOutboundSender,
             final Environment environment) {
-        replayContextLog(rfqStores, rfqIds);
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(
                 rfqStores.journal().readerAfter(rfqStores.pollerStart()), acceptor.idToSessionMap(), sessionRegistry,
                 oeOutboundSender);
-        poller.setReportedSink(rfqStores::reported);
-        // T-0301: each client's own RFQ ids on the messages it is sent.
+        // ADR 065 (section 4): the participants and the clients' ids, from the journal's first record.
         poller.setRfqIds(rfqIds);
+        try (RfqEventReader fromStart = rfqStores.journal().readerAfter(0L)) {
+            poller.takeInContext(fromStart);
+        }
+        // ADR 065 (sections 2 and 6): the risk answers, and the commands kept for a full queue.
+        poller.setRiskAnswers(new RfqRiskAnswers(riskCheck, new RfqCommandOutbox(rfqTransport), rfqIds,
+                sessionRegistry::sessionIdForCompId));
+        poller.addOutbox(acceptor.rfqSessionCommands());
+        poller.addOutbox(rfqVenueCommands);
+        poller.setReportedSink(rfqStores::reported);
         // T-0355: whether a PER_LINE invitation of a list's line carries the list's id in RFQReqID (644).
         poller.setPerLineListId(RfqListConfig.from(environment).perLineListId());
         // T-0303: the poller opens a dealer's logon gate when its quotes are withdrawn.
         poller.setRfqLogonGate(rfqLogonGate);
         // T-0303: an RFQ ExecutionReport for a participant that is away goes to its session held
-        // offline (T-0237), found by CompID; a dealer's from its dealer id.
+        // offline (T-0237), found by CompID (ADR 065: the participant number's PARTICIPANT record).
         OfflineSessions offline = offlineSessions.getIfAvailable();
         if (offline != null) {
-            poller.setOfflineRoute(offline::sessionFor, acceptor::sessionForParticipant,
-                    dealerId -> compIdOfDealer(dealerIdMap, dealerId));
+            poller.setOfflineRoute(offline::sessionFor, acceptor::sessionForParticipant);
         }
         // T-0302: the Instrument component, TransactTime and the fill's TradeDate (T-0291).
         poller.setInstruments(instrumentService);
@@ -857,8 +872,6 @@ public class RfqConfiguration {
                 instrumentId -> instrumentService.findInstrument(instrumentId).map(Instrument::symbol)
                         .orElse(Integer.toString(instrumentId)),
                 venueClock::millis);
-        // T-0308 (design "Trades in flight"): settled once both legs are counted.
-        downstream.setSettled(riskCheck::settled);
         poller.addTradeListener(downstream);
         if (rfqStores.isDurable()) {
             engineBinder.getIfAvailable(); // the known sessions are held offline once it has bound
@@ -871,33 +884,6 @@ public class RfqConfiguration {
     // Helpers
     // -------------------------------------------------------------------------
 
-    /// ADR 048: with persistence, the RFQ context log is replayed into the RFQ ids and then written
-    /// to by them ([#rfqResponsePoller]).
-    ///
-    /// @param rfqStores the RFQ stores
-    /// @param rfqIds the RFQ ids
-    static void replayContextLog(final RfqStores rfqStores, final RfqIds rfqIds) {
-        RfqContextLog contextLog = rfqStores.contextLog();
-        if (contextLog != null) {
-            contextLog.replayInto(rfqIds);
-            rfqIds.setContextLog(contextLog);
-        }
-    }
-
-    /// T-0303: a dealer's CompID, by the dealer id the engine knows it by.
-    ///
-    /// @param dealerIdMap the shared CompID → dealer-id map
-    /// @param dealerId the dealer id
-    /// @return the CompID, or `null` when the map doesn't name it
-    static @Nullable String compIdOfDealer(final Map<String, Integer> dealerIdMap, final int dealerId) {
-        for (final var entry : dealerIdMap.entrySet()) {
-            if (entry.getValue() == dealerId) {
-                return entry.getKey();
-            }
-        }
-        return null;
-    }
-
     /// T-0313 (RQ-13): a participant's firm from its CompID; 0 when unknown.
     ///
     /// @param sessionRegistry the session registry
@@ -909,31 +895,6 @@ public class RfqConfiguration {
         }
         SessionRegistry.SessionInfo info = sessionRegistry.findByTargetCompId(compId);
         return info != null ? info.firmId() : 0;
-    }
-
-    static QuoteWindowStrategy resolveWindowStrategy(
-            final @Nullable RfqProperties rfq,
-            final @Nullable InstrumentEffectiveConfigResolver resolver,
-            final VenueClock venueClock) {
-        RfqProperties.QuoteWindow window = rfq != null && rfq.quoteWindow() != null
-                ? rfq.quoteWindow() : RfqProperties.QuoteWindow.defaults();
-        long timerSeconds = window.timerSeconds();
-        int minDealers = window.minDealers();
-        RfqProperties.QuoteWindow.WindowType type = window.defaultType();
-        // T-0161 (Feature 039): when the effective-config resolver is present,
-        // resolve the window-type + min-dealers + timer per instrument
-        // (instrument → group → venue), so an operator can set MIN_DEALER on a
-        // group at runtime. Falls back to the boot-time venue-wide choice when
-        // no resolver is wired.
-        if (resolver != null) {
-            return new PerInstrumentWindowStrategy(resolver, timerSeconds, venueClock);
-        }
-        return switch (type) {
-            case TIMER            -> new TimerWindowStrategy(timerSeconds, null, venueClock);
-            case MIN_DEALER       -> new MinDealerWindowStrategy(minDealers, timerSeconds, venueClock);
-            case REQUESTER_CLOSE  -> new RequesterControlledStrategy(timerSeconds, venueClock);
-            case FIRST_RESPONSE   -> new FirstResponseStrategy(timerSeconds, venueClock);
-        };
     }
 
     static QuoteSelectionStrategy resolveSelectionStrategy(

@@ -15,6 +15,7 @@ import org.jctools.queues.MpscArrayQueue;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqCommand;
@@ -33,6 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// for a two-way market and the requester chooses its side when it accepts; an instrument may hide the
 /// request's size from dealers. Checked on the events the engine journals.
 @Tag("unit")
+@ExtendWith(RfqReplayExtension.class)
 class RfqEngineTwoWayTest {
 
     private static final int REQUESTER = 1;
@@ -60,20 +62,22 @@ class RfqEngineTwoWayTest {
     private final RfqTimerCommandPublisher timerPublisher = new RfqTimerCommandPublisher(new CapturingTransport());
     private final List<Boolean> prints = new ArrayList<>();
     private final SizePolicy policy = new SizePolicy();
-    private RfqEngine engine = engine(EXACT, false);
+    private final RfqEngineTestSupport.RecordingCommandLog log = new RfqEngineTestSupport.RecordingCommandLog();
+    private TestRfqEngine engine = engine(EXACT, false);
 
-    private RfqEngine engine(final int quantityPolicy, final boolean autoBest) {
+    private TestRfqEngine engine(final int quantityPolicy, final boolean autoBest) {
         int[] every = {D2, D3};
         RfqTradeReporter reporter = new RfqTradeReporter((instrument, trade, price, qty, buy, nanos) -> {
             prints.add(buy);
             return true;
         }, () -> true);
-        RfqEngine e = new RfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
+        TestRfqEngine e = new TestRfqEngine(pool, new RfqCommandConsumer(new MpscArrayQueue<>(16)),
                 publisher, new TimerWindowStrategy(WINDOW_SECONDS, null, clock), new BestPriceStrategy(),
                 new DealerRouter(Map.of(SHOWN, every, HIDDEN, every), every), reporter, null, timerPublisher,
                 new QuoteTypeEnforcer(false, 1), POOL, true, true, quantityPolicy, autoBest ? 1 : 0, 0, 0, 120L,
                 clock);
         e.setDealerPolicy(policy);
+        e.setCommandLog(log);
         return e;
     }
 
@@ -377,8 +381,8 @@ class RfqEngineTwoWayTest {
     }
 
     @Test
-    @DisplayName("a restart's partial record of an RFQ hiding its size has the requested size and the record the side")
-    void aRestartsPartialRecordOfAnRfqHidingItsSizeHasTheRequestedSize() {
+    @DisplayName("a restart's record of an RFQ hiding its size has the requested size and the record the side")
+    void aRestartsRecordOfAnRfqHidingItsSizeHasTheRequestedSize() {
         request(1L, HIDDEN, 2);
         quote(1L, D2, 1L, 99L, 101L, 0L);
         request(2L, SHOWN, 2);
@@ -389,13 +393,14 @@ class RfqEngineTwoWayTest {
             assertThat(r.tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_BUY);
         });
 
-        RfqEngine restarted = engine(EXACT, false);
-        restarted.recover(journal.readerAfter(0));
-        restarted.restart();
+        TestRfqEngine restarted = engine(EXACT, false);
+        restarted.continueFrom(engine);
+        restarted.start(log, journal.readerAfter(0), RfqEventComparator.FIELDS,
+                RfqEngineTestSupport.settings(com.soliscode.market.api.RfqRunSettings.RESTART_END));
 
         assertThat(records()).filteredOn(r -> r.rfqId() == 1L).singleElement().satisfies(r -> {
-            assertThat(r.incomplete()).isTrue();
-            assertThat(r.quantity()).as("the true size, kept on the invitation").isEqualTo(SIZE);
+            assertThat(r.incomplete()).isFalse();
+            assertThat(r.quantity()).as("the true size").isEqualTo(SIZE);
             assertThat(r.tradeSide()).isEqualTo(RfqBestExecutionView.TRADE_SIDE_NONE);
         });
     }

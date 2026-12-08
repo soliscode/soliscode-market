@@ -128,6 +128,8 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// T-0301: the RFQ ids, the clients' own and the venue's (at most [#RFQ_MAPPINGS] RFQs
     /// remembered, the oldest forgotten first). Shared with the RFQ response poller.
     private RfqIds rfqIds = new RfqIds(RFQ_MAPPINGS);
+    /// ADR 065 (T-0310, section 3): the facts a QuoteRequest opens under, resolved as it is sent.
+    private RfqEntryTerms entryTerms = RfqEntryTerms.NONE;
     /// T-0311: see [#setMaxNamedDealers].
     private int maxNamedDealers = 64;
     /// T-0357: `market.rfq.allow-negotiation` (Rule NEG-0).
@@ -1290,6 +1292,19 @@ public final class ArtioFixTranslator implements VenueClockAware {
         this.rfqIds = rfqIdsArg;
     }
 
+    /// ADR 065 (T-0310, section 3): sets the resolver of the facts each QuoteRequest opens under, carried
+    /// in its command-log entry.
+    ///
+    /// @param terms the resolver
+    public void setEntryTerms(final RfqEntryTerms terms) {
+        this.entryTerms = terms;
+    }
+
+    /// ADR 065: the resolver of the facts a QuoteRequest opens under.
+    RfqEntryTerms entryTerms() {
+        return entryTerms;
+    }
+
     /// T-0311 (RQ-11): the most dealer firms a QuoteRequest may name, the venue's
     /// `market.rfq.max-dealers`; no instrument's maximum can exceed it. 64 unless set.
     ///
@@ -1318,10 +1333,11 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param maxLines the most lines a list may have (`max-lines`), 1 or more; 50 unless set
     /// @param rejectWholeList whether a refused line refuses the whole list (`reject-mode: WHOLE_LIST`)
     /// @param wholeListInvitation whether dealers are invited with one QuoteRequest for the list
-    ///     (`invitation: WHOLE_LIST`), recorded with each list
+    ///     (`invitation: WHOLE_LIST`), for the QuoteReqID a dealer knows a line by ([RfqIds])
     public void setListSettings(final int maxLines, final boolean rejectWholeList,
                                 final boolean wholeListInvitation) {
-        rfqLists.settings(maxLines, rejectWholeList, wholeListInvitation);
+        rfqLists.settings(maxLines, rejectWholeList);
+        rfqIds.setWholeListInvitation(wholeListInvitation);
     }
 
     /// T-0355: the RFQ list part of this translator.
@@ -1415,7 +1431,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param length body length
     /// @param sessionId session identifier
     /// @param firmId firm identifier
-    /// @param senderCompId FIX SenderCompID
+    /// @param senderCompId FIX SenderCompID (ADR 065: not read; the engine knows the requester by its logon)
     /// @param rateLimitCtx the session's rate-limit state, or `null`
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected or throttled
@@ -1431,7 +1447,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
             String quoteReqId = a.quoteReqId();
             // T-0355 (RQ-21): NoRelatedSym 2 or more is an RFQ list.
             if (a.isList()) {
-                return rfqLists.translate(a, sessionId, firmId, senderCompId, rateLimitCtx, rejectCallback);
+                return rfqLists.translate(a, sessionId, firmId, rateLimitCtx, rejectCallback);
             }
 
             int instrumentId = quoteRequestInstrument(a, quoteReqId, sessionId, firmId, rejectCallback);
@@ -1447,13 +1463,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 return null; // throttled (Feature 027): its reply is the session layer's
             }
             int domainSide = requestedSide(a);
-            long rfqId = rfqIds.openRfq(sessionId, quoteReqId, instrumentId, domainSide, senderCompId);
-            if (rfqId < 0) {
-                rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
-                        "Duplicate QuoteReqID: " + quoteReqId);
-                return null;
-            }
-            return quoteRequestCommand(a, sessionId, firmId, rfqId, instrumentId, domainSide, expireTimeMs);
+            return quoteRequestCommand(a, sessionId, firmId, instrumentId, domainSide, expireTimeMs);
         } catch (final Exception e) {
             LOG.error("Failed to translate QuoteRequest", e);
             rejectCallback.rejectQuoteRequest(quoteRequestAcceptor.quoteReqId(), "", QRR_OTHER, "Internal error");
@@ -1470,14 +1480,15 @@ public final class ArtioFixTranslator implements VenueClockAware {
         return fixSide == FIX_SIDE_SELL ? 1 : 2;
     }
 
-    /// The command for a QuoteRequest that passed every check and opened its RFQ.
+    /// The command for a QuoteRequest that passed every check. ADR 065: the engine gives its RFQ id and
+    /// checks its QuoteReqID; the entry carries the facts it opens under.
     private RfqCommand quoteRequestCommand(final QuoteRequestAcceptor a, final int sessionId, final int firmId,
-            final long rfqId, final int instrumentId, final int domainSide, final long expireTimeMs) {
+            final int instrumentId, final int domainSide, final long expireTimeMs) {
         int namedFirms = a.parties.distinctNamed();
         MutableRfqCommand cmd = new MutableRfqCommand();
         cmd.commandType(1)
-                .sessionId(sessionId).participantId(rfqIds.participantId(participant(sessionId)))
-                .rfqId(rfqId)
+                .sessionId(sessionId)
+                .clientId(a.quoteReqId())
                 .instrumentId(instrumentId)
                 .side(domainSide)
                 .quantity(a.orderQtySet ? a.orderQty : 0L)
@@ -1486,6 +1497,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
                 .firmId(firmId)
                 .accountId(accountIdOf(a.account()))
                 .namedDealers(namedFirms > 0 ? a.parties.named() : NO_NAMED_DEALERS);
+        RfqEntryTerms.apply(entryTerms, cmd, firmId);
         return cmd;
     }
 
@@ -1555,6 +1567,13 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @return `false` when the request was refused
     private boolean quoteRequestFormAccepted(final QuoteRequestAcceptor a, final String quoteReqId,
             final RejectionCallback rejectCallback) {
+        // ADR 065 (section 4): the engine checks the QuoteReqID; the command log holds 64 ASCII characters.
+        String idProblem = quoteReqId.isEmpty() ? "QuoteReqID (131) is required"
+                : RfqIds.clientIdRefusal(quoteReqId, "QuoteReqID (131)");
+        if (idProblem != null) {
+            rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER, idProblem);
+            return false;
+        }
         // T-0342 (Feature 011 Rule QT-1): 0 Indicative or 1 Tradeable; absent, the request default.
         if (a.requestQuoteType() < 0) {
             rejectCallback.rejectQuoteRequest(quoteReqId, a.symbol(), QRR_OTHER,
@@ -1596,15 +1615,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param offset start offset
     /// @param length body length
     /// @param sessionId session identifier
-    /// @param dealerId the id the RFQ engine knows the dealer by (its dealer id, or `sessionId`)
     /// @param firmId the session's firm, 0 for none (T-0308: a firm suspended or killed may not quote)
     /// @param rateLimitCtx the session's rate-limit state, or `null`
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected
     public @Nullable RfqCommand translateQuote(final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final int firmId,
+            final int sessionId, final int firmId,
             final @Nullable SessionRateLimitContext rateLimitCtx, final RejectionCallback rejectCallback) {
-        return quotes.translateQuote(buffer, offset, length, sessionId, dealerId, firmId, rateLimitCtx,
+        return quotes.translateQuote(buffer, offset, length, sessionId, firmId, rateLimitCtx,
                 rejectCallback);
     }
 
@@ -1618,15 +1636,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param offset start offset
     /// @param length body length
     /// @param sessionId session identifier
-    /// @param dealerId the id the RFQ engine knows the dealer by (its dealer id, or `sessionId`)
     /// @param rateLimitCtx the session's rate-limit state, or `null`
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected
     public @Nullable RfqCommand translateQuoteCancel(
             final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final @Nullable SessionRateLimitContext rateLimitCtx,
+            final int sessionId, final @Nullable SessionRateLimitContext rateLimitCtx,
             final RejectionCallback rejectCallback) {
-        return quotes.translateQuoteCancel(buffer, offset, length, sessionId, dealerId, rateLimitCtx,
+        return quotes.translateQuoteCancel(buffer, offset, length, sessionId, rateLimitCtx,
                 rejectCallback);
     }
 
@@ -1638,23 +1655,6 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// T-0351: FIX 4.4's QuoteResponse has no QuoteReqID (131). The RFQ is found from the venue's
     /// QuoteID, which must name a quote on one of the session's own RFQs. A QuoteReqID, where a
     /// client still sends one, is looked up among the session's RFQs and must agree with the QuoteID.
-    ///
-    /// @param buffer body buffer
-    /// @param offset start offset
-    /// @param length body length
-    /// @param sessionId session identifier
-    /// @param firmId the session's firm, 0 for none (T-0308: a firm suspended or killed may not accept)
-    /// @param rateLimitCtx the session's rate-limit state, or `null`
-    /// @param rejectCallback rejection callback
-    /// @return a populated command, or `null` if rejected
-    public @Nullable RfqCommand translateQuoteResponse(final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int firmId, final @Nullable SessionRateLimitContext rateLimitCtx,
-            final RejectionCallback rejectCallback) {
-        return translateQuoteResponse(buffer, offset, length, sessionId, sessionId, firmId, rateLimitCtx,
-                rejectCallback);
-    }
-
-    /// As [#translateQuoteResponse(DirectBuffer, int, int, int, int, SessionRateLimitContext, RejectionCallback)].
     ///
     /// T-0357 (Feature 011 design "Counters"): a QuoteResponse whose QuoteID is one of the session's own
     /// quotes as a dealer is the dealer's answer to a counter on it: 1 (Hit/Lift) accepts, 6 (Pass)
@@ -1669,15 +1669,14 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param offset start offset
     /// @param length body length
     /// @param sessionId session identifier
-    /// @param dealerId the id the RFQ engine knows the session by as a dealer (its dealer id, or `sessionId`)
     /// @param firmId the session's firm, 0 for none
     /// @param rateLimitCtx the session's rate-limit state, or `null`
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if rejected
     public @Nullable RfqCommand translateQuoteResponse(final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final int firmId,
+            final int sessionId, final int firmId,
             final @Nullable SessionRateLimitContext rateLimitCtx, final RejectionCallback rejectCallback) {
-        return quoteResponses.translate(buffer, offset, length, sessionId, dealerId, firmId, rateLimitCtx,
+        return quoteResponses.translate(buffer, offset, length, sessionId, firmId, rateLimitCtx,
                 rejectCallback);
     }
 
@@ -1685,7 +1684,7 @@ public final class ArtioFixTranslator implements VenueClockAware {
     private RfqIds.@Nullable Rfq requesterRfqOfQuote(final int sessionId, final String venueQuoteId) {
         RfqIds.Quote quote = rfqIds.venueQuote(venueQuoteId);
         RfqIds.Rfq rfq = quote != null ? rfqIds.rfq(quote.rfqId()) : null;
-        return rfq != null && rfq.requesterSessionId() == sessionId ? rfq : null;
+        return rfq != null && rfq.requesterCompId().equals(participant(sessionId)) ? rfq : null;
     }
 
     /// T-0303: translates a dealer's `QuoteRequestReject (35=AG)`, a pass ([ArtioRfqInboundTranslator]).
@@ -1694,13 +1693,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param offset start offset
     /// @param length body length
     /// @param sessionId session identifier
-    /// @param dealerId the id the RFQ engine knows the dealer by
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if refused
     public @Nullable RfqCommand translateQuoteRequestReject(
             final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final RejectionCallback rejectCallback) {
-        return rfqInbound.translateQuoteRequestReject(buffer, offset, length, sessionId, dealerId, rejectCallback);
+            final int sessionId, final RejectionCallback rejectCallback) {
+        return rfqInbound.translateQuoteRequestReject(buffer, offset, length, sessionId, rejectCallback);
     }
 
     /// T-0303: translates a `QuoteStatusRequest (35=a)` ([ArtioRfqInboundTranslator]).
@@ -1709,13 +1707,12 @@ public final class ArtioFixTranslator implements VenueClockAware {
     /// @param offset start offset
     /// @param length body length
     /// @param sessionId session identifier
-    /// @param dealerId the id the RFQ engine knows the session by as a dealer
     /// @param rejectCallback rejection callback
     /// @return a populated command, or `null` if answered here
     public @Nullable RfqCommand translateQuoteStatusRequest(
             final DirectBuffer buffer, final int offset, final int length,
-            final int sessionId, final int dealerId, final RejectionCallback rejectCallback) {
-        return rfqInbound.translateQuoteStatusRequest(buffer, offset, length, sessionId, dealerId, rejectCallback);
+            final int sessionId, final RejectionCallback rejectCallback) {
+        return rfqInbound.translateQuoteStatusRequest(buffer, offset, length, sessionId, rejectCallback);
     }
 
     /// T-0302: the QuoteRequestRejectReason (658) for a pre-trade refusal of a QuoteRequest.

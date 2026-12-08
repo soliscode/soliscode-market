@@ -14,7 +14,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -93,8 +92,7 @@ class FixpConfigurationTest {
         when(fix.sessionIds()).thenReturn(com.soliscode.market.session.SessionIds.SINGLE);
         when(fix.orderEntryCore()).thenReturn(mock(OrderEntryCore.class));
         when(fix.orderEntrySessions()).thenReturn(mock(OrderEntrySessions.class));
-        when(fix.logonGates()).thenReturn(new LogonGates(true, new PendingCancelAllRegistry(),
-                new ConcurrentHashMap<>()));
+        when(fix.logonGates()).thenReturn(new LogonGates(true, new PendingCancelAllRegistry()));
         return fix;
     }
 
