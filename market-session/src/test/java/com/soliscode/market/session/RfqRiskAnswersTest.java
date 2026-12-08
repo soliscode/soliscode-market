@@ -208,4 +208,31 @@ class RfqRiskAnswersTest {
         none.read(check(1L), true);
         assertThat(none.answered()).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("T-0614: with several gateways, each answers the legs of its own participants only, the requester's "
+            + "in the requester's order")
+    void eachGatewayAnswersItsOwnLegs() {
+        answers.read(check(1L), true);
+        assertThat(lastAnswer().riskLegs()).as("one gateway: both legs").isEqualTo(RfqCommand.RISK_LEGS_BOTH);
+
+        answers.setOwnCompIds("REQ1"::equals);
+        killSwitch.blockSession(DEALER_SESSION);
+        answers.read(check(2L), true);
+        assertThat(lastAnswer().riskLegs()).isEqualTo(RfqCommand.RISK_LEG_REQUESTER);
+        assertThat(lastAnswer().riskVerdict()).as("the dealer's block is its own gateway's to answer")
+                .isEqualTo(RfqCommand.RISK_PASS);
+
+        answers.setOwnCompIds("DLR1"::equals);
+        answers.read(check(3L), true);
+        assertThat(lastAnswer().riskLegs()).isEqualTo(RfqCommand.RISK_LEG_DEALER);
+        assertThat(lastAnswer().riskVerdict()).isEqualTo(RfqCommand.RISK_DEALER_BLOCKED);
+        assertThat(lastAnswer().blockedScopeKind()).isEqualTo(RfqCommand.BLOCKED_SCOPE_PARTICIPANT);
+        killSwitch.unblockSession(DEALER_SESSION);
+
+        int before = queue.taken().size();
+        answers.setOwnCompIds(compId -> false);
+        answers.read(check(4L), true);
+        assertThat(queue.taken()).as("neither leg is this gateway's").hasSize(before);
+    }
 }

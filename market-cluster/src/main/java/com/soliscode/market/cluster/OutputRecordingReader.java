@@ -16,6 +16,7 @@ import com.soliscode.market.cluster.OutputRecordingException.Reason;
 
 import io.aeron.ChannelUri;
 import io.aeron.Image;
+import io.aeron.ImageFragmentAssembler;
 import io.aeron.Subscription;
 import io.aeron.archive.client.AeronArchive;
 import io.aeron.archive.client.ArchiveException;
@@ -59,11 +60,14 @@ public final class OutputRecordingReader implements AutoCloseable {
 
     private OutputRecordingReader(final AeronArchive archiveArg, final OutputRecordingScan scanArg,
             final Subscription subscriptionArg, final long replaySessionArg, final long recordingIdArg,
-            final long imageTimeoutNanos) {
+            final long imageTimeoutNanos, final RecordShape shape) {
         this.imageDeadline = System.nanoTime() + imageTimeoutNanos;
         this.archive = archiveArg;
         this.scan = scanArg;
-        this.onFragment = (buffer, offset, length, header) -> onRecord(buffer, offset, length);
+        // T-0614 (ADR 066, section 3): a record longer than the recording's MTU comes in fragments; the
+        // assembler hands on whole records (one in a single frame passes through without a copy).
+        this.onFragment = new ImageFragmentAssembler((buffer, offset, length, header) -> onRecord(buffer, offset,
+                length), shape.longestRecord(), true);
         this.subscription = subscriptionArg;
         this.replaySession = replaySessionArg;
         this.recordingId = recordingIdArg;
@@ -77,15 +81,15 @@ public final class OutputRecordingReader implements AutoCloseable {
     /// @param replayStreamId its stream
     /// @param after the place to start after, or `null` to start at the recording's first record
     /// @param handler receives the records
-    /// @param eventBody T-0616: the shortest body of the service's [ClusterProtocol#OUT_EVENT] record
-    ///        (a matching shard's is [MatchingEventReader#SHORTEST_BODY])
+    /// @param shape T-0616, T-0614: the service's records' lengths (the shortest event body, the longest record)
+    ///        (a matching shard's is [RecordShape#MATCHING])
     /// @return the reader
     /// @throws OutputRecordingException if the member has no output recording, or more than one, or
     ///         the place is of another log
     public static OutputRecordingReader open(final AeronArchive archive, final String replayChannel,
             final int replayStreamId, final OutputRecordingScan.@Nullable Place after,
-            final OutputRecordingScan.Handler handler, final int eventBody) {
-        return open(archive, replayChannel, replayStreamId, after, handler, eventBody, IMAGE_TIMEOUT_NANOS);
+            final OutputRecordingScan.Handler handler, final RecordShape shape) {
+        return open(archive, replayChannel, replayStreamId, after, handler, shape, IMAGE_TIMEOUT_NANOS);
     }
 
     /// Receives the records of a reader opened with blocks, each once, in order.
@@ -117,17 +121,17 @@ public final class OutputRecordingReader implements AutoCloseable {
     /// @param logRecordingId the recording of the shard's log in the member's archive
     /// @param after the place to start after, or `null` to start at the recording's first record
     /// @param handler receives the records and their blocks
-    /// @param eventBody T-0616: the shortest body of the service's [ClusterProtocol#OUT_EVENT] record
-    ///        (a matching shard's is [MatchingEventReader#SHORTEST_BODY])
+    /// @param shape T-0616, T-0614: the service's records' lengths (the shortest event body, the longest record)
+    ///        (a matching shard's is [RecordShape#MATCHING])
     /// @return the reader; [#poll] also throws [ClientBlockException] when an entry is refused
     /// @throws OutputRecordingException if the member has no output recording, or more than one, or
     ///         the place is of another log
     public static OutputRecordingReader openWithBlocks(final AeronArchive archive, final String replayChannel,
             final int replayStreamId, final int logReplayStreamId, final long logRecordingId,
-            final OutputRecordingScan.@Nullable Place after, final BlockHandler handler, final int eventBody) {
+            final OutputRecordingScan.@Nullable Place after, final BlockHandler handler, final RecordShape shape) {
         Blocks blocks = new Blocks(new ClientBlockReader(MemberArchive.ofClient(archive.context().aeron(), archive,
                 replayChannel, logReplayStreamId), logRecordingId), handler);
-        OutputRecordingReader reader = open(archive, replayChannel, replayStreamId, after, blocks, eventBody,
+        OutputRecordingReader reader = open(archive, replayChannel, replayStreamId, after, blocks, shape,
                 IMAGE_TIMEOUT_NANOS);
         blocks.scan = reader.scan;
         blocks.last = after;
@@ -136,7 +140,7 @@ public final class OutputRecordingReader implements AutoCloseable {
     }
 
     /// T-0539: as [#openWithBlocks(AeronArchive, String, int, int, long, OutputRecordingScan.Place,
-    /// BlockHandler, int)], for a reader that follows the recording as it grows: the records that it
+    /// BlockHandler, RecordShape)], for a reader that follows the recording as it grows: the records that it
     /// finds are held, and their entries are read in one bounded replay of the log at most once in
     /// each interval, or sooner when many wait (ADR 055, section 3). A replay for each poll would
     /// be thousands a second. The log's recording is the one that the member's archive names
@@ -150,16 +154,16 @@ public final class OutputRecordingReader implements AutoCloseable {
     /// @param handler receives the records and their blocks
     /// @param logReadIntervalNanos the least time between two reads of the log
     /// @param maxHeld how many records may wait before the log is read whatever the interval
-    /// @param eventBody T-0616: the shortest body of the service's [ClusterProtocol#OUT_EVENT] record
-    ///        (a matching shard's is [MatchingEventReader#SHORTEST_BODY])
+    /// @param shape T-0616, T-0614: the service's records' lengths (the shortest event body, the longest record)
+    ///        (a matching shard's is [RecordShape#MATCHING])
     /// @return the reader
     /// @throws OutputRecordingException if the member has no output recording, or more than one,
     ///         names no log recording or several, or the place is of another log
     public static OutputRecordingReader openFollowing(final AeronArchive archive, final String replayChannel,
             final int replayStreamId, final int logReplayStreamId, final OutputRecordingScan.@Nullable Place after,
-            final BlockHandler handler, final long logReadIntervalNanos, final int maxHeld, final int eventBody) {
+            final BlockHandler handler, final long logReadIntervalNanos, final int maxHeld, final RecordShape shape) {
         OutputRecordingReader reader = openWithBlocks(archive, replayChannel, replayStreamId, logReplayStreamId,
-                LogRecordingMarker.find(archive), after, handler, eventBody);
+                LogRecordingMarker.find(archive), after, handler, shape);
         reader.logReadIntervalNanos = logReadIntervalNanos;
         reader.maxHeld = maxHeld;
         reader.lastLogReadNanos = System.nanoTime() - logReadIntervalNanos;
@@ -185,7 +189,7 @@ public final class OutputRecordingReader implements AutoCloseable {
     /// Opens a reader that waits a given time for the replay to arrive (a test makes it short).
     static OutputRecordingReader open(final AeronArchive archive, final String replayChannel,
             final int replayStreamId, final OutputRecordingScan.@Nullable Place after,
-            final OutputRecordingScan.Handler handler, final int eventBody, final long imageTimeoutNanos) {
+            final OutputRecordingScan.Handler handler, final RecordShape shape, final long imageTimeoutNanos) {
         List<long[]> found = new ArrayList<>();
         List<String> channels = new ArrayList<>();
         archive.listRecordingsForUri(0L, Integer.MAX_VALUE, OutputRecording.ALIAS_PREFIX, OutputRecording.STREAM_ID,
@@ -200,13 +204,13 @@ public final class OutputRecordingReader implements AutoCloseable {
                     + " output recordings");
         }
         long firstIncarnation = OutputRecording.firstIncarnation(channels.get(0));
-        OutputRecordingScan scan = new OutputRecordingScan(firstIncarnation, after, handler, eventBody);
+        OutputRecordingScan scan = new OutputRecordingScan(firstIncarnation, after, handler, shape);
         long id = found.get(0)[0];
         long session = archive.startReplay(id, found.get(0)[1], AeronArchive.NULL_LENGTH, replayChannel,
                 replayStreamId);
         Subscription subscription = archive.context().aeron().addSubscription(
                 ChannelUri.addSessionId(replayChannel, (int) session), replayStreamId);
-        return new OutputRecordingReader(archive, scan, subscription, session, id, imageTimeoutNanos);
+        return new OutputRecordingReader(archive, scan, subscription, session, id, imageTimeoutNanos, shape);
     }
 
     /// Delivers the records that have arrived.

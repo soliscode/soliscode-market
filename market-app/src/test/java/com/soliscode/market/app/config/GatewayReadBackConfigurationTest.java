@@ -248,7 +248,8 @@ class GatewayReadBackConfigurationTest {
                 poller, new OrderContextStore(), mock(ObjectProvider.class), mock(ObjectProvider.class),
                 mock(InstrumentService.class), acceptor, new ExecIdGenerator(0L), mock(ObjectProvider.class),
                 mock(ObjectProvider.class), mock(VenueClock.class), mock(ObjectProvider.class), ref,
-                new SessionRegistry(), none(), none(), none(), none(), none(), none(), none(), none(), none(), none());
+                new SessionRegistry(),
+                none(), none(), none(), none(), none(), none(), none(), none(), none(), none(), none());
         try {
             ArgumentCaptor<WaitingReports> waiting = ArgumentCaptor.forClass(WaitingReports.class);
             verify(poller).setWaitingReports(waiting.capture());
@@ -275,13 +276,14 @@ class GatewayReadBackConfigurationTest {
                 mock(ObjectProvider.class), mock(ObjectProvider.class), mock(InstrumentService.class), acceptor,
                 new ExecIdGenerator(0L), mock(ObjectProvider.class), mock(ObjectProvider.class),
                 mock(VenueClock.class), mock(ObjectProvider.class), new OeLogonAuthenticationRef(),
-                new SessionRegistry(), none(), none(), none(), none(), none(), none(), none(), none(), none(),
+                new SessionRegistry(), none(), none(), none(), none(), none(), none(), none(), none(), none(), none(),
                 none()).close();
         assertThatThrownBy(() -> configuration.gatewayReadBack(environment(AFTER_LOSS, "continue"), cluster, poller,
                 new OrderContextStore(), mock(ObjectProvider.class), mock(ObjectProvider.class),
                 mock(InstrumentService.class), acceptor, new ExecIdGenerator(0L), mock(ObjectProvider.class),
                 mock(ObjectProvider.class), mock(VenueClock.class), mock(ObjectProvider.class),
-                new OeLogonAuthenticationRef(), new SessionRegistry(), none(), none(), none(), none(), none(), none(),
+                new OeLogonAuthenticationRef(), new SessionRegistry(),
+                none(), none(), none(), none(), none(), none(), none(),
                 none(), none(), none(), none()))
                 .isInstanceOf(IllegalStateException.class);
     }
@@ -344,7 +346,8 @@ class GatewayReadBackConfigurationTest {
                 new OrderContextStore(), mock(ObjectProvider.class), mock(ObjectProvider.class),
                 mock(InstrumentService.class), acceptor, new ExecIdGenerator(0L), mock(ObjectProvider.class),
                 mock(ObjectProvider.class), mock(VenueClock.class), mock(ObjectProvider.class),
-                new OeLogonAuthenticationRef(), new SessionRegistry(), none(), none(), none(), none(), none(), none(),
+                new OeLogonAuthenticationRef(), new SessionRegistry(),
+                none(), none(), none(), none(), none(), none(), none(),
                 none(), none(), none(), none());
         try {
             ArgumentCaptor<SessionReports> reports = ArgumentCaptor.forClass(SessionReports.class);
@@ -432,7 +435,8 @@ class GatewayReadBackConfigurationTest {
                 new OrderContextStore(), mock(ObjectProvider.class), mock(ObjectProvider.class),
                 mock(InstrumentService.class), acceptor, new ExecIdGenerator(0L), mock(ObjectProvider.class),
                 mock(ObjectProvider.class), mock(VenueClock.class), guards, new OeLogonAuthenticationRef(),
-                new SessionRegistry(), none(), none(), none(), none(), none(), none(), none(), none(), none(), none());
+                new SessionRegistry(),
+                none(), none(), none(), none(), none(), none(), none(), none(), none(), none(), none());
         ArgumentCaptor<SessionReports> reports = ArgumentCaptor.forClass(SessionReports.class);
         verify(acceptor).setSessionReports(reports.capture());
         GatewayLogons logons = (GatewayLogons) reports.getValue();
@@ -496,7 +500,8 @@ class GatewayReadBackConfigurationTest {
                 mock(ArtioOutboundEventPoller.class), new OrderContextStore(), mock(ObjectProvider.class),
                 mock(ObjectProvider.class), mock(InstrumentService.class), mock(ArtioMarketAcceptor.class),
                 new ExecIdGenerator(0L), mock(ObjectProvider.class), mock(ObjectProvider.class),
-                mock(VenueClock.class), guard, new OeLogonAuthenticationRef(), new SessionRegistry(), none(), none(),
+                mock(VenueClock.class), guard, new OeLogonAuthenticationRef(), new SessionRegistry(),
+                none(), none(), none(),
                 none(), none(), none(), none(), none(), none(), none(), none());
     }
 

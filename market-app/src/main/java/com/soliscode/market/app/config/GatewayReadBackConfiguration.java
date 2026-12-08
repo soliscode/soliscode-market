@@ -52,6 +52,7 @@ import com.soliscode.market.session.GatewayAssignment;
 import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.PositionFillHandler;
 import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.PreTradeValidator;
 import com.soliscode.market.session.RestingOrderCounts;
@@ -116,6 +117,7 @@ public class GatewayReadBackConfiguration {
     /// @param sessionRegistry the configured sessions (which of them keep their own reports)
     /// @param firmExposure T-0584: the firms' open exposure, which the read-back seeds
     /// @param positions T-0584: the positions, which the read-back seeds
+    /// @param fills T-0614: the fill handler, which keeps RFQ's share of the positions and volumes
     /// @param dailyVolumes T-0584: the daily volumes, which the read-back seeds
     /// @param validator T-0584: the pre-trade checks, which read the published totals
     /// @param meters T-0584: where the copy's gauges go, where there is a registry
@@ -136,6 +138,7 @@ public class GatewayReadBackConfiguration {
             final VenueClock clock, final ObjectProvider<AeronClientTerminationGuard> guard,
             final OeLogonAuthenticationRef logonAuthentication, final SessionRegistry sessionRegistry,
             final ObjectProvider<FirmOpenOrderTracker> firmExposure, final ObjectProvider<PositionStore> positions,
+            final ObjectProvider<PositionFillHandler> fills,
             final ObjectProvider<DailyVolumeStore> dailyVolumes, final ObjectProvider<PreTradeValidator> validator,
             final ObjectProvider<MeterRegistry> meters, final ObjectProvider<BreachDecision> breachDecision,
             final ObjectProvider<VenueCommandSender> venueCommands, final ObjectProvider<ShardDays> shardDays,
@@ -174,6 +177,7 @@ public class GatewayReadBackConfiguration {
                 tradingSessions.getIfAvailable(), clock, waiting,
                 places -> giveOwnReports(sessionRegistry, waiting, logons, poller, places));
         installer.ownShare(firmExposure.getIfUnique(), positions.getIfUnique(), dailyVolumes.getIfUnique()); // T-0584
+        installer.rfqShare(fills.getIfUnique()); // T-0614: RFQ's share, which the replicas do not hold
         installer.blocks(poller.blockSweep()); // T-0587: the shards' blocks, and the sweep of the orders read back
         installer.setVenueCommands(venueCommands.getIfAvailable()); // T-0523: the take-up
         installer.setShardDays(shardDays.getIfAvailable()); // T-0523: each shard's date at start

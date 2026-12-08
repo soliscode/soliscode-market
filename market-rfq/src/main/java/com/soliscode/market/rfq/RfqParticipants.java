@@ -144,6 +144,79 @@ final class RfqParticipants {
     /// replay check compares it.
     @Override
     public String toString() {
-        return "participants=" + compIds + " facts=" + facts + " sessions=" + new TreeMap<>(participantBySession);
+        return "participants=" + compIds + " facts=" + facts + " sessions=" + new TreeMap<>(participantBySession)
+            + " bySession=" + new TreeMap<>(sessionByParticipant);
+    }
+
+    /// ADR 066 (T-0614, section 5): the live sessions on a producer ([#producerOf]), in
+    /// session order.
+    ///
+    /// @param producer the producer
+    /// @return the sessions
+    int[] sessionsOn(final int producer) {
+        return new TreeMap<>(participantBySession).keySet().stream().mapToInt(Integer::intValue)
+            .filter(s -> producerOf(s) == producer).toArray();
+    }
+
+    /// ADR 066 (T-0614, section 4): writes the participants in number order with their facts, and the
+    /// sessions both ways, in key order.
+    ///
+    /// @param out the snapshot
+    void write(final SnapshotOut out) {
+        out.putInt(compIds.size());
+        for (int i = 0; i < compIds.size(); i++) {
+            out.putString(compIds.get(i));
+            Facts f = facts.get(i);
+            out.putInt(f.firmId());
+            out.putBoolean(f.deals());
+            out.putInt(f.accountId());
+        }
+        writeMap(out, participantBySession);
+        writeMap(out, sessionByParticipant);
+    }
+
+    private static void writeMap(final SnapshotOut out, final Map<Integer, Integer> map) {
+        out.putInt(map.size());
+        new TreeMap<>(map).forEach((k, v) -> {
+            out.putInt(k);
+            out.putInt(v);
+        });
+    }
+
+    /// ADR 066: reads what [#write] wrote.
+    ///
+    /// @param in the snapshot
+    void read(final SnapshotIn in) {
+        byCompId.clear();
+        compIds.clear();
+        facts.clear();
+        int n = in.getInt();
+        for (int i = 0; i < n; i++) {
+            String compId = in.getString();
+            compIds.add(compId);
+            byCompId.put(compId, i + 1);
+            facts.add(new Facts(in.getInt(), in.getBoolean(), in.getInt()));
+        }
+        readMap(in, participantBySession);
+        readMap(in, sessionByParticipant);
+    }
+
+    private static void readMap(final SnapshotIn in, final Map<Integer, Integer> map) {
+        map.clear();
+        int n = in.getInt();
+        for (int i = 0; i < n; i++) {
+            map.put(in.getInt(), in.getInt());
+        }
+    }
+
+    /// T-0614 (ADR 066, section 5): a session's producer. On a matching cluster a session is
+    /// `(producer << 16) | local number` (ADR 057); off one (the application's Topologies B and C, one gateway) a
+    /// session has no producer in it and is gateway 1's.
+    ///
+    /// @param session the session
+    /// @return its producer
+    static int producerOf(final int session) {
+        int producer = session >>> 16;
+        return producer == 0 ? 1 : producer;
     }
 }

@@ -38,6 +38,10 @@
         </dependency>
         <dependency>
             <groupId>com.soliscode</groupId>
+            <artifactId>market-rfq</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.soliscode</groupId>
             <artifactId>market-transport</artifactId>
         </dependency>
         <dependency>

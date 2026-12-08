@@ -2434,6 +2434,20 @@ These auto-configuration classes live in their respective modules (not in `marke
 
 ---
 
+## RFQ on a cluster of its own (T-0614)
+
+ADR 066, section 7. `RfqClusterSettings` reads `market.rfq.cluster.*` and the mode (unset: `LOCAL` with persistence
+and an event log, else `NONE`), with conditions for the beans of each mode. `RfqClusterConfiguration`:
+`rfqClusterMember` (`LOCAL`, `MEMBER`: the engine built by `engineFactory`, launched on the venue clock),
+`rfqClientDriver` (`REMOTE`), `rfqTransport` (`LOCAL`, `REMOTE`: connected, its epoch awaited, the start command
+sent with `rfqRunSettings`), `rfqRequestLimit`, and `rfqOutputCopier` (`RfqOutputCopier`: follows RFQ's output
+recording, appends each event to the gateway's journal stamped with its record, prints trades on gateway 1, and is
+caught up before the poller starts). `RfqStores.gatewayCopy` holds the journal and the poller's position, no
+command log, and refuses an earlier release's. `RfqConfiguration`'s engine, its threads and Topology B/C's
+in-process transport are made only in mode `NONE`; the run's settings are a bean of their own. Gateway 1 alone
+sends instrument states, and audit records RFQ there; end of day sends RFQ's cut wherever an RFQ venue outbox is
+made.
+
 ## Change Log
 
 | Date | Issue | Change | Reason |

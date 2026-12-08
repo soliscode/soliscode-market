@@ -244,7 +244,7 @@ class MatchingClusterIncarnationTest {
                     OutputRecordingReader blocks = OutputRecordingReader.openWithBlocks(archive,
                             cluster.replayChannel(0), 4350, 4351, MatchingClusterClientBlockTest.logRecording(cluster,
                                     0), lostPlace, (place, buffer, offset, length, entry) -> given.add(place),
-                                            MatchingEventReader.SHORTEST_BODY)) {
+                                            RecordShape.MATCHING)) {
                 assertThatThrownBy(() -> SpikeCluster.await(() -> {
                     blocks.poll();
                     return false;

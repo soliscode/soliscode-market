@@ -45,7 +45,6 @@ class ManifestValidatorTest {
                     RoleSpec.SEQUENCER_STANDBY,
                     RoleSpec.MATCHING_STANDBY,
                     RoleSpec.MARKET_DATA_STANDBY,
-                    RoleSpec.RFQ_STANDBY,
                     RoleSpec.AUDIT,
                     RoleSpec.ADMIN_STANDBY,
                     RoleSpec.ORCHESTRATOR_COORDINATOR_STANDBY,
@@ -84,7 +83,6 @@ class ManifestValidatorTest {
                     RoleSpec.SEQUENCER_STANDBY,
                     RoleSpec.MATCHING_STANDBY,
                     RoleSpec.MARKET_DATA_STANDBY,
-                    RoleSpec.RFQ_STANDBY,
                     RoleSpec.AUDIT,
                     RoleSpec.ADMIN_STANDBY,
                     RoleSpec.ORCHESTRATOR_COORDINATOR_STANDBY,
@@ -303,13 +301,14 @@ class ManifestValidatorTest {
     /// Topology D as ADR 027 and ADR 041 have it, with an aggregation replica on each host that does
     /// not hold the active session (T-0513, ADR 056): the gateways read their state back from one.
     @Test
-    @DisplayName("T-0522: several gateways need one active and, in D, one spare each, numbered 1 to N, and refuse RFQ")
+    @DisplayName("T-0522: several gateways need one active and, in D, one spare each, numbered 1 to N; RFQ runs with "
+        + "them")
     void severalGatewaysAreChecked() {
         DeploymentManifest base = canonicalTopologyD();
         List<HostSpec> hosts = new java.util.ArrayList<>();
         for (final HostSpec host : base.hosts()) {
             hosts.add(new HostSpec(host.id(), host.address(), host.roles().stream()
-                .filter(r -> r != RoleSpec.RFQ_ACTIVE && r != RoleSpec.RFQ_STANDBY).toList()));
+                .filter(r -> r != RoleSpec.RFQ_MEMBER).toList()));
         }
         hosts.add(new HostSpec("host-4", "10.1.0.13", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.ORCHESTRATOR_AGENT),
             2));
@@ -323,8 +322,9 @@ class ManifestValidatorTest {
 
         List<HostSpec> withRfq = new java.util.ArrayList<>(base.hosts());
         withRfq.addAll(hosts.subList(3, 5));
+        // T-0614 (ADR 066): RFQ's cluster serves several gateways (Topology D's spares are refused beside it, T-0626).
         assertThat(validator.validate(with(base, withRfq)).errors())
-            .anyMatch(e -> e.contains("RFQ cannot run with several gateways"));
+            .noneMatch(e -> e.contains("RFQ cannot run with several gateways"));
 
         List<HostSpec> gap = new java.util.ArrayList<>(hosts.subList(0, 3));
         gap.add(new HostSpec("host-4", "10.1.0.13", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.ORCHESTRATOR_AGENT),
@@ -375,17 +375,17 @@ class ManifestValidatorTest {
             unnamed))).errors()).containsExactly("host host-3: a drop-copy role names its partition and the firms "
                 + "it serves (dropCopy.partition, dropCopy.firms)");
 
-        assertThat(validator.validate(with(base, List.of(hosts.get(0), hosts.get(1),
+        assertThat(validator.validate(withRfqMembers(with(base, List.of(hosts.get(0), hosts.get(1),
             new HostSpec("host-3", hosts.get(2).address(), dropCopyRoles(hosts.get(2)), null, null,
-                new HostSpec.DropCopy(0, List.of(5), null))))).errors()).contains(
-            "drop-copy cannot run with RFQ on a matching cluster yet: RFQ's trades are in no shard's output until "
-                + "RFQ has an output of its own (T-0310)");
+                new HostSpec.DropCopy(0, List.of(5), null)))), 1)).errors()).contains(
+            "drop-copy cannot run with RFQ yet: the drop-copy role reads the matching shards' output, and RFQ's trades "
+                + "are in RFQ's output, which it reads from T-0617");
     }
 
     /// The host without RFQ roles, with a drop-copy role if `spec` is given.
     private static HostSpec noRfq(final HostSpec host, final HostSpec.@Nullable DropCopy spec) {
         List<RoleSpec> roles = new java.util.ArrayList<>(host.roles().stream()
-            .filter(r -> r != RoleSpec.RFQ_ACTIVE && r != RoleSpec.RFQ_STANDBY).toList());
+            .filter(r -> r != RoleSpec.RFQ_MEMBER).toList());
         if (spec != null) {
             roles.add(RoleSpec.DROP_COPY);
         }
@@ -394,7 +394,7 @@ class ManifestValidatorTest {
 
     private static List<RoleSpec> dropCopyRoles(final HostSpec host) {
         List<RoleSpec> roles = new java.util.ArrayList<>(host.roles().stream()
-            .filter(r -> r != RoleSpec.RFQ_ACTIVE && r != RoleSpec.RFQ_STANDBY).toList());
+            .filter(r -> r != RoleSpec.RFQ_MEMBER).toList());
         roles.add(RoleSpec.DROP_COPY);
         return roles;
     }
@@ -402,6 +402,58 @@ class ManifestValidatorTest {
     private static DeploymentManifest with(final DeploymentManifest base, final List<HostSpec> hosts) {
         return new DeploymentManifest(base.version(), base.topology(), base.region(), base.artifact(), hosts,
             base.secrets(), base.observability(), base.eventFeed(), base.matchingShards(), base.marketData());
+    }
+
+    @Test
+    @DisplayName("T-0614: RFQ runs as one or three rfq-member; rfq-active and rfq-standby are refused")
+    void rfqRunsAsOneOrThreeMembers() {
+        DeploymentManifest base = withRfqMembers(canonicalTopologyD(), 3);
+        assertThat(validator.validate(base).errors()).as("T-0626: not beside a spare yet")
+            .contains("rfq-member cannot run beside a session-cold-spare yet: a spare's RFQ gateway opens its epoch "
+                + "at its start and fences its active gateway's (T-0626)");
+        assertThat(validator.validate(base).errors()).filteredOn(e -> e.contains("rfq")).hasSize(1);
+
+        List<HostSpec> two = new java.util.ArrayList<>(base.hosts().subList(0, 2));
+        two.add(noRfq(base.hosts().get(2), null));
+        assertThat(validator.validate(with(base, two)).errors())
+            .contains("RFQ's cluster has one or three rfq-member (got 2; ADR 066: three, so that a majority survives "
+                + "the loss of one)");
+
+        List<HostSpec> old = new java.util.ArrayList<>(base.hosts());
+        HostSpec third = base.hosts().get(2);
+        List<RoleSpec> roles = new java.util.ArrayList<>(third.roles());
+        roles.add(RoleSpec.RFQ_ACTIVE);
+        old.set(2, new HostSpec(third.id(), third.address(), roles));
+        assertThat(validator.validate(with(base, old)).errors())
+            .contains("rfq-active and rfq-standby are removed: RFQ runs as rfq-member processes, one or three "
+                + "(ADR 066)");
+    }
+
+    @Test
+    @DisplayName("T-0614: rfq-member is refused beside a one-host audit role, which would audit no RFQ trade")
+    void rfqIsRefusedBesideAOneHostAuditRole() {
+        DeploymentManifest base = canonicalTopologyD();
+        HostSpec host = new HostSpec("host-1", "10.1.0.10", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.SEQUENCER_ACTIVE,
+            RoleSpec.MATCHING_PRIMARY, RoleSpec.MARKET_DATA_PRIMARY, RoleSpec.AUDIT, RoleSpec.ADMIN_ACTIVE,
+            RoleSpec.RFQ_MEMBER, RoleSpec.ORCHESTRATOR_AGENT, RoleSpec.ORCHESTRATOR_COORDINATOR_ACTIVE, RoleSpec.ETCD));
+        DeploymentManifest oneHost = new DeploymentManifest(base.version(), TopologyKind.B, base.region(),
+            base.artifact(), List.of(host), base.secrets(), base.observability());
+        assertThat(validator.validate(oneHost).errors()).contains("rfq-member cannot run beside an audit role on one "
+            + "host yet: the audit role records matching's queue and no process would audit RFQ's trades (T-0617)");
+    }
+
+    /// The manifest with an rfq-member on its first `count` hosts.
+    private static DeploymentManifest withRfqMembers(final DeploymentManifest base, final int count) {
+        List<HostSpec> hosts = new java.util.ArrayList<>();
+        for (int i = 0; i < base.hosts().size(); i++) {
+            HostSpec host = base.hosts().get(i);
+            List<RoleSpec> roles = new java.util.ArrayList<>(host.roles());
+            if (i < count) {
+                roles.add(RoleSpec.RFQ_MEMBER);
+            }
+            hosts.add(new HostSpec(host.id(), host.address(), roles, host.gateway(), host.orderEntryPort()));
+        }
+        return with(base, hosts);
     }
 
     private static DeploymentManifest canonicalTopologyD() {
@@ -416,7 +468,6 @@ class ManifestValidatorTest {
                     RoleSpec.SESSION_ACTIVE,
                     RoleSpec.MATCHING_MEMBER,
                     RoleSpec.MARKET_DATA_PRIMARY,
-                    RoleSpec.RFQ_ACTIVE,
                     RoleSpec.ADMIN_ACTIVE,
                     RoleSpec.ORCHESTRATOR_COORDINATOR_ACTIVE,
                     RoleSpec.ORCHESTRATOR_AGENT,
@@ -426,7 +477,6 @@ class ManifestValidatorTest {
                     RoleSpec.MATCHING_MEMBER,
                     RoleSpec.AGGREGATION_REPLICA,
                     RoleSpec.MARKET_DATA_STANDBY,
-                    RoleSpec.RFQ_STANDBY,
                     RoleSpec.AUDIT,
                     RoleSpec.ADMIN_STANDBY,
                     RoleSpec.ORCHESTRATOR_COORDINATOR_STANDBY,

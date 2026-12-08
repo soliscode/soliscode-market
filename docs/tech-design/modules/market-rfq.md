@@ -2071,6 +2071,23 @@ ADR 065; Feature 011 design "The engine replayable from its log".
 
 ---
 
+### 10.11 On a Cluster of Its Own (T-0614)
+
+ADR 066: the engine runs inside market-cluster's `RfqClusteredService` on RFQ's cluster (Topologies B and C, with
+persistence, and orchestrated deployments); Topology A is as 10.10 says.
+
+| Class | Responsibility |
+|---|---|
+| `RfqEngine` | `applyLogged(seqNo, timeMs, command)`: a command numbered and timed by the cluster. `setClustered(true)`: the start command applies the run's settings only (no `END`, no session cleared, no timer armed). `snapshot()` / `restore(byte[])` (a fresh engine) and `stateDigest()` / `canonicalState()` |
+| `RfqTimers` | What the engine arms (window, quote expiry by dealer, selection, negotiation, risk) and `rfqEnded`. `RfqTimerCommandPublisher` (Topology A) and `KeyedRfqTimers` (a cluster) implement it |
+| `KeyedRfqTimers` | Timers keyed by `(RFQ, kind)` and `(RFQ, dealer)`, a fresh correlation id per arming (the previous cancelled), an RFQ's keys cancelled at its end; `timerFired(id)` gives the `TIMER_EXPIRY` of a key's current id, else `null`. Its counter and keys are engine state. A `TimerPort` schedules and cancels the cluster's timers, and is not called while a snapshot is restored |
+| `SessionsCleared`, `RfqSessionsClearing` | `SESSIONS_CLEARED` (type 15, made by the service at a producer's new epoch): `REBUILD` clears that producer's sessions; `END` ends its requesters' RFQs (DC-1, every invited dealer told), withdraws its dealers' quotes (DC-2), refuses a pending check holding such a quote as the dealer's (`DEALER_BLOCKED`, scope the participant), then clears. A session with no producer bits (off a matching cluster) is producer 1's (`RfqParticipants.producerOf`) |
+| `RfqSnapshots`, `SnapshotOut`, `SnapshotIn` | The engine's state, every collection in id order: counters, run settings, participants, sessions and dealers, closed instruments, client ids, remembered RFQs, every open processor (quotes, deadlines, selection, pending check and waiting effects, best-execution log), held cuts, deferred withdrawals, `KeyedRfqTimers`. `RFQ_SNAPSHOT_VERSION` 1 with the RFQ schema version (20); another refuses the restore |
+
+**Risk per leg.** `RISK_ANSWER` names the legs it answers (`riskLegs`); the engine holds the trade until every leg is answered, the requester's leg deciding first (a dealer's refusal is acted on only once the requester's has passed).
+
+**Tests.** `RfqReplayCheck` runs `RfqSnapshotCheck` after every engine test: snapshot, restore into a twin, compare bytes, digest and canonical state, then the same next commands to both, events compared byte for byte. `KeyedRfqTimersTest`, `RfqEngineClusterTest`, `RfqEngineSnapshotTest`.
+
 ## Change Log
 
 | Date | Change | Reason |

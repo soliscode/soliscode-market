@@ -10,7 +10,18 @@ package com.soliscode.market.api;
 ///
 /// @param record the record
 /// @param schemaVersion the schema version the entry was written under, or 0 when never encoded
-public record RfqBestExecutionEvent(RfqBestExecution record, int schemaVersion) implements RfqEvent {
+/// @param recordNumber ADR 066: the output record's number it was copied from on a cluster, else 0
+/// @param logIncarnation ADR 066: the output record's log incarnation on a cluster, else 0
+public record RfqBestExecutionEvent(RfqBestExecution record, int schemaVersion, long recordNumber,
+                                    long logIncarnation) implements RfqEvent {
+
+    /// An event read back under `schemaVersionArg`, from no cluster's record.
+    ///
+    /// @param recordArg the record
+    /// @param schemaVersionArg the schema version the entry was written under
+    public RfqBestExecutionEvent(final RfqBestExecution recordArg, final int schemaVersionArg) {
+        this(recordArg, schemaVersionArg, 0L, 0L);
+    }
 
     /// An event for a record that was never encoded.
     ///

@@ -364,4 +364,20 @@ public interface RfqEvent {
     default int counterpartyAccountId() {
         return 0;
     }
+
+    /// ADR 066 (T-0614): on a cluster, the number of the output record this event was copied from (the record
+    /// identity of #511), set by the gateway's copier; 0 outside a cluster. The engine never sets it.
+    ///
+    /// @return the record number, or 0
+    default long recordNumber() {
+        return 0L;
+    }
+
+    /// ADR 066 (T-0614): on a cluster, the log incarnation of the output record this event was copied from,
+    /// set by the gateway's copier; 0 outside a cluster. The engine never sets it.
+    ///
+    /// @return the log incarnation, or 0
+    default long logIncarnation() {
+        return 0L;
+    }
 }

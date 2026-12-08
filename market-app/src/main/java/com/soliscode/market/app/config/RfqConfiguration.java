@@ -15,6 +15,7 @@ import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 import javax.sql.DataSource;
@@ -27,6 +28,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Profile;
@@ -85,6 +87,7 @@ import com.soliscode.market.session.RfqIds;
 import com.soliscode.market.session.RfqLogonGate;
 import com.soliscode.market.session.RfqPreTradeRisk;
 import com.soliscode.market.session.RfqRiskAnswers;
+import com.soliscode.market.session.RfqTotalsRebuild;
 import com.soliscode.market.session.RfqTradeDownstream;
 import com.soliscode.market.session.RfqTradesInFlight;
 import com.soliscode.market.session.SessionRegistry;
@@ -175,6 +178,7 @@ public class RfqConfiguration {
     /// @param rfqTransport RFQ transport
     /// @return RFQ command consumer
     @SuppressWarnings({"unchecked", "rawtypes"})
+    @Conditional(RfqClusterSettings.InMemory.class)
     @Bean
     public RfqCommandConsumer rfqCommandConsumer(
             final Transport<RfqCommand, RfqEvent> rfqTransport) {
@@ -194,13 +198,37 @@ public class RfqConfiguration {
     ///
     /// @param persistence the persistence settings
     /// @param capacity the in-memory journal's size (`market.transport.event-journal-capacity`)
+    /// @param environment the settings: on RFQ's cluster (T-0614), the mode and the journal's path
     /// @return the stores
     @Bean(destroyMethod = "close")
     RfqStores rfqStores(final PersistenceProperties persistence,
-            final @Value("${market.transport.event-journal-capacity:65536}") int capacity) {
+            final @Value("${market.transport.event-journal-capacity:65536}") int capacity,
+            final Environment environment) {
         String eventLogPath = persistence.eventLogPath();
+        RfqClusterSettings.Mode mode = RfqClusterSettings.modeOf(environment);
+        if (mode.clustered()) {
+            return RfqStores.gatewayCopy(copyRoot(environment, mode, eventLogPath));
+        }
         return persistence.enabled() && eventLogPath != null && !eventLogPath.isBlank()
                 ? RfqStores.durable(eventLogPath) : RfqStores.inMemory(capacity);
+    }
+
+    /// T-0614 (ADR 066, section 7): where a gateway keeps its copy of RFQ's output: where the orchestrator names, or
+    /// beside the event log.
+    ///
+    /// @param environment the settings
+    /// @param mode RFQ's cluster mode, a clustered one
+    /// @param eventLogPath the event log's path, or `null`
+    /// @return the copy's directory
+    static String copyRoot(final Environment environment, final RfqClusterSettings.Mode mode,
+            final @Nullable String eventLogPath) {
+        String root = environment.getProperty(RfqClusterSettings.PREFIX + "journal-path",
+                eventLogPath != null && !eventLogPath.isBlank() ? eventLogPath + "-rfq" : "");
+        if (root.isBlank()) {
+            throw new IllegalStateException(RfqClusterSettings.MODE + "=" + mode + " needs a journal: "
+                    + "market.persistence.event-log-path or " + RfqClusterSettings.PREFIX + "journal-path");
+        }
+        return root;
     }
 
     /// Creates the RFQ event publisher, writing to the RFQ event journal (ADR 048).
@@ -208,6 +236,7 @@ public class RfqConfiguration {
     /// @param rfqStores the RFQ stores
     /// @param rfqLeaseManager RFQ lease manager
     /// @return RFQ event publisher
+    @Conditional(RfqClusterSettings.InMemory.class)
     @Bean
     public RfqEventPublisher rfqEventPublisher(
             final RfqStores rfqStores,
@@ -220,6 +249,7 @@ public class RfqConfiguration {
     ///
     /// @param rfqTransport RFQ transport
     /// @return timer command publisher
+    @Conditional(RfqClusterSettings.InMemory.class)
     @Bean
     public RfqTimerCommandPublisher rfqTimerCommandPublisher(
             final Transport<RfqCommand, RfqEvent> rfqTransport) {
@@ -460,6 +490,45 @@ public class RfqConfiguration {
         return new RfqTradeReporter(sink, rfqLeaseManager::isHeld);
     }
 
+    /// ADR 065 (T-0310, section 3): the venue's settings for the run, which the start command carries: the
+    /// engine's in Topology A, the start command a gateway sends RFQ's cluster at its start (T-0614).
+    ///
+    /// @param rfq the RFQ properties
+    /// @param quoteTypeEnforcer the quote type rules
+    /// @param maxPerRequesterInstrument `market.rfq.max-concurrent-rfqs-per-requester-instrument`
+    /// @param allowDealerQuoteUpdate `market.rfq.allow-dealer-quote-update`
+    /// @param maxTimerSeconds `market.rfq.quote-window.max-timer-seconds`
+    /// @param minTimerSeconds `market.rfq.quote-window.min-timer-seconds`
+    /// @param priceWeight the WEIGHTED strategy's weight on price, when given
+    /// @param sizeWeight the WEIGHTED strategy's weight on size, when given
+    /// @param restartOpenRfqs `market.rfq.restart.open-rfqs`
+    /// @param dealerLimitRefusal `market.rfq.risk.dealer-limit-refusal`
+    /// @param bestExecutionMaxQuotes `market.rfq.best-execution.max-quotes`
+    /// @param riskAnswerTimeout `market.rfq.risk.answer-timeout`
+    /// @param environment the list settings
+    /// @return the run's settings
+    @Bean
+    public RfqRunSettings rfqRunSettings(
+            final RfqProperties rfq,
+            final QuoteTypeEnforcer quoteTypeEnforcer,
+            final @Value("${market.rfq.max-concurrent-rfqs-per-requester-instrument:1}")
+                    int maxPerRequesterInstrument,
+            final @Value("${market.rfq.allow-dealer-quote-update:true}") boolean allowDealerQuoteUpdate,
+            final @Value("${market.rfq.quote-window.max-timer-seconds:120}") long maxTimerSeconds,
+            final @Value("${market.rfq.quote-window.min-timer-seconds:0}") long minTimerSeconds,
+            final @Value("${market.rfq.quote-selection.weighted.price-weight:#{null}}") @Nullable Double priceWeight,
+            final @Value("${market.rfq.quote-selection.weighted.size-weight:#{null}}") @Nullable Double sizeWeight,
+            final @Value("${market.rfq.restart.open-rfqs:END}") String restartOpenRfqs,
+            final @Value("${market.rfq.risk.dealer-limit-refusal:KEEP_QUOTE}") String dealerLimitRefusal,
+            final @Value("${market.rfq.best-execution.max-quotes:0}") int bestExecutionMaxQuotes,
+            final @Value("${market.rfq.risk.answer-timeout:2s}") Duration riskAnswerTimeout,
+            final Environment environment) {
+        return runSettings(rfq, quoteTypeEnforcer, new RunValues(maxPerRequesterInstrument,
+                allowDealerQuoteUpdate, maxTimerSeconds > 0 ? maxTimerSeconds : DEFAULT_MAX_TIMER_SECONDS,
+                Math.max(0L, minTimerSeconds), priceWeight, sizeWeight, restartOpenRfqs, dealerLimitRefusal,
+                bestExecutionMaxQuotes, riskAnswerTimeout.toMillis()), RfqListConfig.from(environment));
+    }
+
     /// Creates the RFQ engine, and starts it (ADR 065, T-0310): the RFQ command log replayed and checked
     /// against the RFQ event journal, then the start command logged and applied with the run's settings
     /// ([#runSettings]), before the engine takes any other command.
@@ -473,20 +542,12 @@ public class RfqConfiguration {
     /// @param timerCommandPublisher timer command publisher
     /// @param quoteTypeEnforcer quote type enforcer
     /// @param venueClock the venue clock each command's logged time is read from (T-0218)
-    /// @param maxPerRequesterInstrument the limit on live RFQs per requester and instrument (T-0301)
-    /// @param allowDealerQuoteUpdate whether a dealer's new quote replaces its live one (T-0303)
-    /// @param maxTimerSeconds the cap on a request's ExpireTime and on every RFQ timer (T-0303)
-    /// @param minTimerSeconds T-0361: the shortest window a request's ExpireTime may give (Rule W-1)
+    /// @param settings ADR 065: the run's settings ([#rfqRunSettings]), which the start command carries
     /// @param priceWeight T-0304: the WEIGHTED strategy's weight on price, when given
     /// @param sizeWeight T-0304: the WEIGHTED strategy's weight on size, when given
     /// @param rfqStores ADR 048: the RFQ command log and event journal
-    /// @param restartOpenRfqs ADR 048: what a restart does with an open RFQ (`market.rfq.restart.open-rfqs`)
-    /// @param dealerLimitRefusal T-0308: `market.rfq.risk.dealer-limit-refusal`
-    /// @param bestExecutionMaxQuotes T-0309: `market.rfq.best-execution.max-quotes`, 0 when unset
-    /// @param riskAnswerTimeout ADR 065: `market.rfq.risk.answer-timeout`, how long the engine waits for the
-    ///     gateway's answer to a risk check
-    /// @param environment T-0355: the list settings (`market.rfq.list.*`)
     /// @return RFQ engine
+    @Conditional(RfqClusterSettings.InMemory.class)
     @Bean
     public RfqEngine rfqEngine(
             final RfqProperties rfq,
@@ -498,23 +559,10 @@ public class RfqConfiguration {
             final RfqTimerCommandPublisher timerCommandPublisher,
             final QuoteTypeEnforcer quoteTypeEnforcer,
             final VenueClock venueClock,
-            final @Value("${market.rfq.max-concurrent-rfqs-per-requester-instrument:1}")
-                    int maxPerRequesterInstrument,
-            final @Value("${market.rfq.allow-dealer-quote-update:true}") boolean allowDealerQuoteUpdate,
-            final @Value("${market.rfq.quote-window.max-timer-seconds:120}") long maxTimerSeconds,
-            final @Value("${market.rfq.quote-window.min-timer-seconds:0}") long minTimerSeconds,
+            final RfqRunSettings settings,
             final @Value("${market.rfq.quote-selection.weighted.price-weight:#{null}}") @Nullable Double priceWeight,
             final @Value("${market.rfq.quote-selection.weighted.size-weight:#{null}}") @Nullable Double sizeWeight,
-            final RfqStores rfqStores,
-            final @Value("${market.rfq.restart.open-rfqs:END}") String restartOpenRfqs,
-            final @Value("${market.rfq.risk.dealer-limit-refusal:KEEP_QUOTE}") String dealerLimitRefusal,
-            final @Value("${market.rfq.best-execution.max-quotes:0}") int bestExecutionMaxQuotes,
-            final @Value("${market.rfq.risk.answer-timeout:2s}") Duration riskAnswerTimeout,
-            final Environment environment) {
-        RfqRunSettings settings = runSettings(rfq, quoteTypeEnforcer, new RunValues(maxPerRequesterInstrument,
-                allowDealerQuoteUpdate, maxTimerSeconds > 0 ? maxTimerSeconds : DEFAULT_MAX_TIMER_SECONDS,
-                Math.max(0L, minTimerSeconds), priceWeight, sizeWeight, restartOpenRfqs, dealerLimitRefusal,
-                bestExecutionMaxQuotes, riskAnswerTimeout.toMillis()), RfqListConfig.from(environment));
+            final RfqStores rfqStores) {
         // The engine's construction values are the run's settings too; the start command carries them.
         RfqEngine engine = new RfqEngine(
                 processorPool,
@@ -663,6 +711,7 @@ public class RfqConfiguration {
     /// @param venueClock the venue clock timers are compared against (T-0218)
     /// @param rfq RFQ properties: the timers and quote expiries fired per tick (T-0304)
     /// @return RFQ timer thread
+    @Conditional(RfqClusterSettings.InMemory.class)
     @Bean(initMethod = "start", destroyMethod = "stop")
     public RfqTimerThread rfqTimerThread(final RfqTimerCommandPublisher timerCommandPublisher,
             final VenueClock venueClock, final RfqProperties rfq) {
@@ -683,6 +732,7 @@ public class RfqConfiguration {
     ///
     /// @param rfqEngine RFQ engine
     /// @return RFQ engine daemon thread
+    @Conditional(RfqClusterSettings.InMemory.class)
     @Bean(destroyMethod = "stopAndJoin")
     public Thread rfqEngineThread(final RfqEngine rfqEngine) {
         EngineThread t = new EngineThread(rfqEngine);
@@ -747,11 +797,20 @@ public class RfqConfiguration {
     ///
     /// @param stateCache the session layer's trading-state cache
     /// @param rfqVenueCommands the venue's outbox to the RFQ engine
+    /// @param environment the settings: on RFQ's cluster, this gateway's producer id
     /// @return the registered listener
     @Bean
     public SessionTradingStateCache.TransitionListener rfqInstrumentStateListener(
-            final SessionTradingStateCache stateCache, final RfqCommandOutbox rfqVenueCommands) {
+            final SessionTradingStateCache stateCache, final RfqCommandOutbox rfqVenueCommands,
+            final Environment environment) {
+        // T-0614 (ADR 066, section 5): on RFQ's cluster gateway 1 alone sends the states, so that they reach the
+        // log in the order they happened.
+        boolean sends = !RfqClusterSettings.modeOf(environment).clustered()
+                || environment.getProperty(RfqClusterSettings.PREFIX + "producer-id", Integer.class, 1) == 1;
         SessionTradingStateCache.TransitionListener listener = (instrumentId, state, reasonCode, nanos) -> {
+            if (!sends) {
+                return;
+            }
             MutableRfqCommand cmd = new MutableRfqCommand();
             if (state == TradingState.CONTINUOUS) {
                 cmd.commandType(11 /* INSTRUMENT_OPEN */).instrumentId(instrumentId);
@@ -778,7 +837,8 @@ public class RfqConfiguration {
     /// again the commands the acceptor and the venue keep for a full queue (section 2).
     ///
     /// @param rfqStores the RFQ stores
-    /// @param rfqEngine the RFQ engine, whose start-up (recovery, restart) comes first
+    /// @param rfqEngine the RFQ engine, whose start-up (recovery, restart) comes first (Topology A)
+    /// @param rfqOutputCopier the gateway's copy of RFQ's output, caught up first (on RFQ's cluster, T-0614)
     /// @param engineBinder the order-entry engine's binder, which holds the known sessions offline
     /// @param acceptor Artio market acceptor (source of the live `Session` map)
     /// @param sessionRegistry participant registry
@@ -806,7 +866,8 @@ public class RfqConfiguration {
     @DependsOn({"instrumentBootstrap", "orderContextRecovery"})
     public ArtioRfqResponsePoller rfqResponsePoller(
             final RfqStores rfqStores,
-            final RfqEngine rfqEngine,
+            final ObjectProvider<RfqEngine> rfqEngine,
+            final ObjectProvider<RfqOutputCopier> rfqOutputCopier,
             final @Qualifier("artioOeEngineBinder")
             ObjectProvider<SessionArtioLibraryConfiguration.EngineBinder> engineBinder,
             final ArtioMarketAcceptor acceptor,
@@ -827,17 +888,30 @@ public class RfqConfiguration {
             final RejectCodeMapper rejectCodeMapper,
             final OeOutboundSender oeOutboundSender,
             final Environment environment) {
+        // The engine's start (Topology A), or the copy of RFQ's output caught up (on RFQ's cluster), comes first.
+        rfqEngine.getIfAvailable();
+        rfqOutputCopier.getIfAvailable();
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(
                 rfqStores.journal().readerAfter(rfqStores.pollerStart()), acceptor.idToSessionMap(), sessionRegistry,
                 oeOutboundSender);
         // ADR 065 (section 4): the participants and the clients' ids, from the journal's first record.
         poller.setRfqIds(rfqIds);
+        // ADR 065 (sections 2 and 6): the risk answers, and the commands kept for a full queue.
+        RfqRiskAnswers riskAnswers = new RfqRiskAnswers(riskCheck, new RfqCommandOutbox(rfqTransport), rfqIds,
+                sessionRegistry::sessionIdForCompId);
+        // T-0614 (ADR 066, section 5): with several gateways, each delivers to and answers for its own
+        // participants: the sessions reference data assigns to it.
+        Predicate<String> own = ownCompIds(environment, sessionRegistry);
+        riskAnswers.setOwnCompIds(own);
+        poller.setOwnCompIds(own);
+        poller.setRiskAnswers(riskAnswers);
+        poller.setLiveCopy(RfqClusterSettings.modeOf(environment).clustered());
+        // T-0614 (ADR 066, section 9): the trades the catch-up does not read again count in positions and volumes
+        // (a matching cluster's read-back, whenever it runs, keeps RFQ's share: PositionFillHandler.resetKeepingRfq).
+        poller.setTotalsRebuild(new RfqTotalsRebuild(positionFillHandler, rfqStores.pollerStart()));
         try (RfqEventReader fromStart = rfqStores.journal().readerAfter(0L)) {
             poller.takeInContext(fromStart);
         }
-        // ADR 065 (sections 2 and 6): the risk answers, and the commands kept for a full queue.
-        poller.setRiskAnswers(new RfqRiskAnswers(riskCheck, new RfqCommandOutbox(rfqTransport), rfqIds,
-                sessionRegistry::sessionIdForCompId));
         poller.addOutbox(acceptor.rfqSessionCommands());
         poller.addOutbox(rfqVenueCommands);
         poller.setReportedSink(rfqStores::reported);
@@ -883,6 +957,24 @@ public class RfqConfiguration {
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    /// T-0614 (ADR 066, section 5): with several gateways, whether a CompID's session is this gateway's (reference
+    /// data assigns each session to one); `null` with one gateway, which serves every session.
+    ///
+    /// @param environment the settings: the gateways, this one's producer id
+    /// @param sessionRegistry the sessions
+    /// @return the predicate, or `null`
+    static @Nullable Predicate<String> ownCompIds(final Environment environment,
+            final SessionRegistry sessionRegistry) {
+        if (environment.getProperty("market.session.gateways", Integer.class, 1) <= 1) {
+            return null;
+        }
+        int gateway = environment.getProperty(RfqClusterSettings.PREFIX + "producer-id", Integer.class, 1);
+        return compId -> {
+            SessionRegistry.SessionInfo info = sessionRegistry.findByTargetCompId(compId);
+            return info != null && info.gateway() == gateway;
+        };
+    }
 
     /// T-0313 (RQ-13): a participant's firm from its CompID; 0 when unknown.
     ///

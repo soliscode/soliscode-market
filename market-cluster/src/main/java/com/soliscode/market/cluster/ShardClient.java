@@ -57,8 +57,6 @@ public class ShardClient<C> implements AutoCloseable {
     public static final int WINDOW = 1024;
     /// T-0543: what a send answers once this producer is fenced: the request is not kept.
     public static final long FENCED = -2L;
-    /// The longest request.
-    protected static final int SLOT = ClusterProtocol.MAX_MESSAGE_LENGTH;
     /// T-0543: how long a request for an epoch waits for its answer before it is made again.
     private static final long OPEN_INTERVAL_NANOS = 500_000_000L;
 
@@ -83,9 +81,12 @@ public class ShardClient<C> implements AutoCloseable {
     private static final long PROPOSE_INTERVAL_MAX_NANOS = 1_000_000_000L;
 
     /// Where a request is built before it is put in the outbox ([#header], [#enqueue]).
-    protected final UnsafeBuffer encodeView = new UnsafeBuffer(BufferUtil.allocateDirectAligned(SLOT, 64));
+    protected final UnsafeBuffer encodeView;
     /// Where a request that is not kept in the outbox is built ([#control], [#offerControl]).
-    protected final UnsafeBuffer controlBuffer = new UnsafeBuffer(new byte[SLOT]);
+    protected final UnsafeBuffer controlBuffer;
+    /// T-0614 (ADR 066, section 3): the longest request, header included: the service's
+    /// ([CommandWriter#maxRequestLength]).
+    protected final int requestSlot;
 
     private AeronCluster cluster;
     private final Holder holder;
@@ -162,7 +163,7 @@ public class ShardClient<C> implements AutoCloseable {
     /// T-0511: the shard refused a request as of another format version: nothing more is sent.
     private volatile boolean wrongVersion;
 
-    /// Creates a client on a connection made by [#connection].
+    /// Creates a client on a connection made by `connection`.
     ///
     /// @param connectionArg the connection
     /// @param commandsArg writes the service's commands
@@ -180,10 +181,13 @@ public class ShardClient<C> implements AutoCloseable {
         this.holder = connectionArg.holder;
         this.connector = connectionArg.connector;
         this.commands = commandsArg;
+        this.requestSlot = commandsArg.maxRequestLength();
+        this.encodeView = new UnsafeBuffer(BufferUtil.allocateDirectAligned(requestSlot, 64));
+        this.controlBuffer = new UnsafeBuffer(new byte[requestSlot]);
         this.producerId = producerIdArg;
         this.capacity = capacityArg;
         this.mask = capacityArg - 1;
-        this.outboxBytes = Math.max(capacityArg * OUTBOX_BYTES_PER_REQUEST, 2 * SLOT);
+        this.outboxBytes = Math.max(capacityArg * OUTBOX_BYTES_PER_REQUEST, 2 * requestSlot);
         this.outbox = new UnsafeBuffer(BufferUtil.allocateDirectAligned(outboxBytes, 64));
         this.starts = new long[capacityArg];
         this.lengths = new int[capacityArg];
@@ -215,8 +219,10 @@ public class ShardClient<C> implements AutoCloseable {
             final String egressChannel, final int egressStreamId, final CommandWriter<C> commands,
             final int producerIdArg, final int capacityArg, final long resendAfterNanosArg,
             final AckListener listenerArg) {
-        ShardClient<C> client = new ShardClient<>(connection(aeronDirectoryName, ingressEndpoints, egressChannel,
-                egressStreamId, producerIdArg), commands, producerIdArg, capacityArg, resendAfterNanosArg, listenerArg);
+        Connection connection = connection(aeronDirectoryName, ingressEndpoints, egressChannel, egressStreamId,
+                producerIdArg, commands.maxRequestLength());
+        ShardClient<C> client = new ShardClient<>(connection, commands, producerIdArg, capacityArg,
+                resendAfterNanosArg, listenerArg);
         client.listen();
         return client;
     }
@@ -232,6 +238,24 @@ public class ShardClient<C> implements AutoCloseable {
     /// @return the connection, for the client's constructor
     protected static Connection connection(final String aeronDirectoryName, final String ingressEndpoints,
             final String egressChannel, final int egressStreamId, final int producerIdArg) {
+        return connection(aeronDirectoryName, ingressEndpoints, egressChannel, egressStreamId, producerIdArg,
+                ClusterProtocol.MAX_MESSAGE_LENGTH);
+    }
+
+    /// T-0614 (ADR 066, section 3): as the connection for matching's requests, for a service whose longest
+    /// request is given: the ingress channel's term holds it ([ClusterProtocol#ingressTermLength]).
+    ///
+    /// @param aeronDirectoryName the media driver's directory
+    /// @param ingressEndpoints the members' ingress endpoints (`id=host:port,...`)
+    /// @param egressChannel where the leader replies (`aeron:udp?endpoint=host:0`)
+    /// @param egressStreamId the stream of the replies
+    /// @param producerIdArg the producer's id, for the log
+    /// @param maxRequestLength the service's longest request, header included
+    /// @return the connection, for the client's constructor
+    protected static Connection connection(final String aeronDirectoryName, final String ingressEndpoints,
+            final String egressChannel, final int egressStreamId, final int producerIdArg,
+            final int maxRequestLength) {
+        String ingressChannel = "aeron:udp?term-length=" + ClusterProtocol.ingressTermLength(maxRequestLength);
         Holder holder = new Holder();
         Connector connector = () -> {
             long deadline = System.nanoTime() + CONNECT_TIMEOUT_NANOS;
@@ -239,7 +263,7 @@ public class ShardClient<C> implements AutoCloseable {
                 try {
                     return AeronCluster.connect(new AeronCluster.Context()
                             .aeronDirectoryName(aeronDirectoryName)
-                            .ingressChannel("aeron:udp?term-length=64k")
+                            .ingressChannel(ingressChannel)
                             .ingressEndpoints(ingressEndpoints)
                             .egressChannel(egressChannel)
                             .egressStreamId(egressStreamId)
@@ -273,6 +297,19 @@ public class ShardClient<C> implements AutoCloseable {
     /// @return the request number, -1 if the outbox is full, or [#FENCED]
     public final long send(final C command, final long clientSequence) {
         return enqueue(encodeView, writeCommand(command, clientSequence));
+    }
+
+    /// T-0614 (ADR 066, section 5): as [#send(Object)], for a command already encoded as the client's writer
+    /// encodes it (a gateway encodes on its sending thread, and its transport's thread sends).
+    ///
+    /// @param body the command's encoded body
+    /// @param offset where it starts
+    /// @param length its length
+    /// @return the request number, -1 if the outbox is full, or [#FENCED]
+    public final long sendEncoded(final DirectBuffer body, final int offset, final int length) {
+        header(encodeView, ClusterProtocol.COMMAND, 0L);
+        encodeView.putBytes(ClusterProtocol.HEADER_LENGTH, body, offset, length);
+        return enqueue(encodeView, ClusterProtocol.HEADER_LENGTH + length);
     }
 
     /// Builds a [ClusterProtocol#COMMAND] request in [#encodeView]: its header and the command,
@@ -763,6 +800,7 @@ public class ShardClient<C> implements AutoCloseable {
         LOG.warn("Producer {} epoch {}: the cluster closed the session; reconnecting, {} requests to resend",
                 producerId, epoch, requestNumber - ackedThrough);
         cluster = connector.connect();
+        LOG.info("Producer {} epoch {}: connected again, to leader {}", producerId, epoch, cluster.leaderMemberId());
         holder.client = this;
         sentThrough = ackedThrough;
         rewindPending = false;
@@ -1064,7 +1102,7 @@ public class ShardClient<C> implements AutoCloseable {
         AeronCluster connect();
     }
 
-    /// A session with a cluster, made before the client that uses it ([#connection]).
+    /// A session with a cluster, made before the client that uses it (`connection`).
     protected static final class Connection {
         private final AeronCluster cluster;
         private final Holder holder;

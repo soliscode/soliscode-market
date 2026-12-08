@@ -88,4 +88,48 @@ final class RfqDayCut {
         }
         return "held=" + held + " date=" + date + " waiting=" + waiting + " later=" + later + " deferred=" + rfqs;
     }
+
+    /// ADR 066 (T-0614): a selection that ended without its cut's marker (its RFQ ended) is no longer deferred.
+    ///
+    /// @param processor its RFQ
+    void forget(final RfqProcessor processor) {
+        deferred.remove(processor);
+    }
+
+    /// ADR 066 (T-0614, section 4): writes the cut held, its waits and the RFQs deferred, by RFQ id.
+    ///
+    /// @param out the snapshot
+    void write(final SnapshotOut out) {
+        out.putBoolean(held);
+        out.putLong(date);
+        out.putInt(waiting);
+        out.putInt(later.size());
+        for (final long cut : later) {
+            out.putLong(cut);
+        }
+        out.putInt(deferred.size());
+        for (final RfqProcessor p : deferred) {
+            out.putLong(p.rfqId());
+        }
+    }
+
+    /// ADR 066: reads what [#write] wrote; each deferred RFQ found by its id among those restored.
+    ///
+    /// @param in the snapshot
+    /// @param processorOf an open RFQ's processor, by its id
+    void read(final SnapshotIn in, final java.util.function.LongFunction<RfqProcessor> processorOf) {
+        held = in.getBoolean();
+        date = in.getLong();
+        waiting = in.getInt();
+        later.clear();
+        int n = in.getInt();
+        for (int i = 0; i < n; i++) {
+            later.add(in.getLong());
+        }
+        deferred.clear();
+        int d = in.getInt();
+        for (int i = 0; i < d; i++) {
+            deferred.add(processorOf.apply(in.getLong()));
+        }
+    }
 }

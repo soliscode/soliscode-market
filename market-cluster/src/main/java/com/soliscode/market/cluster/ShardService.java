@@ -63,7 +63,7 @@ import io.aeron.logbuffer.Header;
 /// changes nothing. It never stops the member: an entry in the log is replayed at every start.
 ///
 /// Thread safety: Aeron calls every method on the service thread, and so are the hooks called, but
-/// [#shortestEventBody], a constant, which the recorder calls from its own thread.
+/// [#recordShape], a constant, which the recorder calls from its own thread.
 /// [#stateDigest], the counters and [#serviceThreadId] may be read from any thread.
 public abstract class ShardService implements ClusteredService {
 
@@ -147,7 +147,7 @@ public abstract class ShardService implements ClusteredService {
     /// @param kind the kind, without its format version
     /// @param buffer the message
     /// @param offset where it starts
-    /// @param length its length, header included, at most [ClusterProtocol#MAX_MESSAGE_LENGTH]
+    /// @param length its length, header included, at most [#maxRequestLength]
     /// @return whether the service may read its body
     protected abstract boolean wholeServiceEntry(int kind, DirectBuffer buffer, int offset, int length);
 
@@ -225,12 +225,21 @@ public abstract class ShardService implements ClusteredService {
     /// @return the service, not started
     protected abstract ShardService detachedCopy();
 
-    /// The shortest body of the service's [ClusterProtocol#OUT_EVENT] record, for the readers of its
-    /// output recording ([OutputRecording#isRecord]). A constant: the recorder calls it from its own
-    /// thread.
+    /// The lengths of the service's output records, for the readers of its output recording
+    /// ([OutputRecording#isRecord]): the shortest body of its [ClusterProtocol#OUT_EVENT] record (T-0616)
+    /// and its longest record (T-0614, ADR 066 section 3), which its event writer's `maxRecordLength` must
+    /// equal. A constant: the recorder calls it from its own thread.
     ///
-    /// @return the length
-    protected abstract int shortestEventBody();
+    /// @return the shape
+    protected abstract RecordShape recordShape();
+
+    /// T-0614 (ADR 066, section 3): the service's longest request, header included, which its clients'
+    /// [CommandWriter#maxRequestLength] must equal. A constant.
+    ///
+    /// @return the length; matching's [ClusterProtocol#MAX_MESSAGE_LENGTH] by default
+    protected int maxRequestLength() {
+        return ClusterProtocol.MAX_MESSAGE_LENGTH;
+    }
 
     /// Told each command number as it is taken, by any entry.
     ///
@@ -416,7 +425,7 @@ public abstract class ShardService implements ClusteredService {
         }
         int kind = ClusterProtocol.kindOf(kindField);
         boolean whole = ClusterProtocol.isShared(kind) ? ClusterProtocol.wholeEntry(kind, buffer, offset, length)
-                : length <= ClusterProtocol.MAX_MESSAGE_LENGTH && wholeServiceEntry(kind, buffer, offset, length);
+                : length <= maxRequestLength() && wholeServiceEntry(kind, buffer, offset, length);
         boolean numbered = isNumbered(kind);
         if (!whole && !numbered) {
             dropMalformed(kind, length);
@@ -596,6 +605,7 @@ public abstract class ShardService implements ClusteredService {
         int epoch = marks.open(producer, timestamp / NANOS_PER_SECOND - ClusterProtocol.EPOCH_ORIGIN_SECONDS,
                 leaseToken);
         output.fence(producer, epoch);
+        onEpochOpened(producer, number, timestamp);
         LOG.info("Shard {}: producer {} was given epoch {} at command {} (fence record {})", shard, producer, epoch,
                 number, output.eventNumber());
         replyGrant(session, producer, epoch, buffer.getLong(offset + ClusterProtocol.HEADER_LENGTH),
@@ -784,9 +794,80 @@ public abstract class ShardService implements ClusteredService {
         return output.doWork();
     }
 
+    /// T-0614 (ADR 066, section 2): a cluster timer's event is an entry of the log that writes records:
+    /// it takes a command number of its own and is given to the service. Matching schedules none (its
+    /// boundaries are commands, ADR-040).
     @Override
-    public void onTimerEvent(final long correlationId, final long timestamp) {
-        // The shard schedules no cluster timers: the market's boundaries are commands (ADR-040).
+    public final void onTimerEvent(final long correlationId, final long timestamp) {
+        Cluster c = cluster;
+        applyTimer(correlationId, timestamp, c == null ? logPosition : c.logPosition());
+    }
+
+    /// T-0614 (ADR 066, section 2): applies a timer event of the log to a detached service, as the cluster
+    /// gives it to a member's service.
+    ///
+    /// @param correlationId the timer's correlation id
+    /// @param timestamp the entry's log timestamp
+    /// @param position the log position at which the entry ends
+    final void applyLoggedTimer(final long correlationId, final long timestamp, final long position) {
+        applyTimer(correlationId, timestamp, position);
+    }
+
+    private void applyTimer(final long correlationId, final long timestamp, final long position) {
+        clockNanos = timestamp;
+        logPosition = position;
+        if (beginUnnumberedEntry(position)) {
+            applyServiceTimer(correlationId, commandNumber, timestamp);
+        }
+    }
+
+    /// T-0614 (ADR 066, section 2): a timer the service scheduled is due. Its entry has its command number;
+    /// the records it writes are that entry's. A service that schedules no timers is never called.
+    ///
+    /// @param correlationId the timer's correlation id
+    /// @param number the entry's command number
+    /// @param timestamp the entry's log timestamp, nanoseconds
+    protected void applyServiceTimer(final long correlationId, final long number, final long timestamp) {
+        LOG.warn("Shard {}: a timer event ({}) for a service that schedules none: passed over", shard, correlationId);
+    }
+
+    /// T-0614 (ADR 066, section 2): schedules a cluster timer, or reschedules the one of the same
+    /// correlation id, retrying while Aeron refuses it for back pressure, so that every member's
+    /// consensus module holds it. Nothing on a detached service: its timer events come from the log.
+    ///
+    /// @param correlationId the timer's correlation id
+    /// @param deadlineNanos when it is due, in the cluster's time (nanoseconds)
+    protected final void scheduleTimer(final long correlationId, final long deadlineNanos) {
+        Cluster c = cluster;
+        if (c == null) {
+            return;
+        }
+        while (!c.scheduleTimer(correlationId, deadlineNanos)) {
+            c.idleStrategy().idle();
+        }
+    }
+
+    /// T-0614 (ADR 066, section 2): cancels a cluster timer, retrying as [#scheduleTimer] does.
+    ///
+    /// @param correlationId the timer's correlation id
+    protected final void cancelTimer(final long correlationId) {
+        Cluster c = cluster;
+        if (c == null) {
+            return;
+        }
+        while (!c.cancelTimer(correlationId)) {
+            c.idleStrategy().idle();
+        }
+    }
+
+    /// T-0614 (ADR 066, section 5): a producer was given a new epoch, in the entry being applied (after
+    /// its fence record): its process started again, or its spare took over. Nothing by default.
+    ///
+    /// @param producer the producer
+    /// @param number the entry's command number
+    /// @param timestamp the entry's log timestamp, nanoseconds
+    protected void onEpochOpened(final int producer, final long number, final long timestamp) {
+        // A service with no state by producer does nothing.
     }
 
     @Override

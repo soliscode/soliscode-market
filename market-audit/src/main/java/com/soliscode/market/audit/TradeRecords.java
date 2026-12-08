@@ -124,6 +124,7 @@ public final class TradeRecords {
         return new TradeRecord(TradeRecord.RFQ, ExecType.FILL.wireValue(), event.tradeId(), 0L, event.rfqId(),
                 event.accountId(), event.instrumentId(), event.side(), event.price(), event.quantity(),
                 event.quantity(), 0L, timeMs, tradeDates.tradeDate(event.instrumentId(), timeMs), source, position,
-                0L, 0, 0L, 0L);
+                // T-0614 (ADR 066): on RFQ's cluster, the output record the leg was copied from; 0 off it.
+                event.logIncarnation(), 0, event.recordNumber(), 0L);
     }
 }

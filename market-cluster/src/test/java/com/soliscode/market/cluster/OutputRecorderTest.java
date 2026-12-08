@@ -146,7 +146,7 @@ class OutputRecorderTest {
         MemberArchive.Recording recording = member.describe(recordingId);
 
         OutputRecording.End end = OutputRecording.readEnd(member, recording, recording.stopPosition(),
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
 
         assertThat(end).isNotNull();
         assertThat(end.number()).isEqualTo(3L);
@@ -181,7 +181,7 @@ class OutputRecorderTest {
         MemberArchive.Recording recording = member.describe(recordingId);
 
         OutputRecording.End end = OutputRecording.readEnd(member, recording, recording.stopPosition(),
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         assertThat(end).isNotNull();
         assertThat(end.number()).as("the last record, an alive entry's, is a whole record").isEqualTo(6L);
         assertThat(end.position()).isEqualTo(recording.stopPosition());
@@ -192,7 +192,7 @@ class OutputRecorderTest {
                 (place, buffer, offset, length) -> {
                     delivered.add(ClusterProtocol.kindOf(buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET)));
                     positions.add(place.logPosition());
-                }, MatchingEventReader.SHORTEST_BODY)) {
+                }, RecordShape.MATCHING)) {
             await(() -> {
                 reader.poll();
                 return delivered.size() >= 6;
@@ -231,7 +231,7 @@ class OutputRecorderTest {
 
         try (OutputRecordingReader reader = OutputRecordingReader.open(archive, "aeron:ipc", 4390, null,
                 (place, buffer, offset, length) -> delivered.add(place.recordNumber()),
-                MatchingEventReader.SHORTEST_BODY)) {
+                RecordShape.MATCHING)) {
             OutputRecordingException stopped = null;
             long deadline = System.nanoTime() + 20_000_000_000L;
             while (stopped == null && System.nanoTime() < deadline) {
@@ -262,7 +262,7 @@ class OutputRecorderTest {
         OutputRecordingException unavailable = null;
         for (int attempt = 0; attempt < 200 && unavailable == null; attempt++) {
             try (OutputRecordingReader reader = OutputRecordingReader.open(archive, "aeron:ipc", 4391 + attempt,
-                    null, (place, buffer, offset, length) -> { }, MatchingEventReader.SHORTEST_BODY, 0L)) {
+                    null, (place, buffer, offset, length) -> { }, RecordShape.MATCHING, 0L)) {
                 reader.poll();
             } catch (final OutputRecordingException e) {
                 unavailable = e;
@@ -279,7 +279,7 @@ class OutputRecorderTest {
             List<Long> delivered = new ArrayList<>();
             try (OutputRecordingReader reader = OutputRecordingReader.open(archive, "aeron:ipc", 4700 + attempt,
                     null, (place, buffer, offset, length) -> delivered.add(place.recordNumber()),
-                            MatchingEventReader.SHORTEST_BODY, 0L)) {
+                            RecordShape.MATCHING, 0L)) {
                 OutputRecordingException first = stopOf(reader);
                 if (first != null) {
                     long until = System.nanoTime() + 300_000_000L;

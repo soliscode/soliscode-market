@@ -272,4 +272,49 @@ public class QuoteCollector {
         tradeableCount = 0;
         lastRejectReason = null;
     }
+
+    /// ADR 066 (T-0614, section 4): writes the quotes, slot by slot, for the engine's snapshot.
+    ///
+    /// @param out the snapshot
+    void write(final SnapshotOut out) {
+        out.putInt(count);
+        out.putInt(tradeableCount);
+        for (int i = 0; i < count; i++) {
+            out.putInt(dealerSessionIds[i]);
+            out.putBoolean(passedDealers[i]);
+            out.putBoolean(counteredDealers[i]);
+            entries[i].write(out);
+        }
+    }
+
+    /// ADR 066: reads what [#write] wrote, into a cleared collector.
+    ///
+    /// @param in the snapshot
+    void read(final SnapshotIn in) {
+        reset();
+        int n = in.getInt();
+        if (n > entries.length) {
+            throw new IllegalStateException("RFQ snapshot: " + n + " quote slots, the processor has "
+                + entries.length);
+        }
+        count = n;
+        tradeableCount = in.getInt();
+        for (int i = 0; i < n; i++) {
+            dealerSessionIds[i] = in.getInt();
+            passedDealers[i] = in.getBoolean();
+            counteredDealers[i] = in.getBoolean();
+            entries[i].read(in);
+        }
+    }
+
+    /// Every slot; the state digest's.
+    @Override
+    public String toString() {
+        StringBuilder out = new StringBuilder("quotes=").append(count).append('/').append(tradeableCount);
+        for (int i = 0; i < count; i++) {
+            out.append(" [").append(dealerSessionIds[i]).append(passedDealers[i] ? " passed" : "")
+                .append(counteredDealers[i] ? " countered" : "").append(' ').append(entries[i]).append(']');
+        }
+        return out.toString();
+    }
 }

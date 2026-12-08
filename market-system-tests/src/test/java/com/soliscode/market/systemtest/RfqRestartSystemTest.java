@@ -29,7 +29,7 @@ import com.soliscode.market.api.RfqBestExecutionRecords;
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.audit.FileBestExecutionRecords;
-import com.soliscode.market.rfq.RfqEngine;
+import com.soliscode.market.cluster.RfqClusterTransport;
 import com.soliscode.market.session.MarketStateManager;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.test.fix.FixTags;
@@ -52,12 +52,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   id and ExecIDs that no earlier report had.
 /// - **An open RFQ at the restart** (`market.rfq.restart.open-rfqs` END, the default): the RFQ engine
 ///   stops before it hears of the clients' disconnects, as in a crash, with an RFQ quoted and open. At
-///   the restart it is ended, "Venue restarted": the requester receives QuoteStatusReport 297=6 under
+///   the restart it is ended (T-0614: "Requester disconnected", the gateway's sessions ended with it): the
+///   requester receives QuoteStatusReport 297=6 under
 ///   its own QuoteReqID, and the dealer the RFQ's end, by resend at logon; a QuoteStatusRequest
 ///   reports it; the next RFQ has a new id.
 /// - **REBUILD** (ADR 065): the RFQ open at the restart goes on, and trades under its own id.
 @Tag("system")
 class RfqRestartSystemTest {
+
+    /// T-0614 (ADR 066, section 5): under END a gateway's restart ends its requesters' RFQs by the disconnect rule
+    /// (DC-1), where the venue's restart ended them "Venue restarted".
+    private static final String ENDED_AT_RESTART = "Requester disconnected";
 
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
     private static final int EXEC_ID = 17;
@@ -164,15 +169,18 @@ class RfqRestartSystemTest {
                     && "6".equals(field(m, 297)), TIMEOUT);
             assertThat(ended).as("the requester is told its RFQ ended").isNotNull();
             assertThat(ended.view().getString(FixTags.QUOTE_ID)).as("the RFQ's id").isEqualTo(venueRfq);
-            assertThat(ended.view().getString(FixTags.TEXT)).isEqualTo("Venue restarted");
+            assertThat(ended.view().getString(FixTags.TEXT)).isEqualTo(ENDED_AT_RESTART);
             assertThat(ended.view().getString(FixTags.SYMBOL)).as("T-0355: the instrument's Symbol").isEqualTo("AAPL");
             assertThat(ended.possDup()).as("by its resend at logon").isTrue();
 
-            Message dealerTold = dealer.awaitMessage(m -> "AI".equals(m.msgType())
-                    && venueRfq.equals(field(m, FixTags.QUOTE_REQ_ID))
-                    && "6".equals(field(m, 297)), TIMEOUT);
+            // T-0614: the disconnect rule's notice (DC-1, AC-RFQ-59: QuoteResponse 694=6), where the venue's restart
+            // sent a QuoteStatusReport 297=6.
+            Message dealerTold = dealer.awaitMessage(m -> ("AI".equals(m.msgType()) && "6".equals(field(m, 297))
+                    || "AJ".equals(m.msgType()) && "6".equals(field(m, 694)))
+                    && (venueRfq.equals(field(m, FixTags.QUOTE_REQ_ID)) || venueRfq.equals(field(m, FixTags.QUOTE_ID))
+                        || dealerQuote.equals(field(m, FixTags.QUOTE_ID))), TIMEOUT);
             assertThat(dealerTold).as("the dealer is told the RFQ ended").isNotNull();
-            assertThat(dealerTold.view().getString(FixTags.TEXT)).isEqualTo("Venue restarted");
+            assertThat(dealerTold.view().getString(FixTags.TEXT)).isEqualTo(ENDED_AT_RESTART);
 
             // A QuoteStatusRequest on the new logon reports it too.
             String statusReqId = "SR-" + id();
@@ -186,15 +194,16 @@ class RfqRestartSystemTest {
             assertThat(answer).isNotNull();
             assertThat(answer.view().getString(297)).isEqualTo("6");
             assertThat(answer.view().getString(FixTags.QUOTE_REQ_ID)).isEqualTo(quoteReqId);
-            assertThat(answer.view().getString(FixTags.TEXT)).isEqualTo("Venue restarted");
+            assertThat(answer.view().getString(FixTags.TEXT)).isEqualTo(ENDED_AT_RESTART);
 
             // T-0309 (Rule BX-7): its best-execution record, made at the start. ADR 065 (section 5): the start
             // replays the command log, so the engine holds the whole RFQ and the record is complete.
             RfqBestExecution partial = awaitRecord(new FileBestExecutionRecords(dir.resolve("eod").resolve("audit")),
                     number(venueRfq));
-            assertThat(partial.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_VENUE_RESTARTED);
+            // T-0614: ended by the disconnect rule at the gateway's restart, not by a venue restart.
+            assertThat(partial.outcome()).isEqualTo(RfqBestExecutionView.OUTCOME_ENDED_BY_VENUE);
             assertThat(partial.incomplete()).isFalse();
-            assertThat(partial.endText()).isEqualTo("Venue restarted");
+            assertThat(partial.endText()).isEqualTo(ENDED_AT_RESTART);
             assertThat(partial.dealersAsked()).isEqualTo(1);
             assertThat(partial.openTimeMs()).as("the open time, from REQUEST_ACCEPTED").isPositive();
             assertThat(partial.quotes()).as("the dealer's quote, replayed").hasSize(1);
@@ -214,7 +223,7 @@ class RfqRestartSystemTest {
     /// command log and the RFQs open go on. The engine stops as in a crash with an RFQ quoted and its window
     /// open; the window's deadline, past by the time the venue is up again, fires at once; the dealer's quote,
     /// kept (no disconnect rule is applied at a restart), is shown to the requester, who hits it and trades
-    /// under the RFQ's own id. Nothing is ended "Venue restarted", and the ids go on: the next RFQ's is new.
+    /// under the RFQ's own id. Nothing is ended at the restart, and the ids go on: the next RFQ's is new.
     @Test
     @DisplayName("under rebuild an rfq open at a restart goes on and trades under its own id")
     void underRebuildAnRfqOpenAtARestartGoesOnAndTradesUnderItsOwnId() throws Exception {
@@ -248,8 +257,8 @@ class RfqRestartSystemTest {
             assertThat(requesterFill.orderId()).as("the RFQ traded under its own id").isEqualTo(venueRfq + "-1");
             assertThat(requesterFill.tradeId()).as("one trade id on both legs").isEqualTo(dealerFill.tradeId());
             assertThat(requester.messages()).as("nothing ended at the restart")
-                    .noneMatch(m -> "Venue restarted".equals(field(m, FixTags.TEXT)));
-            assertThat(dealer.messages()).noneMatch(m -> "Venue restarted".equals(field(m, FixTags.TEXT)));
+                    .noneMatch(RfqRestartSystemTest::endedAtRestart);
+            assertThat(dealer.messages()).noneMatch(RfqRestartSystemTest::endedAtRestart);
 
             String next = openAndQuote(requester, dealer, "QR-" + id(), "DQ-" + id());
             assertThat(number(next)).as("a new RFQ id").isGreaterThan(number(venueRfq));
@@ -265,7 +274,7 @@ class RfqRestartSystemTest {
     }
 
     /// T-0355 (RQ-21): a list whose dealers were invited with one QuoteRequest (`WHOLE_LIST`) is open at a
-    /// restart: each line ends, "Venue restarted"; the requester is told line by line under its own
+    /// restart: each line ends ("Requester disconnected", T-0614); the requester is told line by line under its own
     /// QuoteReqID, and the dealer under the list's id: ADR 065, the journal's grouped invitations give the mode.
     @Test
     @DisplayName("a whole list open at a restart ends line by line and the dealer is told under the lists id")
@@ -318,12 +327,12 @@ class RfqRestartSystemTest {
             for (final String[] l : new String[][] {{"AAPL", lineAapl}, {"MSFT", lineMsft}}) {
                 Message ended = lineAck(requester, quoteReqId, l[0], "6");
                 assertThat(ended.view().getString(FixTags.QUOTE_ID)).as("the line's id").isEqualTo(l[1]);
-                assertThat(ended.view().getString(FixTags.TEXT)).isEqualTo("Venue restarted");
+                assertThat(ended.view().getString(FixTags.TEXT)).isEqualTo(ENDED_AT_RESTART);
                 Message told = dealer.awaitMessage(m -> "AI".equals(m.msgType())
                         && listId.equals(field(m, FixTags.QUOTE_REQ_ID)) && l[1].equals(field(m, FixTags.QUOTE_ID))
                         && "6".equals(field(m, 297)), TIMEOUT);
                 assertThat(told).as("the dealer is told about " + l[0] + " under the list's id").isNotNull();
-                assertThat(told.view().getString(FixTags.TEXT)).isEqualTo("Venue restarted");
+                assertThat(told.view().getString(FixTags.TEXT)).isEqualTo(ENDED_AT_RESTART);
             }
             assertThat(requester.sequenceErrors()).isZero();
             assertThat(dealer.sequenceErrors()).isZero();
@@ -336,12 +345,15 @@ class RfqRestartSystemTest {
 
     // --- helpers ---
 
-    /// As in a crash: the RFQ engine stops after the command it is applying, before it hears of anything more.
-    private static void stopEngine(final ConfigurableApplicationContext ctx) throws InterruptedException {
-        Thread engine = ctx.getBean("rfqEngineThread", Thread.class);
-        ctx.getBean(RfqEngine.class).stop();
-        engine.join(TimeUnit.SECONDS.toMillis(5));
-        assertThat(engine.isAlive()).isFalse();
+    private static boolean endedAtRestart(final Message m) {
+        String text = field(m, FixTags.TEXT);
+        return ENDED_AT_RESTART.equals(text) || "Venue restarted".equals(text);
+    }
+
+    /// As in a crash: the gateway stops sending to RFQ's cluster (T-0614, ADR 066), so RFQ hears of nothing more:
+    /// not of the disconnects that the context's close makes.
+    private static void stopEngine(final ConfigurableApplicationContext ctx) {
+        ctx.getBean(RfqClusterTransport.class).close();
     }
 
     /// The requester's QuoteStatusReport naming its QuoteReqID and the line's instrument, with `status`.

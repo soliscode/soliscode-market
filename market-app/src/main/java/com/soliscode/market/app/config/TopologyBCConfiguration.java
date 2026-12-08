@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
@@ -156,6 +157,8 @@ public class TopologyBCConfiguration {
     ///
     /// @param transport transport properties (queue capacity)
     /// @return RFQ transport
+    // T-0614 (ADR 066, section 7): on RFQ's cluster the gateway's transport is RfqClusterConfiguration's.
+    @Conditional(RfqClusterSettings.InMemory.class)
     @Bean
     @ConditionalOnProperty(
             name = "market.rfq.enabled", havingValue = "true")

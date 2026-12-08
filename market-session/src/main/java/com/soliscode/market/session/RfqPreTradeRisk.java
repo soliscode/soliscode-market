@@ -92,27 +92,67 @@ public final class RfqPreTradeRisk {
     public int check(final int instrumentId, final int requesterSession, final int requesterFirmId,
                      final int requesterAccountId, final int requesterSide, final int dealerSession,
                      final int dealerFirmId, final int dealerAccountId, final long price, final long quantity) {
+        int verdict = checkRequester(instrumentId, requesterSession, requesterFirmId, requesterAccountId,
+                requesterSide, price, quantity);
+        return verdict != RfqCommand.RISK_PASS ? verdict
+                : checkDealer(instrumentId, dealerSession, dealerFirmId, dealerAccountId, requesterSide, price,
+                        quantity);
+    }
+
+    /// T-0614 (ADR 066, section 5): the requester's leg alone, as [#check] checks it first: whether it can trade,
+    /// then its limits. A gateway answers the legs of its own participants.
+    ///
+    /// @param instrumentId the instrument
+    /// @param requesterSession the requester's session id, [#NO_SESSION] when it has none
+    /// @param requesterFirmId the requester's firm, 0 for none
+    /// @param requesterAccountId the account its QuoteRequest named, 0 for none
+    /// @param requesterSide the side the requester takes (0 buy, 1 sell)
+    /// @param price the execution price, fixed-point
+    /// @param quantity the execution quantity
+    /// @return [RfqCommand#RISK_PASS], [RfqCommand#RISK_REQUESTER_BLOCKED] or [RfqCommand#RISK_REQUESTER_LIMIT]
+    public int checkRequester(final int instrumentId, final int requesterSession, final int requesterFirmId,
+                              final int requesterAccountId, final int requesterSide, final long price,
+                              final long quantity) {
         scopeKind = RfqCommand.BLOCKED_SCOPE_NONE;
         scopeId = 0;
-        // The requester's side first, whether it can trade and then its limits, so that it is told of
-        // its own refusal before anything of the dealer's.
+        // Whether it can trade and then its limits, so that it is told of its own refusal before anything of
+        // the dealer's.
         String blocked = blocked(requesterSession, requesterFirmId, requesterAccountId);
         if (blocked != null) {
             refusal = blocked;
             return RfqCommand.RISK_REQUESTER_BLOCKED;
         }
-        long notional = notional(instrumentId, price, quantity);
-        String limit = limit(requesterAccountId, requesterFirmId, instrumentId, requesterSide, quantity, notional);
+        String limit = limit(requesterAccountId, requesterFirmId, instrumentId, requesterSide, quantity,
+                notional(instrumentId, price, quantity));
         if (limit != null) {
             refusal = limit;
             return RfqCommand.RISK_REQUESTER_LIMIT;
         }
+        refusal = "";
+        return RfqCommand.RISK_PASS;
+    }
+
+    /// T-0614 (ADR 066, section 5): the dealer's leg alone, as [#check] checks it after the requester's.
+    ///
+    /// @param instrumentId the instrument
+    /// @param dealerSession the dealer's session id, [#NO_SESSION] when it has none
+    /// @param dealerFirmId the dealer's firm, 0 for none
+    /// @param dealerAccountId the account the dealer's quote named, 0 for none
+    /// @param requesterSide the side the requester takes (0 buy, 1 sell); the dealer takes the other
+    /// @param price the execution price, fixed-point
+    /// @param quantity the execution quantity
+    /// @return [RfqCommand#RISK_PASS], [RfqCommand#RISK_DEALER_BLOCKED] or [RfqCommand#RISK_DEALER_LIMIT]
+    public int checkDealer(final int instrumentId, final int dealerSession, final int dealerFirmId,
+                           final int dealerAccountId, final int requesterSide, final long price,
+                           final long quantity) {
+        scopeKind = RfqCommand.BLOCKED_SCOPE_NONE;
+        scopeId = 0;
         if (dealerBlocked(dealerSession, dealerFirmId, dealerAccountId)) {
             refusal = RfqRiskCheck.DEALER_BLOCKED_TEXT;
             return RfqCommand.RISK_DEALER_BLOCKED;
         }
         if (limit(dealerAccountId, dealerFirmId, instrumentId, requesterSide == 0 ? 1 : 0, quantity,
-                notional) != null) {
+                notional(instrumentId, price, quantity)) != null) {
             refusal = RfqRiskCheck.DEALER_LIMIT_TEXT;
             return RfqCommand.RISK_DEALER_LIMIT;
         }

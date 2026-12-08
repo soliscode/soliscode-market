@@ -60,4 +60,26 @@ final class DealerWithdrawals {
     public String toString() {
         return waiting.toString();
     }
+
+    /// ADR 066 (T-0614, section 4): writes the withdrawals waiting, by dealer.
+    ///
+    /// @param out the snapshot
+    void write(final SnapshotOut out) {
+        out.putInt(waiting.size());
+        waiting.forEach((dealer, left) -> {
+            out.putInt(dealer);
+            out.putInt(left);
+        });
+    }
+
+    /// ADR 066: reads what [#write] wrote.
+    ///
+    /// @param in the snapshot
+    void read(final SnapshotIn in) {
+        waiting.clear();
+        int n = in.getInt();
+        for (int i = 0; i < n; i++) {
+            waiting.put(in.getInt(), in.getInt());
+        }
+    }
 }

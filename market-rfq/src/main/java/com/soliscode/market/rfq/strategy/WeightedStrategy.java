@@ -35,6 +35,20 @@ public class WeightedStrategy implements QuoteSelectionStrategy {
         this.sizeWeight = sizeWeightArg;
     }
 
+    /// ADR 066 (T-0614): the weight on price, for the engine's snapshot.
+    ///
+    /// @return the weight
+    public double priceWeight() {
+        return priceWeight;
+    }
+
+    /// ADR 066: the weight on size, for the engine's snapshot.
+    ///
+    /// @return the weight
+    public double sizeWeight() {
+        return sizeWeight;
+    }
+
     @Override
     public List<Quote> rank(final List<Quote> quotes, final Side side) {
         return rank(quotes, side, Long.MAX_VALUE);

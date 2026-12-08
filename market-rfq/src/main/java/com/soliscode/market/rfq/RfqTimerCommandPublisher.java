@@ -29,10 +29,10 @@ import com.soliscode.market.api.Transport;
 /// `PriorityBlockingQueue` (lock-based concurrent priority queue) and
 /// the MPSC transport queue. Phase F of `docs/implementation-gap-plan.md`
 /// replaced the original non-thread-safe `PriorityQueue`.
-public class RfqTimerCommandPublisher {
+public class RfqTimerCommandPublisher implements RfqTimers {
 
     /// ADR 065 (T-0310): the timer type of a risk check's answer timeout, [#scheduleRiskTimeout].
-    static final int RISK_TIMEOUT = 5;
+    static final int RISK_TIMEOUT = RISK;
 
     private static final Logger LOG = LoggerFactory.getLogger(RfqTimerCommandPublisher.class);
 
@@ -53,6 +53,7 @@ public class RfqTimerCommandPublisher {
     ///
     /// @param rfqId the RFQ identifier
     /// @param deadlineEpochMs absolute deadline in epoch milliseconds
+    @Override
     public void scheduleWindowExpiry(final long rfqId, final long deadlineEpochMs) {
         timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, 0,
             1 /* TimerType.WINDOW_EXPIRED */));
@@ -66,6 +67,18 @@ public class RfqTimerCommandPublisher {
     public void scheduleQuoteExpiry(final long rfqId, final long quoteId, final long deadlineEpochMs) {
         timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, quoteId,
             2 /* TimerType.QUOTE_EXPIRED */));
+    }
+
+    /// ADR 066 (T-0614): as [#scheduleQuoteExpiry(long, long, long)]; Topology A's queue needs no dealer.
+    ///
+    /// @param rfqId the RFQ identifier
+    /// @param quoteId the quote identifier
+    /// @param dealer the quote's dealer
+    /// @param deadlineEpochMs absolute deadline in epoch milliseconds
+    @Override
+    public void scheduleQuoteExpiry(final long rfqId, final long quoteId, final int dealer,
+                                    final long deadlineEpochMs) {
+        scheduleQuoteExpiry(rfqId, quoteId, deadlineEpochMs);
     }
 
     /// Schedules a selection-timeout timer.
@@ -82,6 +95,7 @@ public class RfqTimerCommandPublisher {
     /// @param rfqId the RFQ identifier
     /// @param deadlineEpochMs absolute deadline in epoch milliseconds
     /// @param generation the RFQ's selection generation
+    @Override
     public void scheduleSelectionTimeout(final long rfqId, final long deadlineEpochMs, final long generation) {
         timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, generation,
             3 /* SELECTION_TIMEOUT */));
@@ -101,6 +115,7 @@ public class RfqTimerCommandPublisher {
     /// @param rfqId the RFQ identifier
     /// @param deadlineEpochMs absolute deadline in epoch milliseconds
     /// @param quoteId the countered quote
+    @Override
     public void scheduleNegotiationTimeout(final long rfqId, final long deadlineEpochMs, final long quoteId) {
         timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, quoteId,
             4 /* NEGOTIATION_TIMEOUT */));
@@ -112,6 +127,7 @@ public class RfqTimerCommandPublisher {
     /// @param rfqId the RFQ identifier
     /// @param deadlineEpochMs absolute deadline in epoch milliseconds
     /// @param checkId the check
+    @Override
     public void scheduleRiskTimeout(final long rfqId, final long deadlineEpochMs, final long checkId) {
         timerQueue.add(new TimerEntry(deadlineEpochMs, rfqId, checkId, RISK_TIMEOUT));
     }
@@ -178,7 +194,7 @@ public class RfqTimerCommandPublisher {
     }
 
     private boolean submitTimerCommand(final TimerEntry entry) {
-        SyntheticTimerCommand cmd = new SyntheticTimerCommand(entry.rfqId(),
+        TimerExpiryCommand cmd = new TimerExpiryCommand(entry.rfqId(),
             entry.quoteId(), entry.timerType(), entry.deadlineMs());
         boolean sent = sequencerTransport.send(cmd);
         if (!sent) {
@@ -194,24 +210,5 @@ public class RfqTimerCommandPublisher {
             int byDeadline = Long.compare(deadlineMs, o.deadlineMs);
             return byDeadline != 0 ? byDeadline : Integer.compare(timerType, o.timerType);
         }
-    }
-
-    /// Synthetic RfqCommand carrying only timer-relevant fields.
-    private record SyntheticTimerCommand(
-            long rfqId,
-            long quoteId,
-            int timerType,
-            long expireTimeMs) implements RfqCommand {
-
-        @Override public int commandType()  { return 5; /* TIMER_EXPIRY */ }
-        @Override public int sessionId()    { return 0; }
-        @Override public int side()         { return 0; }
-        @Override public int quoteType()    { return 0; }
-        @Override public int instrumentId() { return 0; }
-        @Override public long bidPrice()    { return 0; }
-        @Override public long askPrice()    { return 0; }
-        @Override public long bidQuantity() { return 0; }
-        @Override public long askQuantity() { return 0; }
-        @Override public long quantity()    { return 0; }
     }
 }

@@ -77,4 +77,30 @@ final class AutoBestSearch {
         }
         return dealerRefused ? RfqRiskCheck.DEALER_LIMIT_TEXT : "";
     }
+
+    /// ADR 066 (T-0614, section 4): writes the search for the engine's snapshot.
+    ///
+    /// @param out the snapshot
+    void write(final SnapshotOut out) {
+        out.putBoolean(foundTradeable);
+        out.putString(requesterRefusal);
+        out.putInt(requesterVerdict);
+        out.putBoolean(dealerRefused);
+    }
+
+    /// ADR 066: reads what [#write] wrote.
+    ///
+    /// @param in the snapshot
+    void read(final SnapshotIn in) {
+        foundTradeable = in.getBoolean();
+        requesterRefusal = in.getNullableString();
+        requesterVerdict = in.getInt();
+        dealerRefused = in.getBoolean();
+    }
+
+    /// The search's findings; the state digest's.
+    @Override
+    public String toString() {
+        return "search=" + foundTradeable + '/' + requesterRefusal + '/' + requesterVerdict + '/' + dealerRefused;
+    }
 }

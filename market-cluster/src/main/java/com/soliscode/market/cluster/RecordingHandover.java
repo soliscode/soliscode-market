@@ -43,7 +43,7 @@ final class RecordingHandover {
     static final int REFUSED = 5;
 
     private final AtomicInteger owner = new AtomicInteger(RECORDER);
-    private final UnsafeBuffer tail = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH]);
+    private final UnsafeBuffer tail;
 
     private @Nullable ExclusivePublication publication;
     private long next;
@@ -54,6 +54,14 @@ final class RecordingHandover {
     private volatile long recordedThrough;
     private volatile long offeredPosition;
     private volatile long stalledOffers;
+
+    /// Creates the handover.
+    ///
+    /// @param longestRecord T-0614 (ADR 066, section 3): the service's longest record, the size of the
+    ///        tail it keeps
+    RecordingHandover(final int longestRecord) {
+        this.tail = new UnsafeBuffer(new byte[longestRecord]);
+    }
 
     /// The state.
     ///

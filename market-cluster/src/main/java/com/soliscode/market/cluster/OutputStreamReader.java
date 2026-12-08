@@ -18,6 +18,7 @@ import org.slf4j.LoggerFactory;
 
 
 import io.aeron.Aeron;
+import io.aeron.FragmentAssembler;
 import io.aeron.Subscription;
 import io.aeron.logbuffer.FragmentHandler;
 import io.aeron.logbuffer.Header;
@@ -128,7 +129,6 @@ public final class OutputStreamReader<E> implements AutoCloseable {
             throw new ExceptionInInitializerError(e);
         }
     }
-    private static final int SLOT = ClusterProtocol.MAX_RECORD_LENGTH;
     private static final long NO_START = -1L;
     private static final long START_AT_NEXT = -2L;
 
@@ -137,10 +137,17 @@ public final class OutputStreamReader<E> implements AutoCloseable {
     /// T-0616: the service's events.
     private final EventReader<E> events;
     private final ReplayRequester replayRequester;
-    private final UnsafeBuffer held = new UnsafeBuffer(BufferUtil.allocateDirectAligned(HOLD * SLOT, 64));
-    private final long[] heldNumbers = new long[HOLD];
-    private final int[] heldLengths = new int[HOLD];
-    private final FragmentHandler fragmentHandler = this::onFragment;
+    /// T-0614 (ADR 066, section 3): the service's largest record, the size of a held slot.
+    private final int slotLength;
+    /// T-0614: how many records the reorder buffer holds: `HOLD` for matching's records, fewer for a
+    /// service with larger ones, so that the buffer stays near matching's size.
+    private final int hold;
+    private final UnsafeBuffer held;
+    private final long[] heldNumbers;
+    private final int[] heldLengths;
+    /// T-0614 (ADR 066, section 3): a record longer than the stream's MTU comes in fragments; the assembler
+    /// hands on whole records only (a record in one frame passes through without a copy).
+    private final FragmentHandler fragmentHandler;
     private volatile boolean newImage;
     private MigrationHandler migrationHandler = (number, subtype, instrumentId, buffer, offset, length) -> { };
     private MarketDataHandler marketDataHandler = (number, marketDataNumber, buffer, offset, length) -> { };
@@ -195,6 +202,22 @@ public final class OutputStreamReader<E> implements AutoCloseable {
         this.handler = handlerArg;
         this.events = eventsArg;
         this.replayRequester = replayRequesterArg;
+        this.slotLength = eventsArg.maxRecordLength();
+        this.hold = holdFor(slotLength);
+        this.held = new UnsafeBuffer(BufferUtil.allocateDirectAligned(hold * slotLength, 64));
+        this.heldNumbers = new long[hold];
+        this.heldLengths = new int[hold];
+        this.fragmentHandler = new FragmentAssembler(this::onFragment, slotLength, true);
+    }
+
+    /// T-0614: the reorder buffer's records for a largest record: a power of two, at most `HOLD`, whose
+    /// bytes are at most matching's (`HOLD` records of `ClusterProtocol.MAX_RECORD_LENGTH`), and at least 64.
+    ///
+    /// @param slotLength the largest record
+    /// @return the count
+    static int holdFor(final int slotLength) {
+        long fits = (long) HOLD * ClusterProtocol.MAX_RECORD_LENGTH / slotLength;
+        return Integer.highestOneBit((int) Math.min(HOLD, Math.max(64L, fits)));
     }
 
     /// Sets what receives the stream's migration records; they are dropped until then.
@@ -482,12 +505,12 @@ public final class OutputStreamReader<E> implements AutoCloseable {
         deliver(number, buffer, offset, length);
         while (true) {
             long next = lastEventNumber + 1;
-            int slot = (int) (next & (HOLD - 1));
+            int slot = (int) (next & (hold - 1));
             if (heldNumbers[slot] != next) {
                 break;
             }
             heldNumbers[slot] = 0L;
-            deliver(next, held, slot * SLOT, heldLengths[slot]);
+            deliver(next, held, slot * slotLength, heldLengths[slot]);
         }
         if (highestSeen > lastEventNumber && replayRequestedFrom != lastEventNumber + 1) {
             // Still a hole further on: ask for it.
@@ -529,12 +552,12 @@ public final class OutputStreamReader<E> implements AutoCloseable {
         if (replayRequestedFrom != lastEventNumber + 1) {
             gaps++;
         }
-        if (number - lastEventNumber < HOLD) {
-            int slot = (int) (number & (HOLD - 1));
+        if (number - lastEventNumber < hold) {
+            int slot = (int) (number & (hold - 1));
             if (heldNumbers[slot] == number) {
                 duplicates++;
             } else {
-                held.putBytes(slot * SLOT, buffer, offset, length);
+                held.putBytes(slot * slotLength, buffer, offset, length);
                 heldNumbers[slot] = number;
                 heldLengths[slot] = length;
             }
@@ -546,9 +569,9 @@ public final class OutputStreamReader<E> implements AutoCloseable {
 
     /// The last event of the hole after the last one delivered: the one before the first held.
     private long holeEnd() {
-        long limit = Math.min(highestSeen, lastEventNumber + HOLD - 1);
+        long limit = Math.min(highestSeen, lastEventNumber + hold - 1);
         for (long number = lastEventNumber + 1; number <= limit; number++) {
-            if (heldNumbers[(int) (number & (HOLD - 1))] == number) {
+            if (heldNumbers[(int) (number & (hold - 1))] == number) {
                 return number - 1;
             }
         }

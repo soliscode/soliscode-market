@@ -590,3 +590,15 @@ ADR 059, with its "As built (T-0587)"; Feature 018 Rule BL-1 and Feature 020 Rul
 | `RestingOrderCounts` | `firmLimit()`: the firm resting-order limit that its breach levels are a percentage of |
 
 **Tests:** `LogBlocksTest`, `KillSwitchRegistryLogTest`, `BreachStateTest`, `BreachLevelListTest`, `BreachEvaluationTest`, `BreachDeciderTest`, `BlockSweepTest`, `ArtioOutboundEventPollerSweepTest`, `PreTradeValidatorBreachLevelTest`, `AdminCommandHandlerTest`, `FixSpecRejectCodeMapperTest`, `ValidationCauseTest`.
+
+## RFQ's gateway side on RFQ's cluster (T-0614)
+
+ADR 066, section 5. With several gateways (`market.session.gateways` above 1) the response poller and the risk
+answers are given which CompIDs are this gateway's (the sessions reference data assigns to it):
+`ArtioRfqResponsePoller.setOwnCompIds` delivers only to them, after every record is taken in (ids, risk, the
+downstream counters); `RfqRiskAnswers.setOwnCompIds` answers only their legs (`RfqPreTradeRisk.checkRequester` and
+`checkDealer`), naming them in `RISK_ANSWER`'s `riskLegs`. The poller's start-up scan of the whole journal
+keeps every unresolved `RISK_CHECK` for the catch-up's end, and forgets the refused command's client id
+(`RfqIds.clearRefused`). `ArtioMarketAcceptor.setRfqRequestLimit` refuses a request too long for RFQ's log,
+BusinessMessageReject "Request too large: …".
+

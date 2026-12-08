@@ -93,7 +93,7 @@ public final class OutputRecordingScan {
     private long delivered;
     /// T-0520: the log position of the record read last, and the last position below it.
     /// T-0616: the shortest body of the service's event record.
-    private final int eventBody;
+    private final RecordShape shape;
     private long position;
     private long positionBelow;
 
@@ -102,11 +102,11 @@ public final class OutputRecordingScan {
     /// @param firstIncarnationArg the first incarnation of the recording's log (its alias)
     /// @param afterArg the place to start after, or `null` to start at the recording's first record
     /// @param handlerArg receives the records
-    /// @param eventBodyArg T-0616: the shortest body of the service's [ClusterProtocol#OUT_EVENT] record
+    /// @param shapeArg T-0616, T-0614: the service's records' lengths (the shortest event body, the longest record)
     ///        (a matching shard's is `MatchingEventReader.SHORTEST_BODY`)
     /// @throws OutputRecordingException if the place is of a log with another first incarnation
     public OutputRecordingScan(final long firstIncarnationArg, final @Nullable Place afterArg,
-            final Handler handlerArg, final int eventBodyArg) {
+            final Handler handlerArg, final RecordShape shapeArg) {
         if (afterArg != null && afterArg.firstIncarnation() != firstIncarnationArg) {
             throw new OutputRecordingException(Reason.NOT_OF_THIS_LOG, "the place is of the log with first incarnation "
                     + Long.toHexString(afterArg.firstIncarnation()) + ", and the recording is of "
@@ -115,7 +115,7 @@ public final class OutputRecordingScan {
         this.firstIncarnation = firstIncarnationArg;
         this.after = afterArg;
         this.handler = handlerArg;
-        this.eventBody = eventBodyArg;
+        this.shape = shapeArg;
         this.seeking = afterArg != null;
         this.last = afterArg;
     }
@@ -174,7 +174,7 @@ public final class OutputRecordingScan {
     /// @param length its length
     /// @throws OutputRecordingException if the reader stops here
     public void onRecord(final DirectBuffer buffer, final int offset, final int length) {
-        if (!OutputRecording.isRecord(buffer, offset, length, eventBody)) {
+        if (!OutputRecording.isRecord(buffer, offset, length, shape)) {
             throw new OutputRecordingException(Reason.BROKEN, "the recording holds " + length + " bytes that are not "
                     + "an output record of format " + ClusterProtocol.FORMAT_VERSION + ", after record "
                     + previousNumber);

@@ -17,7 +17,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.soliscode.market.cluster.ClientBlockReader;
-import com.soliscode.market.cluster.MatchingEventReader;
 import com.soliscode.market.cluster.MemberRecordings;
 import com.soliscode.market.cluster.OutputRecordingException;
 import com.soliscode.market.cluster.OutputRecordingReader;
@@ -412,7 +411,7 @@ final class ShardReader implements AutoCloseable {
                     .controlResponseStreamId(RESPONSE_STREAM + shard * MAX_MEMBERS + id)
                     .messageTimeoutNs(ARCHIVE_TIMEOUT_NANOS));
             MemberRecordings.Survey survey = MemberRecordings.survey(connected, replayChannel, stream(2),
-                    MatchingEventReader.SHORTEST_BODY);
+                    source.shape());
             Place from;
             try {
                 from = startPlace(after, survey);
@@ -472,7 +471,7 @@ final class ShardReader implements AutoCloseable {
     private boolean outputReached(final int id, final AeronArchive connected, final @Nullable Place after,
             final List<String> passedBy) {
         if (after == null || MemberRecordings.lastRecordNumber(connected, replayChannel, stream(2),
-                MatchingEventReader.SHORTEST_BODY)
+                source.shape())
                 >= after.recordNumber()) {
             return true;
         }
@@ -496,10 +495,10 @@ final class ShardReader implements AutoCloseable {
         try {
             replacement = blocks
                     ? OutputRecordingReader.openFollowing(candidate.archive, replayChannel, stream(0), stream(1),
-                            after, handler, logReadIntervalNanos, MAX_HELD, MatchingEventReader.SHORTEST_BODY)
+                            after, handler, logReadIntervalNanos, MAX_HELD, source.shape())
                     : OutputRecordingReader.open(candidate.archive, replayChannel, stream(0), after,
                             (at, buffer, offset, length) -> handler.onRecord(at, buffer, offset, length, NO_ENTRY),
-                                    MatchingEventReader.SHORTEST_BODY);
+                                    source.shape());
         } catch (final OutputRecordingException | AeronException e) {
             CloseHelper.quietClose(candidate.archive);
             if (e instanceof OutputRecordingException refused

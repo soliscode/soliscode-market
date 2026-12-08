@@ -28,6 +28,13 @@ public class QuoteSelector {
         this.strategy = strategyArg;
     }
 
+    /// ADR 066 (T-0614): the strategy, for the engine's snapshot ([RfqSnapshots]).
+    ///
+    /// @return the strategy
+    QuoteSelectionStrategy strategy() {
+        return strategy;
+    }
+
     /// Ranks quotes from the collector and returns the ordered list.
     /// Tradeable quotes are ranked by strategy; indicative quotes are appended.
     ///

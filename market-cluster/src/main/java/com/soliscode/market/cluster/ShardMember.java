@@ -212,7 +212,8 @@ public class ShardMember<S extends ShardService> implements AutoCloseable {
                 .clusterMemberId(specArg.memberId())
                 .clusterMembers(specArg.clusterMembers())
                 .clusterDir(clusterDir)
-                .ingressChannel("aeron:udp?term-length=64k")
+                .ingressChannel("aeron:udp?term-length="
+                        + ClusterProtocol.ingressTermLength(serviceArg.maxRequestLength()))
                 .logChannel("aeron:udp?term-length=" + recording.logTermLength())
                 .replicationChannel("aeron:udp?endpoint=" + specArg.host() + ":0")
                 .archiveContext(archiveClient.clone())

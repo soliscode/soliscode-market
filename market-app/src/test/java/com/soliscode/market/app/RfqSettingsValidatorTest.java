@@ -226,6 +226,49 @@ class RfqSettingsValidatorTest {
                 .startsWith("market.rfq.restart.open-rfqs=KEEP is not a choice");
     }
 
+    /// T-0614 (ADR 066, section 5): REBUILD keeps a restarted gateway's quotes, so it is refused with several
+    /// gateways.
+    @Test
+    @DisplayName("rebuild is refused with several gateways")
+    void rebuildIsRefusedWithSeveralGateways() {
+        keys.put("market.persistence.enabled", "true");
+        keys.put("market.rfq.restart.open-rfqs", "REBUILD");
+        keys.put("market.session.gateways", "2");
+        run();
+        assertThat(errors).singleElement().asString()
+                .startsWith("market.rfq.restart.open-rfqs=REBUILD keeps a restarted gateway's dealers' quotes: with 2 "
+                        + "gateways");
+    }
+
+    /// T-0614 (ADR 066, section 3): on RFQ's cluster a best-execution record is one output record.
+    @Test
+    @DisplayName("on rfq's cluster a best-execution record must fit one output record")
+    void onRfqsClusterABestExecutionRecordMustFitOneOutputRecord() {
+        maxDealers = 300;
+        keys.put("market.rfq.best-execution.max-quotes", "300");
+        run();
+        assertThat(errors).as("in memory, the journal's caps only").isEmpty();
+
+        keys.put("market.rfq.cluster.mode", "REMOTE");
+        run();
+        assertThat(errors).singleElement().asString()
+                .startsWith("market.rfq.max-dealers=300 with market.rfq.best-execution.max-quotes=300 makes a "
+                        + "best-execution record of");
+
+        errors.clear();
+        maxDealers = 64;
+        keys.put("market.rfq.best-execution.max-quotes", "64");
+        run();
+        assertThat(errors).isEmpty();
+
+        // Unset, the record lists as many quotes as dealers.
+        keys.remove("market.rfq.best-execution.max-quotes");
+        maxDealers = 1024;
+        run();
+        assertThat(errors).anyMatch(e -> e.startsWith("market.rfq.max-dealers=1024 with "
+                + "market.rfq.best-execution.max-quotes=1024 makes a best-execution record of"));
+    }
+
     /// T-0342: an indicative default for quotes with a tradeable default for requests refuses every
     /// quote without QuoteType on a request that names none: warned.
     @Test

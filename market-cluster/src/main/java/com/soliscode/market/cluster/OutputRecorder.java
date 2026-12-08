@@ -372,7 +372,7 @@ public final class OutputRecorder implements AutoCloseable {
             final MemberArchive.Recording found, final long root) {
         MemberArchive.Recording recording = awaitStopped(opened, found);
         long stop = recording.stopPosition();
-        OutputRecording.End end = OutputRecording.readEnd(opened, recording, stop, service.shortestEventBody());
+        OutputRecording.End end = OutputRecording.readEnd(opened, recording, stop, service.recordShape());
         long cut = end == null ? recording.startPosition() : end.position();
         if (cut < stop) {
             LOG.warn("Member {}: output recording {} ends with {} bytes that are not a whole record; cut off",
@@ -507,7 +507,7 @@ public final class OutputRecorder implements AutoCloseable {
         }
         long end = awaitRecorded(client);
         OutputRecording.End last = OutputRecording.readEnd(opened, opened.describe(recordingId), end,
-                service.shortestEventBody());
+                service.recordShape());
         long recorded = last == null ? 0L : last.number();
         if (recorded != next - 1) {
             throw new IllegalStateException("the output recording ends with record " + recorded + ", and the "
@@ -714,7 +714,7 @@ public final class OutputRecorder implements AutoCloseable {
             long written = client.countersReader().getCounterValue(counterId);
             MemberArchive.Recording recording = opened.describe(recordingId);
             OutputRecording.End end = OutputRecording.readEnd(opened, recording, written,
-                    service.shortestEventBody());
+                    service.recordShape());
             MemberArchive.Recording log = opened.log();
             if (end == null || log == null) {
                 return;
@@ -724,7 +724,7 @@ public final class OutputRecorder implements AutoCloseable {
             MemberArchive.Snapshot pin = pin(opened.snapshots(), end.number(), log.startPosition());
             // T-0520: read from disk at each prune, as the end is: one message of the recording.
             long firstEntry = OutputRecording.firstEntryPosition(opened, recording, end.position(),
-                    service.shortestEventBody());
+                    service.recordShape());
             if (pin != null) {
                 purgeBefore(opened, log, pin, end.number(), firstEntry);
             }

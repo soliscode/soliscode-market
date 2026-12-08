@@ -1274,7 +1274,7 @@
     {
       "name": "market.rfq.restart.open-rfqs",
       "type": "java.lang.String",
-      "description": "ADR 048 (T-0306): what a restart does with an RFQ that was open. END (default): each ends, Text \"Venue restarted\", told to its requester and every dealer it invited through their sessions held offline. REBUILD (ADR 065, T-0310): each goes on, restored by the replay of the RFQ command log every start makes; its requester and dealers are known by their CompIDs, the disconnect rules are not applied, and a deadline that passed while the venue was down fires at once. No effect without persistence (Topology A), where REBUILD is refused at start-up.",
+      "description": "What a restart does with an RFQ that was open. In Topology A nothing of RFQ survives a restart (REBUILD refused). On RFQ's cluster (T-0614, ADR 066) it says what a gateway's restart does to its sessions: END (default) ends its requesters' RFQs (\"Requester disconnected\", told to the requester and every dealer invited) and withdraws its dealers' quotes; REBUILD clears its sessions without the disconnect rules and the RFQs go on, refused with more than one gateway. A restart of RFQ's cluster itself, or the loss of its leader, keeps every open RFQ.",
       "defaultValue": "END"
     },
     {
@@ -1808,6 +1808,73 @@
       "name": "market.drop-copy.aeron-dir",
       "type": "java.lang.String",
       "description": "T-0606: the drop-copy role's media driver, for its reader of the output. Default: the one its Artio engine uses (the embedded driver, market.artio.aeron-directory, or Aeron's default directory)."
+    },
+    {
+      "name": "market.rfq.cluster.mode",
+      "type": "java.lang.String",
+      "description": "T-0614 (ADR 066): RFQ's cluster. Where RFQ runs: NONE (the engine in memory, Topology A), LOCAL (a one-member RFQ cluster in the session process, the gateway its producer 1: the application's Topologies B and C), REMOTE (an orchestrated gateway, a producer of the rfq-member processes) or MEMBER (an orchestrated rfq-member process). Unset: LOCAL when market.persistence.enabled is true and market.persistence.event-log-path is set, else NONE."
+    },
+    {
+      "name": "market.rfq.cluster.hosts",
+      "type": "java.lang.String",
+      "description": "T-0614 (ADR 066): RFQ's cluster. The members' hosts, by member id, comma-separated (REMOTE, MEMBER; LOCAL is localhost). The orchestrator sets it.",
+      "defaultValue": "localhost"
+    },
+    {
+      "name": "market.rfq.cluster.base-port",
+      "type": "java.lang.Integer",
+      "description": "T-0614 (ADR 066): RFQ's cluster. The cluster's first port: member i uses + 10 i + 1 to 5. Unset in LOCAL: the first block of ten free UDP ports from 40400. The orchestrator sets it (aeronBasePort + 400)."
+    },
+    {
+      "name": "market.rfq.cluster.member-id",
+      "type": "java.lang.Integer",
+      "description": "T-0614 (ADR 066): RFQ's cluster. A member's id, its place among the members (MEMBER). The orchestrator sets it.",
+      "defaultValue": "0"
+    },
+    {
+      "name": "market.rfq.cluster.dir",
+      "type": "java.lang.String",
+      "description": "T-0614 (ADR 066): RFQ's cluster. A member's directory (MEMBER; LOCAL: <event-log-path>-rfq/cluster). The orchestrator sets it."
+    },
+    {
+      "name": "market.rfq.cluster.producer-id",
+      "type": "java.lang.Integer",
+      "description": "T-0614 (ADR 066): RFQ's cluster. A gateway's producer id on RFQ's cluster: its gateway's number (LOCAL: 1). Only gateway 1 sends instrument states and prints RFQ trades.",
+      "defaultValue": "1"
+    },
+    {
+      "name": "market.rfq.cluster.replay-endpoint",
+      "type": "java.lang.String",
+      "description": "T-0614 (ADR 066): RFQ's cluster. host:port where the members' archives replay RFQ's output to a gateway's copy (REMOTE; LOCAL: the block's + 9). The orchestrator sets it."
+    },
+    {
+      "name": "market.rfq.cluster.host",
+      "type": "java.lang.String",
+      "description": "T-0614 (ADR 066): RFQ's cluster. A gateway's address, for the cluster's answers and the archives'.",
+      "defaultValue": "localhost"
+    },
+    {
+      "name": "market.rfq.cluster.journal-path",
+      "type": "java.lang.String",
+      "description": "T-0614 (ADR 066): RFQ's cluster. The directory of a gateway's copy of RFQ's output and its poller's position (REMOTE; default <event-log-path>-rfq). The orchestrator sets it."
+    },
+    {
+      "name": "market.rfq.cluster.output-ring",
+      "type": "java.lang.Integer",
+      "description": "T-0614 (ADR 066): RFQ's cluster. How many output records each member keeps for replay, a power of two (32 KiB each).",
+      "defaultValue": "1024"
+    },
+    {
+      "name": "market.rfq.cluster.idle",
+      "type": "java.lang.String",
+      "description": "T-0614 (ADR 066): RFQ's cluster. A member's idle strategy, as market.cluster.idle.",
+      "defaultValue": "backoff"
+    },
+    {
+      "name": "market.rfq.cluster.leader-heartbeat-timeout-ms",
+      "type": "java.lang.Long",
+      "description": "T-0614 (ADR 066): RFQ's cluster. How long the members wait for the leader's heartbeat before they elect another.",
+      "defaultValue": "10000"
     }
   ]
 }

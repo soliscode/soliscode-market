@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.function.ToIntFunction;
 
 import org.agrona.DirectBuffer;
 import org.jspecify.annotations.Nullable;
@@ -320,6 +321,9 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
 
     /// T-0218: the venue clock; see [#setVenueClock].
     private volatile VenueClock venueClock = VenueClock.SYSTEM;
+    /// T-0614: a request's length when RFQ's cluster would not take it, else 0.
+    private volatile ToIntFunction<RfqCommand> rfqRequestTooLong = command -> 0;
+    private volatile int rfqRequestLimit;
 
     /// Builds the Artio market acceptor. Constructor preserves the
     /// MarketAcceptor surface where each parameter has an Artio
@@ -716,6 +720,16 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     /// @return the outbox
     public RfqCommandOutbox rfqSessionCommands() {
         return rfqSessionCommands;
+    }
+
+    /// T-0614 (ADR 066, section 3): the longest RFQ request RFQ's cluster takes: a request longer is refused
+    /// before it is sent. Without it (Topology A) every request is sent.
+    ///
+    /// @param tooLongArg a request's length if it is too long, else 0
+    /// @param limit the limit, for the refusal's text
+    public void setRfqRequestLimit(final ToIntFunction<RfqCommand> tooLongArg, final int limit) {
+        this.rfqRequestTooLong = tooLongArg;
+        this.rfqRequestLimit = limit;
     }
 
     /// T-0303: the RFQ logon gate shared with the RFQ response poller (Feature 011 Rule DC-3).
@@ -1859,6 +1873,15 @@ public final class ArtioMarketAcceptor implements VenueClockAware, SessionAcquir
     private boolean dispatchRfq(final @Nullable RfqCommand cmd,
             final Session session, final String msgTypeStr) {
         if (cmd == null) {
+            return false;
+        }
+        int tooLong = rfqRequestTooLong.applyAsInt(cmd);
+        if (tooLong > 0) {
+            // T-0614 (ADR 066, section 3): refused before the log, which takes no longer request.
+            LOG.warn("RFQ request refused: {} bytes, past the venue's limit (msgType={} sessionId={})", tooLong,
+                    msgTypeStr, cmd.sessionId());
+            rejects.sendBusinessMessageReject(session, msgTypeStr, "Request too large: " + tooLong
+                    + " bytes, the venue's limit is " + rfqRequestLimit);
             return false;
         }
         if (rfqSessionCommands.holdsKept() || !rfqTransport.send(cmd)) {

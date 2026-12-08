@@ -23,8 +23,16 @@ public interface EventReader<E> {
     E read(DirectBuffer buffer, int offset, int length);
 
     /// The shortest body an event record can have: what a reader of the record reads of it, and what
-    /// [OutputRecording#isRecord] checks.
+    /// the recording's record check checks.
     ///
     /// @return the length
     int shortestBody();
+
+    /// T-0614 (ADR 066, section 3): the service's largest record, header included: what a reader holds
+    /// and reassembles, and what the recording's record check checks.
+    ///
+    /// @return the length; matching's [ClusterProtocol#MAX_RECORD_LENGTH] by default
+    default int maxRecordLength() {
+        return ClusterProtocol.MAX_RECORD_LENGTH;
+    }
 }

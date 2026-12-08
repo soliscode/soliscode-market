@@ -62,6 +62,7 @@ public final class MutableRfqCommand implements RfqCommand {
     private int riskVerdict;
     private String riskText = "";
     private int blockedScopeKind;
+    private int riskLegs = RfqCommand.RISK_LEGS_BOTH;
     private int blockedScopeId;
     private @Nullable RfqRunSettings runSettings;
 
@@ -120,6 +121,7 @@ public final class MutableRfqCommand implements RfqCommand {
     @Override public int riskVerdict() { return riskVerdict; }
     @Override public String riskText() { return riskText; }
     @Override public int blockedScopeKind() { return blockedScopeKind; }
+    @Override public int riskLegs() { return riskLegs; }
     @Override public int blockedScopeId() { return blockedScopeId; }
     @Override public @Nullable RfqRunSettings runSettings() { return runSettings; }
 
@@ -386,6 +388,15 @@ public final class MutableRfqCommand implements RfqCommand {
         return this;
     }
 
+    /// T-0614 (ADR 066, section 5): the legs a risk answer answers.
+    ///
+    /// @param legs [RfqCommand#RISK_LEG_REQUESTER], [RfqCommand#RISK_LEG_DEALER] or both
+    /// @return this instance for chaining
+    public MutableRfqCommand riskLegs(final int legs) {
+        this.riskLegs = legs;
+        return this;
+    }
+
     /// ADR 065: sets a blocked dealer's scope.
     ///
     /// @param kind a `BLOCKED_SCOPE_` code of [RfqCommand]
@@ -404,6 +415,7 @@ public final class MutableRfqCommand implements RfqCommand {
 
     /// Resets all fields to defaults for reuse.
     public void reset() {
+        riskLegs = RfqCommand.RISK_LEGS_BOTH;
         lineCount = 0;
         commandType = 0;
         sessionId = 0;

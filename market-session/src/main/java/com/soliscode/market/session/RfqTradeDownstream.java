@@ -52,6 +52,14 @@ public final class RfqTradeDownstream implements RfqTradeListener {
         this.clock = clockArg;
     }
 
+    /// T-0614 (ADR 066, section 9): RFQ's end-of-day cut starts RFQ's share of the daily volumes again.
+    @Override
+    public void onJournaled(final RfqEvent event, final long position) {
+        if (event.eventType() == RfqEvent.EOD_CUT) {
+            positions.onRfqDayCut();
+        }
+    }
+
     @Override
     public void onTrade(final RfqTrade trade) {
         RfqEvent requester = trade.requesterLeg();

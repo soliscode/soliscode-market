@@ -42,7 +42,12 @@ public enum RfqCommandType {
     /// ADR 065 (T-0310): the requester's gateway answers the engine's risk check
     /// ([RfqEvent#RISK_CHECK]): [RfqCommand#checkId], [RfqCommand#riskVerdict], [RfqCommand#riskText]
     /// and, for a blocked dealer, [RfqCommand#blockedScopeKind] and [RfqCommand#blockedScopeId].
-    RISK_ANSWER(14);
+    RISK_ANSWER(14),
+    /// ADR 066 (T-0614): made only by the RFQ cluster's service, never sent by a client: a gateway (a producer
+    /// of RFQ's cluster) was given a new epoch, and its sessions are cleared. [RfqCommand#sessionId] carries
+    /// the producer (a session `s` is on producer `s >>> 16`), [RfqCommand#side] the mode:
+    /// [RfqCommand#SESSIONS_CLEARED_END] or [RfqCommand#SESSIONS_CLEARED_REBUILD].
+    SESSIONS_CLEARED(15);
 
     private final int wireValue;
 

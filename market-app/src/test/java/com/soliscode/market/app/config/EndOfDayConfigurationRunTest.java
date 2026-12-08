@@ -24,7 +24,6 @@ import com.soliscode.market.api.Transport;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig.Schedule;
 import com.soliscode.market.eod.EodController;
-import com.soliscode.market.rfq.RfqEngine;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.RfqCommandOutbox;
 
@@ -56,7 +55,8 @@ class EndOfDayConfigurationRunTest {
             beans.addBean("eodController", controller);
         }
         if (rfqEngine) {
-            beans.addBean("rfqEngine", mock(RfqEngine.class));
+            // T-0614: RFQ runs here where its venue outbox is made (its engine, or a gateway on RFQ's cluster).
+            beans.addBean("rfqVenueCommands", new RfqCommandOutbox(rfq));
         }
         ObjectProvider<RfqCommandOutbox> rfqTransport = mock(ObjectProvider.class);
         when(rfqTransport.getIfAvailable()).thenReturn(new RfqCommandOutbox(rfq));

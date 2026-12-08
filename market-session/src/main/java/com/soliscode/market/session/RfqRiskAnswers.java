@@ -6,6 +6,7 @@ package com.soliscode.market.session;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 import org.jspecify.annotations.Nullable;
@@ -46,6 +47,9 @@ public final class RfqRiskAnswers {
     private final RfqCommandOutbox outbox;
     private final RfqIds ids;
     private final ToIntFunction<String> sessionOfCompId;
+    /// T-0614 (ADR 066, section 5): whether a CompID's session is this gateway's; `null` in a venue of one
+    /// gateway, where every leg is this gateway's.
+    private @Nullable Predicate<String> ownCompId;
     private final Map<Long, Ask> waiting = new LinkedHashMap<>();
     private long answered;
 
@@ -61,6 +65,14 @@ public final class RfqRiskAnswers {
         this.outbox = outboxArg;
         this.ids = idsArg;
         this.sessionOfCompId = sessionOfCompIdArg;
+    }
+
+    /// T-0614 (ADR 066, section 5): this gateway answers the legs of its own participants only: those whose
+    /// sessions reference data assigns to it.
+    ///
+    /// @param ownCompIdArg whether a CompID's session is this gateway's; `null` for a single gateway
+    public void setOwnCompIds(final @Nullable Predicate<String> ownCompIdArg) {
+        this.ownCompId = ownCompIdArg;
     }
 
     /// The poller's outbox to the engine, which it offers again at each pass.
@@ -105,12 +117,15 @@ public final class RfqRiskAnswers {
     }
 
     private void answer(final Ask a) {
-        int requesterSession = sessionOf(a.requester());
-        int dealerSession = sessionOf(a.dealer());
-        int verdict = risk.check(a.instrumentId(), requesterSession, a.requesterFirm(), a.requesterAccount(),
-                a.side(), dealerSession, a.dealerFirm(), a.dealerAccount(), a.price(), a.quantity());
+        int legs = (owns(a.requester()) ? RfqCommand.RISK_LEG_REQUESTER : 0)
+                | (owns(a.dealer()) ? RfqCommand.RISK_LEG_DEALER : 0);
+        if (legs == 0) {
+            return; // T-0614: another gateway's participants: their gateways answer
+        }
+        int verdict = verdict(a, legs);
         MutableRfqCommand cmd = new MutableRfqCommand().commandType(RfqCommandType.RISK_ANSWER.wireValue())
-                .riskAnswer(a.checkId(), verdict, verdict == RfqCommand.RISK_PASS ? "" : risk.refusal());
+                .riskAnswer(a.checkId(), verdict, verdict == RfqCommand.RISK_PASS ? "" : risk.refusal())
+                .riskLegs(legs);
         if (verdict == RfqCommand.RISK_PASS) {
             risk.executing(a.checkId(), a.instrumentId(), a.requesterAccount(), a.side(), a.dealerAccount(),
                     a.price(), a.quantity());
@@ -122,6 +137,31 @@ public final class RfqRiskAnswers {
         if (!outbox.send(cmd)) {
             LOG.warn("RFQ risk check {} not answered: the RFQ engine is not wired", a.checkId());
         }
+    }
+
+    /// The verdict on the legs this gateway answers: both in the order of [RfqPreTradeRisk#check], or one.
+    private int verdict(final Ask a, final int legs) {
+        if (legs == RfqCommand.RISK_LEGS_BOTH) {
+            return risk.check(a.instrumentId(), sessionOf(a.requester()), a.requesterFirm(), a.requesterAccount(),
+                    a.side(), sessionOf(a.dealer()), a.dealerFirm(), a.dealerAccount(), a.price(), a.quantity());
+        }
+        if (legs == RfqCommand.RISK_LEG_REQUESTER) {
+            return risk.checkRequester(a.instrumentId(), sessionOf(a.requester()), a.requesterFirm(),
+                    a.requesterAccount(), a.side(), a.price(), a.quantity());
+        }
+        return risk.checkDealer(a.instrumentId(), sessionOf(a.dealer()), a.dealerFirm(), a.dealerAccount(), a.side(),
+                a.price(), a.quantity());
+    }
+
+    /// Whether a participant is this gateway's, by its CompID: every one in a venue of one gateway; else one
+    /// with no CompID known is not.
+    private boolean owns(final int participant) {
+        Predicate<String> own = ownCompId;
+        if (own == null) {
+            return true;
+        }
+        @Nullable String compId = ids.compIdOf(participant);
+        return compId != null && own.test(compId);
     }
 
     /// The live session of a participant, by its CompID; [RfqPreTradeRisk#NO_SESSION] when it has none.

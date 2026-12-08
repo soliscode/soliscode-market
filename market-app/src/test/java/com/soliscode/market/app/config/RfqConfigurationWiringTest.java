@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.springframework.core.env.StandardEnvironment;
 
 import com.soliscode.market.api.GroupableField;
 import com.soliscode.market.api.QuotePresentation;
@@ -94,11 +95,12 @@ class RfqConfigurationWiringTest {
 
     @Test
     void theStoresAreDurableOnlyWithPersistenceAndAnEventLogPath(@TempDir final Path dir) {
+        StandardEnvironment env = new StandardEnvironment();
         String path = dir.resolve("events").toString();
-        try (RfqStores off = configuration.rfqStores(new PersistenceProperties(false, 0, null, path, null), 64);
-             RfqStores blank = configuration.rfqStores(new PersistenceProperties(true, 0, null, " ", null), 64);
-             RfqStores none = configuration.rfqStores(new PersistenceProperties(true, 0, null, null, null), 64);
-             RfqStores on = configuration.rfqStores(new PersistenceProperties(true, 0, null, path, null), 64)) {
+        try (RfqStores off = configuration.rfqStores(new PersistenceProperties(false, 0, null, path, null), 64, env);
+             RfqStores blank = configuration.rfqStores(new PersistenceProperties(true, 0, null, " ", null), 64, env);
+             RfqStores none = configuration.rfqStores(new PersistenceProperties(true, 0, null, null, null), 64, env);
+             RfqStores on = configuration.rfqStores(new PersistenceProperties(true, 0, null, path, null), 64, env)) {
             assertThat(off.isDurable()).isFalse();
             assertThat(blank.isDurable()).isFalse();
             assertThat(none.isDurable()).isFalse();
@@ -265,7 +267,7 @@ class RfqConfigurationWiringTest {
         RfqCommandOutbox outbox = configuration.rfqVenueCommands(transport);
 
         SessionTradingStateCache.TransitionListener listener =
-                configuration.rfqInstrumentStateListener(cache, outbox);
+                configuration.rfqInstrumentStateListener(cache, outbox, new StandardEnvironment());
         verify(cache).addTransitionListener(listener);
         listener.onTransition(1, TradingState.CONTINUOUS, 0, 0L);
         listener.onTransition(2, TradingState.HALTED, 0, 0L);

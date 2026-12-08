@@ -80,6 +80,15 @@ final class RfqSelection {
     private int refusalSide;
     private int requesterFirm;
     private int requesterAccount;
+    /// ADR 066 (T-0614, section 5): the legs whose risk answer passed ([RfqCommand#RISK_LEG_REQUESTER],
+    /// [RfqCommand#RISK_LEG_DEALER] bits), the legs answered, and a dealer's refusal kept until the requester's
+    /// leg has passed (the requester's leg decides first).
+    private int legsPassed;
+    private int legsAnswered;
+    private int dealerVerdict;
+    private String dealerText = "";
+    private int dealerScopeKind;
+    private int dealerScopeId;
     private final ArrayDeque<Waiting> waiting = new ArrayDeque<>(4);
     /// AUTO_BEST: whether a search is under way, and per invited dealer's slot the quote it tried.
     private boolean searching;
@@ -140,8 +149,55 @@ final class RfqSelection {
         this.deferred = false;
     }
 
+    /// ADR 066: the legs already answered.
+    ///
+    /// @return the `RISK_LEG` bits
+    int legsAnswered() {
+        return legsAnswered;
+    }
+
+    /// ADR 066: the legs whose answer passed.
+    ///
+    /// @return the `RISK_LEG` bits
+    int legsPassed() {
+        return legsPassed;
+    }
+
+    /// ADR 066: legs answered, and those of them that passed.
+    ///
+    /// @param answered the legs answered now
+    /// @param passed those of them that passed
+    void answered(final int answered, final int passed) {
+        this.legsAnswered |= answered;
+        this.legsPassed |= passed;
+    }
+
+    /// ADR 066: the dealer's leg refused, kept until the requester's leg is answered.
+    ///
+    /// @param verdict the dealer's verdict
+    /// @param text its text
+    /// @param scopeKind the blocked scope's kind
+    /// @param scopeId the blocked scope's id
+    void dealerRefused(final int verdict, final String text, final int scopeKind, final int scopeId) {
+        this.dealerVerdict = verdict;
+        this.dealerText = text;
+        this.dealerScopeKind = scopeKind;
+        this.dealerScopeId = scopeId;
+    }
+
+    int dealerVerdict() { return dealerVerdict; }
+    String dealerText() { return dealerText; }
+    int dealerScopeKind() { return dealerScopeKind; }
+    int dealerScopeId() { return dealerScopeId; }
+
     /// The check ended: the trade is no longer held (the effects that waited stay, for the engine).
     void release() {
+        this.legsPassed = 0;
+        this.legsAnswered = 0;
+        this.dealerVerdict = 0;
+        this.dealerText = "";
+        this.dealerScopeKind = 0;
+        this.dealerScopeId = 0;
         this.kind = NONE;
         this.checkId = 0L;
         this.asked = false;
@@ -169,7 +225,10 @@ final class RfqSelection {
     ///
     /// @param effect the effect
     void await(final Waiting effect) {
-        waiting.addLast(effect);
+        RfqCommand command = effect.command();
+        waiting.addLast(command == null || command instanceof RfqCommandCopy ? effect
+            : new Waiting(effect.kind(), effect.timeMs(), RfqCommandCopy.of(command), effect.participant(),
+                effect.quoteId(), effect.flag(), effect.text()));
     }
 
     /// The next effect that waited, in log order, or `null`.
@@ -320,6 +379,114 @@ final class RfqSelection {
         return "kind=" + kind + " check=" + checkId + '/' + asked + '/' + deferred + '/' + beforeCut + " deadline="
             + deadlineMs + " quote=" + quoteId + " dealer=" + dealer + '/' + dealerAccount + " trade=" + price + 'x'
             + quantity + '/' + side + " refs=" + responseRef + '/' + dealerRef + '/' + refusalSide + " requester="
-            + requesterFirm + '/' + requesterAccount + " searching=" + searching + " waiting=" + effects;
+            + requesterFirm + '/' + requesterAccount + " searching=" + searching + " legs=" + legsAnswered + '/'
+            + legsPassed + " dealerRefusal=" + dealerVerdict + '/' + dealerText + '/' + dealerScopeKind + '/'
+            + dealerScopeId + " tried=" + Arrays.toString(Arrays.copyOf(tried, triedLength())) + " waiting="
+            + effects;
+    }
+
+    /// The tried slots up to the last one set.
+    private int triedLength() {
+        int n = tried.length;
+        while (n > 0 && tried[n - 1] == 0L) {
+            n--;
+        }
+        return n;
+    }
+
+    /// ADR 066 (T-0614, section 4): writes the selection for the engine's snapshot.
+    ///
+    /// @param out the snapshot
+    void write(final SnapshotOut out) {
+        out.putInt(kind);
+        out.putLong(checkId);
+        out.putBoolean(asked);
+        out.putBoolean(deferred);
+        out.putBoolean(beforeCut);
+        out.putLong(deadlineMs);
+        out.putLong(quoteId);
+        out.putInt(dealer);
+        out.putInt(dealerAccount);
+        out.putLong(price);
+        out.putLong(quantity);
+        out.putInt(side);
+        out.putLong(responseRef);
+        out.putLong(dealerRef);
+        out.putInt(refusalSide);
+        out.putInt(requesterFirm);
+        out.putInt(requesterAccount);
+        out.putInt(legsPassed);
+        out.putInt(legsAnswered);
+        out.putInt(dealerVerdict);
+        out.putString(dealerText);
+        out.putInt(dealerScopeKind);
+        out.putInt(dealerScopeId);
+        out.putBoolean(searching);
+        int n = triedLength();
+        out.putInt(n);
+        for (int i = 0; i < n; i++) {
+            out.putLong(tried[i]);
+        }
+        out.putInt(waiting.size());
+        for (final Waiting w : waiting) {
+            out.putInt(w.kind());
+            out.putLong(w.timeMs());
+            out.putInt(w.participant());
+            out.putLong(w.quoteId());
+            out.putBoolean(w.flag());
+            out.putString(w.text());
+            RfqCommand command = w.command();
+            out.putBoolean(command != null);
+            if (command != null) {
+                RfqCommandCopy.of(command).write(out);
+            }
+        }
+    }
+
+    /// ADR 066: reads what [#write] wrote, into a cleared selection.
+    ///
+    /// @param in the snapshot
+    void read(final SnapshotIn in) {
+        reset();
+        kind = in.getInt();
+        checkId = in.getLong();
+        asked = in.getBoolean();
+        deferred = in.getBoolean();
+        beforeCut = in.getBoolean();
+        deadlineMs = in.getLong();
+        quoteId = in.getLong();
+        dealer = in.getInt();
+        dealerAccount = in.getInt();
+        price = in.getLong();
+        quantity = in.getLong();
+        side = in.getInt();
+        responseRef = in.getLong();
+        dealerRef = in.getLong();
+        refusalSide = in.getInt();
+        requesterFirm = in.getInt();
+        requesterAccount = in.getInt();
+        legsPassed = in.getInt();
+        legsAnswered = in.getInt();
+        dealerVerdict = in.getInt();
+        dealerText = in.getString();
+        dealerScopeKind = in.getInt();
+        dealerScopeId = in.getInt();
+        searching = in.getBoolean();
+        Arrays.fill(tried, 0L);
+        int n = in.getInt();
+        for (int i = 0; i < n; i++) {
+            markTried(i, in.getLong());
+        }
+        int effects = in.getInt();
+        for (int i = 0; i < effects; i++) {
+            int effectKind = in.getInt();
+            long timeMs = in.getLong();
+            int participant = in.getInt();
+            long quote = in.getLong();
+            boolean flag = in.getBoolean();
+            String text = in.getString();
+            RfqCommand command = in.getBoolean() ? RfqCommandCopy.read(in) : null;
+            waiting.addLast(new Waiting(effectKind, timeMs, command, participant, quote, flag, text));
+        }
     }
 }

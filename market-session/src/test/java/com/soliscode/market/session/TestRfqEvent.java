@@ -41,6 +41,8 @@ final class TestRfqEvent implements RfqEvent {
     private int counterpartyFirmId;
     private int counterpartyAccountId;
     private long transactTimeMs;
+    private long recordNumber;
+    private long logIncarnation;
 
     /// An event of the type.
     static TestRfqEvent of(final int type) {
@@ -104,6 +106,11 @@ final class TestRfqEvent implements RfqEvent {
     TestRfqEvent ref(final long v) { this.requestRef = v; return this; }
     TestRfqEvent participant(final int v) { this.participantId = v; return this; }
     TestRfqEvent trade(final long v) { this.tradeId = v; return this; }
+    TestRfqEvent record(final long number, final long incarnation) {
+        this.recordNumber = number;
+        this.logIncarnation = incarnation;
+        return this;
+    }
     TestRfqEvent account(final int v) { this.accountId = v; return this; }
     TestRfqEvent group(final int index, final int size) { this.groupIndex = index; this.groupSize = size; return this; }
     TestRfqEvent counterparty(final int v) { this.counterpartyId = v; return this; }
@@ -139,6 +146,8 @@ final class TestRfqEvent implements RfqEvent {
     @Override public long requestRef() { return requestRef; }
     @Override public int participantId() { return participantId; }
     @Override public long tradeId() { return tradeId; }
+    @Override public long recordNumber() { return recordNumber; }
+    @Override public long logIncarnation() { return logIncarnation; }
     @Override public int accountId() { return accountId; }
     @Override public long transactTimeMs() { return transactTimeMs; }
     @Override public int groupIndex() { return groupIndex; }

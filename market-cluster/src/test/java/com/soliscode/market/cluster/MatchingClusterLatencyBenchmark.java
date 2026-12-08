@@ -406,11 +406,11 @@ class MatchingClusterLatencyBenchmark {
                         readers.add(OutputRecordingReader.openFollowing(archive, processes.replayChannel(),
                                 4400 + 2 * i, 4401 + 2 * i, null,
                                 (place, buffer, offset, length, entry) -> read[0]++, 20_000_000L, 4096,
-                                        MatchingEventReader.SHORTEST_BODY));
+                                        RecordShape.MATCHING));
                     }
                     for (int i = 0; i < PLAIN_READERS; i++) {
                         readers.add(OutputRecordingReader.open(archive, processes.replayChannel(), 4500 + i, null,
-                                (place, buffer, offset, length) -> read[0]++, MatchingEventReader.SHORTEST_BODY));
+                                (place, buffer, offset, length) -> read[0]++, RecordShape.MATCHING));
                     }
                     LOG.info("cluster: {} readers with blocks and {} without follow member {}'s recording{}",
                             BLOCK_READERS, PLAIN_READERS, follower, FOLLOW_ALONE ? "; the other follower is stopped"
@@ -467,7 +467,7 @@ class MatchingClusterLatencyBenchmark {
         private void scan(final AeronArchive archive, final String replayChannel) {
             long[] read = {0L};
             try (OutputRecordingReader reader = OutputRecordingReader.open(archive, replayChannel, 4400, null,
-                    (place, buffer, offset, length) -> read[0]++, MatchingEventReader.SHORTEST_BODY)) {
+                    (place, buffer, offset, length) -> read[0]++, RecordShape.MATCHING)) {
                 // Up to 2 s for the replay's first record, then until nothing more comes for 20 ms.
                 long idleUntil = System.nanoTime() + 2_000_000_000L;
                 while (!stopped && System.nanoTime() - idleUntil < 0) {

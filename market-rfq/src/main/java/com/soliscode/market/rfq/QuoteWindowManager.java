@@ -114,6 +114,20 @@ public class QuoteWindowManager {
         this.maxTimerSeconds = seconds;
     }
 
+    /// ADR 066 (T-0614): the window's maximum, seconds, for the engine's snapshot.
+    ///
+    /// @return the maximum
+    long maxTimerSeconds() {
+        return maxTimerSeconds;
+    }
+
+    /// ADR 066: the window's minimum, seconds, for the engine's snapshot.
+    ///
+    /// @return the minimum
+    long minTimerSeconds() {
+        return minTimerSeconds;
+    }
+
     /// Whether a quote closes the window early, for an RFQ holding no window type (the strategy decides).
     ///
     /// @param rfqId the RFQ

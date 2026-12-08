@@ -72,7 +72,7 @@ final class OfflineOutputRecording implements AutoCloseable {
     OutputRecording.End end() {
         MemberArchive.Recording recording = recording();
         OutputRecording.End end = OutputRecording.readEnd(member, recording, recording.stopPosition(),
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         if (end == null) {
             throw new IllegalStateException("the recording is empty");
         }

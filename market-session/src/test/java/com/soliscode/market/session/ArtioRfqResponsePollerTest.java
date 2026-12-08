@@ -797,4 +797,19 @@ class ArtioRfqResponsePollerTest {
     private static String fix(final Encoder enc) {
         return "|" + ArtioOutboundTestSupport.encode(enc).toString().replace('\u0001', '|');
     }
+
+    @Test
+    @DisplayName("T-0614: on rfq's cluster an execution's ExecID and trade id come from its output record's identity")
+    void onRfqsClusterTheIdsComeFromTheRecord() {
+        TestRfqEvent offCluster = TestRfqEvent.of(RfqEvent.TRADE_EXECUTED).trade(42L);
+        assertThat(ArtioRfqResponsePoller.execId(offCluster, 7L))
+                .isEqualTo(Long.toString(ArtioRfqResponsePoller.RFQ_EXEC_ID_STREAM | 7L));
+        assertThat(ArtioRfqResponsePoller.tradeId(offCluster)).isEqualTo("42");
+
+        TestRfqEvent onCluster = TestRfqEvent.of(RfqEvent.TRADE_EXECUTED).trade(42L).record(9L, 0xABCDEFL);
+        assertThat(ArtioRfqResponsePoller.execId(onCluster, 7L))
+                .isEqualTo(com.soliscode.market.api.VenueIds.execId(0xABCDEFL, 15, 9L));
+        assertThat(ArtioRfqResponsePoller.tradeId(onCluster))
+                .isEqualTo(com.soliscode.market.api.VenueIds.tradeId(0xABCDEFL, 42L));
+    }
 }

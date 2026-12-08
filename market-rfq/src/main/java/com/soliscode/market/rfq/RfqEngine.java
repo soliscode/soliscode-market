@@ -4,16 +4,12 @@
  */
 package com.soliscode.market.rfq;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
@@ -37,6 +33,7 @@ import com.soliscode.market.api.RfqRiskCheck;
 import com.soliscode.market.api.RfqRunSettings;
 import com.soliscode.market.api.RfqSessionState;
 import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.rfq.RfqEndedRecords.Ended;
 import com.soliscode.market.rfq.strategy.BestPriceAndSizeStrategy;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
 import com.soliscode.market.rfq.strategy.WeightedStrategy;
@@ -86,108 +83,102 @@ public class RfqEngine {
     private static final String LIMIT_EXCEEDED =
         "Concurrent RFQ limit exceeded for this requester+instrument combination";
 
-    /// T-0363: an RFQ (`quoteId` 0) or a quote that a participant's disconnect ended.
-    ///
-    /// @param rfqId the RFQ
-    /// @param quoteId the venue's id of the quote withdrawn, or 0 for the RFQ
-    /// @param instrumentId the instrument
-    /// @param dealer whether the participant was the RFQ's dealer rather than its requester
-    /// @param bid the quote's bid, or 0
-    /// @param offer the quote's offer, or 0
-    /// @param bidSize the size stated at the quote's bid, or 0 (T-0358: each side's own)
-    /// @param offerSize the size stated at its offer, or 0
-    /// @param text why it ended
-    private record Ended(long rfqId, long quoteId, int instrumentId, boolean dealer, long bid, long offer,
-                         long bidSize, long offerSize, String text) { }
-
-    private final RfqRegistry registry;
+    final RfqRegistry registry;
     /// T-0301: RFQs that ended during a walk, released after it.
-    private final List<RfqProcessor> terminalScratch;
+    final List<RfqProcessor> terminalScratch;
     /// T-0308: the RFQs a sweep for blocked dealers' quotes visits.
-    private final List<RfqProcessor> sweepScratch;
+    final List<RfqProcessor> sweepScratch;
     /// T-0301 (Feature 011 Rule RF-D-2): the limit on live RFQs per requester and instrument; 0 = none.
-    private int maxPerRequesterInstrument;
-    private final RfqProcessorPool processorPool;
-    private final RfqCommandConsumer commandConsumer;
-    private final RfqEventPublisher eventPublisher;
-    private final QuoteWindowManager windowManager;
+    int maxPerRequesterInstrument;
+    final RfqProcessorPool processorPool;
+    final RfqCommandConsumer commandConsumer;
+    final RfqEventPublisher eventPublisher;
+    final QuoteWindowManager windowManager;
     /// T-0361: the furthest ahead a quote's expiry timer is armed, in ms.
-    private long quoteTimerHorizonMs;
-    private final SelectionTimeoutMonitor selectionTimeoutMonitor;
-    private final NegotiationTimeoutMonitor negotiationTimeoutMonitor;
+    long quoteTimerHorizonMs;
+    final SelectionTimeoutMonitor selectionTimeoutMonitor;
+    final NegotiationTimeoutMonitor negotiationTimeoutMonitor;
     /// The venue's quote selector for the run; ADR 065: an RFQ keeps the one it opened under.
-    private QuoteSelector quoteSelector;
-    private final QuoteTypeEnforcer quoteTypeEnforcer;
-    private final RfqTradeReporter tradeReporter;
+    QuoteSelector quoteSelector;
+    /// ADR 066: the selector the engine was made with (a snapshot names it rather than its strategy), and the
+    /// run's `max-dealers` and best-execution quote slots for free processors (0 until set).
+    final QuoteSelector initialSelector;
+    int runMaxDealers;
+    int bestExecutionMaxQuotes;
+    final QuoteTypeEnforcer quoteTypeEnforcer;
+    final RfqTradeReporter tradeReporter;
     @SuppressWarnings({ "UnusedVariable", "unused" }) // HA lease holder, consumed indirectly via the publisher
-    private final @Nullable RfqLeaseHolder leaseHolder;
-    private final RfqTimerCommandPublisher timerCommandPublisher;
+    final @Nullable RfqLeaseHolder leaseHolder;
+    final RfqTimers timerCommandPublisher;
+    /// ADR 066 (T-0614): whether the engine runs as RFQ's clustered service: a start command applies only
+    /// the run's settings (it ends no RFQ, clears no session and arms no timer).
+    boolean clustered;
 
     /// The venue clock: read once per command, to stamp the time the command is logged with.
-    private final VenueClock clock;
+    final VenueClock clock;
     /// ADR 065 (section 4): the participants, numbered from their CompIDs, and their live sessions.
-    private final RfqParticipants participants = new RfqParticipants();
+    final RfqParticipants participants = new RfqParticipants();
     /// ADR 065: the clients' own ids seen.
-    private final RfqClientIds clientIds = new RfqClientIds();
+    final RfqClientIds clientIds = new RfqClientIds();
     /// ADR 065 (section 3): the facts of the request being opened, as its entry carries them.
-    private final EntryPolicy entryPolicy = new EntryPolicy(participants);
+    final EntryPolicy entryPolicy = new EntryPolicy(participants);
     /// T-0303: the dealers logged on, by participant number; only they are invited when
     /// [#trackDealerSessions]. Ordered, so that "every dealer" is in participant order.
-    private final Set<Integer> onlineDealers = new TreeSet<>();
+    final Set<Integer> onlineDealers = new TreeSet<>();
     /// T-0305: every dealer a logon has reported, logged on or not.
-    private final Set<Integer> reportedDealers = new HashSet<>();
-    private int[] onlineDealerIds = new int[0];
-    private boolean onlineDealerIdsStale;
-    private boolean trackDealerSessions;
+    final Set<Integer> reportedDealers = new HashSet<>();
+    int[] onlineDealerIds = new int[0];
+    boolean onlineDealerIdsStale;
+    boolean trackDealerSessions;
     /// ADR 065 (section 6): the RFQs whose risk check is asked and not yet answered, by check id; the checks
     /// asked by the command being applied; the day's cut, held for the selections under way at it.
-    private final Long2ObjectHashMap<RfqProcessor> pendingChecks = new Long2ObjectHashMap<>();
-    private int checksInCommand;
-    private final RfqDayCut dayCut = new RfqDayCut();
+    final Long2ObjectHashMap<RfqProcessor> pendingChecks = new Long2ObjectHashMap<>();
+    int checksInCommand;
+    final RfqDayCut dayCut = new RfqDayCut();
     /// ADR 065 (section 3): the run's limit on live RFQs (`market.rfq.max-concurrent-rfqs`).
-    private int maxLiveRfqs = Integer.MAX_VALUE;
+    int maxLiveRfqs = Integer.MAX_VALUE;
     /// T-0303 (Feature 011 Rule RF-TS): instruments out of continuous trading.
-    private final Set<Integer> closedInstruments = new HashSet<>();
-    private final IntPredicate dealerOnline = this::isDealerOnline;
+    final Set<Integer> closedInstruments = new HashSet<>();
+    final IntPredicate dealerOnline = this::isDealerOnline;
     /// T-0355 (RQ-21): how lists are decided and timed.
-    private RfqListSettings listSettings = RfqListSettings.DEFAULTS;
+    RfqListSettings listSettings = RfqListSettings.DEFAULTS;
     /// T-0355, ADR 065: the one view of a request (or a list's line) with the ids the engine gave it.
-    private final RequestView requestView = new RequestView();
-    private @Nullable RfqProcessor[] listProcessors = new RfqProcessor[16];
-    private int[] listReasons = new int[16];
-    private String[] listTexts = new String[16];
-    private long[] listLineIds = new long[16];
-    private int[] listDealers = new int[64];
+    final RfqRequestView requestView;
+    @Nullable RfqProcessor[] listProcessors = new RfqProcessor[16];
+    int[] listReasons = new int[16];
+    String[] listTexts = new String[16];
+    long[] listLineIds = new long[16];
+    final RfqListInvitations listInvitations = new RfqListInvitations();
 
     /// T-0363: what a participant's disconnects ended, by its participant number.
-    private final Map<Integer, ArrayDeque<Ended>> endedByParticipant = new HashMap<>();
+    final RfqEndedRecords ended;
     /// Rule DC-3: the withdrawals on disconnect that wait for a pending check.
-    private final DealerWithdrawals withdrawals;
+    final DealerWithdrawals withdrawals;
     /// ADR 048: cleared by [#stop]: the loop ends between commands, never in the middle of one.
-    private volatile boolean running = true;
+    volatile boolean running = true;
     /// ADR 048: the RFQ command log, and the number of the last command taken.
-    private RfqCommandLog commandLog = RfqCommandLog.NONE;
-    private long lastSeqNo;
+    RfqCommandLog commandLog = RfqCommandLog.NONE;
+    long lastSeqNo;
     /// T-0309: the quote-selection strategy's name and when this run started, in every record. ADR 065: the
     /// run's start is the logged time of its start command.
-    private String selectionStrategyName = "";
-    private long venueStartTimeMs;
+    String selectionStrategyName = "";
+    long venueStartTimeMs;
     /// ADR 065 (section 4): the counters the engine gives ids from; the highest RFQ id given is
     /// [#nextRfqId].
-    private long nextRfqId;
-    private long nextQuoteId;
-    private long nextResponseRef;
+    long nextRfqId;
+    long nextQuoteId;
+    long nextResponseRef;
     /// T-0363: how many of the latest RFQs are remembered.
-    private long rememberedRfqs = Long.MAX_VALUE;
+    long rememberedRfqs = Long.MAX_VALUE;
     /// ADR 065: the run's risk answer timeout (section 6), and dealer-limit action.
-    private long riskAnswerTimeoutMs = DEFAULT_RISK_ANSWER_TIMEOUT_MS;
-    private boolean withdrawOnDealerLimit;
+    long riskAnswerTimeoutMs = DEFAULT_RISK_ANSWER_TIMEOUT_MS;
+    boolean withdrawOnDealerLimit;
 
     // Configuration for the run (ADR 065: the start command's)
-    private boolean allowDealerQuoteUpdate;
-    private boolean allowNegotiation;
-    private int quantityMatchingPolicy;  // 0=EXACT, 1=DEALER_QUANTITY, 2=MINIMUM
-    private int executionMode;           // 0=EXPLICIT, 1=AUTO_BEST
+    boolean allowDealerQuoteUpdate;
+    boolean allowNegotiation;
+    int quantityMatchingPolicy;  // 0=EXACT, 1=DEALER_QUANTITY, 2=MINIMUM
+    int executionMode;           // 0=EXPLICIT, 1=AUTO_BEST
 
     /// Constructs the engine on the system clock. All dependencies are injected by `market-app`; the run's
     /// settings then come from the start command ([#start]).
@@ -198,7 +189,8 @@ public class RfqEngine {
     /// @param selectionStrategy quote selection/ranking strategy, until a start command names one
     /// @param tradeReporterArg trade fill reporter
     /// @param leaseHolderArg HA lease holder for primary/standby
-    /// @param timerCommandPublisherArg synthetic timer command publisher
+    /// @param timerCommandPublisherArg the engine's timers: Topology A's timer thread's publisher, or a
+    ///     cluster's [KeyedRfqTimers]
     /// @param quoteTypeEnforcerArg QuoteType validation policy
     /// @param maxConcurrentRfqs registry capacity
     /// @param allowDealerQuoteUpdateArg allow quote replacement
@@ -215,7 +207,7 @@ public class RfqEngine {
             final QuoteSelectionStrategy selectionStrategy,
             final RfqTradeReporter tradeReporterArg,
             final @Nullable RfqLeaseHolder leaseHolderArg,
-            final RfqTimerCommandPublisher timerCommandPublisherArg,
+            final RfqTimers timerCommandPublisherArg,
             final QuoteTypeEnforcer quoteTypeEnforcerArg,
             final int maxConcurrentRfqs,
             final boolean allowDealerQuoteUpdateArg,
@@ -257,7 +249,7 @@ public class RfqEngine {
             final QuoteSelectionStrategy selectionStrategy,
             final RfqTradeReporter tradeReporterArg,
             final @Nullable RfqLeaseHolder leaseHolderArg,
-            final RfqTimerCommandPublisher timerCommandPublisherArg,
+            final RfqTimers timerCommandPublisherArg,
             final QuoteTypeEnforcer quoteTypeEnforcerArg,
             final int maxConcurrentRfqs,
             final boolean allowDealerQuoteUpdateArg,
@@ -273,6 +265,8 @@ public class RfqEngine {
         this.commandConsumer = commandConsumerArg;
         this.eventPublisher = eventPublisherArg;
         this.withdrawals = new DealerWithdrawals(eventPublisherArg::publishWithdrawalsDone);
+        this.requestView = new RfqRequestView(eventPublisherArg);
+        this.ended = new RfqEndedRecords(eventPublisherArg);
         // T-0305: nothing but an ExecutionReport is published to a dealer that is away (#298).
         eventPublisherArg.setAwayDealer(p -> trackDealerSessions && reportedDealers.contains(p)
                 && !onlineDealers.contains(p));
@@ -297,6 +291,7 @@ public class RfqEngine {
         this.selectionTimeoutMonitor = new SelectionTimeoutMonitor(selectionTimeoutSeconds);
         this.negotiationTimeoutMonitor = new NegotiationTimeoutMonitor(negotiationTimeoutSeconds);
         this.quoteSelector = new QuoteSelector(selectionStrategy);
+        this.initialSelector = quoteSelector;
     }
 
     /// ADR 065: an event's participant is its target, the engine naming each target by participant number.
@@ -325,6 +320,26 @@ public class RfqEngine {
         apply(command);
     }
 
+    /// ADR 066 (T-0614, section 1): applies a command the RFQ cluster numbered and timed: its command number is
+    /// the engine's `seqNo` and its log time, in milliseconds, its `timeMs`. The engine neither numbers nor logs
+    /// it. The command may be a flyweight valid only during the call: the engine keeps no reference to it.
+    ///
+    /// @param seqNo the command's number in the cluster's log
+    /// @param timeMs the entry's log time, epoch ms
+    /// @param command the command
+    public void applyLogged(final long seqNo, final long timeMs, final RfqCommand command) {
+        lastSeqNo = seqNo;
+        eventPublisher.beginCommand(seqNo, timeMs);
+        apply(command);
+    }
+
+    /// ADR 066 (T-0614): the engine runs as RFQ's clustered service; set at wiring, before any command.
+    ///
+    /// @param clusteredArg `true` on a cluster
+    public void setClustered(final boolean clusteredArg) {
+        this.clustered = clusteredArg;
+    }
+
     /// ADR 048: stops the loop of [#run] after the command being applied, so that no command is half
     /// logged or half journaled.
     public void stop() {
@@ -338,6 +353,7 @@ public class RfqEngine {
     /// @param selectionStrategy the quote-selection strategy's name
     void configureBestExecution(final int maxQuotes, final String selectionStrategy) {
         this.selectionStrategyName = selectionStrategy;
+        this.bestExecutionMaxQuotes = maxQuotes;
         processorPool.forEach(p -> {
             if (p.state() == null) {
                 p.configureBestExecution(maxQuotes, selectionStrategy, venueStartTimeMs);
@@ -413,6 +429,9 @@ public class RfqEngine {
             applyRunSettings(settings);
         }
         venueStartTimeMs = eventPublisher.commandTimeMs();
+        if (clustered) {
+            return; // ADR 066 (section 5): a gateway's start; its sessions are cleared at its epoch
+        }
         participants.clearSessions();
         clientIds.clearSessions();
         onlineDealers.clear();
@@ -448,7 +467,7 @@ public class RfqEngine {
 
     /// ADR 065 (section 6): an RFQ with a pending check ended at a start (END): the check ends, journaled
     /// (`RISK_RESOLVED`, ended) when it was asked, and the day's cut stops waiting for it.
-    private void endPendingCheck(final RfqProcessor processor) {
+    void endPendingCheck(final RfqProcessor processor) {
         RfqSelection selection = processor.selection();
         if (!selection.pending()) {
             return;
@@ -478,7 +497,7 @@ public class RfqEngine {
             for (final Quote q : processor.quoteCollector().collectAllActiveQuotes()) {
                 long validUntil = ((QuoteEntry) q).validUntilTime();
                 if (validUntil > 0) {
-                    timerCommandPublisher.scheduleQuoteExpiry(rfqId, q.quoteId(),
+                    timerCommandPublisher.scheduleQuoteExpiry(rfqId, q.quoteId(), q.dealerSessionId(),
                         Math.min(validUntil, now + quoteTimerHorizonMs));
                 }
             }
@@ -541,6 +560,7 @@ public class RfqEngine {
         this.maxLiveRfqs = maxConcurrentRfqs > 0 ? maxConcurrentRfqs : Integer.MAX_VALUE;
         processorPool.ensureCapacity(maxConcurrentRfqs, maxDealers);
         if (maxDealers > 0) {
+            this.runMaxDealers = maxDealers;
             processorPool.forEach(p -> p.dealerLimit(maxDealers));
         }
     }
@@ -560,14 +580,8 @@ public class RfqEngine {
     }
 
     /// T-0363, ADR 048: keeps what ended for the participant's QuoteStatusRequests, and journals it.
-    private void remember(final int participantId, final Ended e) {
-        ArrayDeque<Ended> ended = endedOf(participantId);
-        if (ended == null) {
-            return;
-        }
-        ended.addLast(e);
-        eventPublisher.publishEndedRecord(participantId, e.rfqId(), e.quoteId(), e.instrumentId(), e.dealer(),
-            e.bid(), e.offer(), e.bidSize(), e.offerSize(), e.text());
+    void remember(final int participantId, final Ended e) {
+        ended.remember(participantId, e, nextRfqId - rememberedRfqs);
     }
 
     /// Dispatches a single command to the appropriate handler.
@@ -588,8 +602,16 @@ public class RfqEngine {
             case 11 -> closedInstruments.remove(command.instrumentId());
             case 12 -> onStart(command);
             // T-0307 (ADR 049): the end of a business date, for settlement; no RFQ changes.
+            default -> applyLater(command, type);
+        }
+    }
+
+    /// The command types added after the first ones.
+    private void applyLater(final RfqCommand command, final int type) {
+        switch (type) {
             case 13 -> onEodCut(command.quantity());
             case 14 -> onRiskAnswer(command);
+            case 15 -> RfqSessionsClearing.apply(this, command.sessionId(), command.side());
             default -> LOG.warn("Unknown RFQ command type: {}", type);
         }
     }
@@ -609,7 +631,7 @@ public class RfqEngine {
 
     // Identity, not equality: processors are pooled and reused.
     @SuppressWarnings("ReferenceEquality")
-    private boolean isRegistered(final RfqProcessor processor) {
+    boolean isRegistered(final RfqProcessor processor) {
         return registry.get(processor.rfqId()) == processor;
     }
 
@@ -874,7 +896,7 @@ public class RfqEngine {
             }
         }
         if (!inviteNow) {
-            inviteByDealer(lines);
+            listInvitations.inviteByDealer(listProcessors, lines, eventPublisher);
         }
         for (int i = 0; i < lines; i++) {
             RfqProcessor processor = listProcessors[i];
@@ -954,65 +976,6 @@ public class RfqEngine {
         }
     }
 
-    /// T-0355: under `invitation: WHOLE_LIST`, each dealer's invitations to the lines that opened, one group
-    /// a dealer, the dealers in the order first met, each group in line order.
-    private void inviteByDealer(final int lines) {
-        int dealers = 0;
-        for (int i = 0; i < lines; i++) {
-            RfqProcessor processor = listProcessors[i];
-            if (processor == null) {
-                continue;
-            }
-            for (int d = 0; d < processor.invitedCount(); d++) {
-                int dealer = processor.invitedDealer(d);
-                if (indexOf(listDealers, dealers, dealer) < 0) {
-                    if (dealers == listDealers.length) {
-                        listDealers = Arrays.copyOf(listDealers, dealers * 2);
-                    }
-                    listDealers[dealers++] = dealer;
-                }
-            }
-        }
-        for (int k = 0; k < dealers; k++) {
-            int dealer = listDealers[k];
-            int size = 0;
-            for (int i = 0; i < lines; i++) {
-                if (indexOfInvited(listProcessors[i], dealer) >= 0) {
-                    size++;
-                }
-            }
-            int index = 0;
-            for (int i = 0; i < lines; i++) {
-                RfqProcessor processor = listProcessors[i];
-                int slot = indexOfInvited(processor, dealer);
-                if (processor != null && slot >= 0) {
-                    processor.publishInvitation(slot, index++, size, eventPublisher);
-                }
-            }
-        }
-    }
-
-    private static int indexOf(final int[] values, final int count, final int value) {
-        for (int k = 0; k < count; k++) {
-            if (values[k] == value) {
-                return k;
-            }
-        }
-        return -1;
-    }
-
-    private static int indexOfInvited(final @Nullable RfqProcessor processor, final int dealer) {
-        if (processor == null) {
-            return -1;
-        }
-        for (int d = 0; d < processor.invitedCount(); d++) {
-            if (processor.invitedDealer(d) == dealer) {
-                return d;
-            }
-        }
-        return -1;
-    }
-
     private void ensureListScratch(final int lines) {
         if (listProcessors.length < lines) {
             int size = Math.max(lines, listProcessors.length * 2);
@@ -1032,73 +995,6 @@ public class RfqEngine {
             }
         });
         return found[0];
-    }
-
-    /// T-0355, ADR 065: a single request, or one line of an RFQ list, seen as a single request's
-    /// QuoteRequest under the RFQ id the engine gave it; reused for every request ([#wrap]). A line without
-    /// ExpireTime closes as if it had one `market.rfq.list.quote-window-seconds` from the request (the
-    /// command's logged time), where that is set. The requester is the engine's participant, which the
-    /// processor is given; the view names no participant of its own.
-    private final class RequestView implements RfqCommand {
-        private @Nullable RfqCommand request;
-        private int line;
-        private long rfqId;
-        private long expireTimeMs;
-
-        void wrap(final RfqCommand requestArg, final int lineArg, final long rfqIdArg, final int windowSeconds) {
-            this.request = requestArg;
-            this.line = lineArg;
-            this.rfqId = rfqIdArg;
-            if (lineArg < 0) {
-                this.expireTimeMs = requestArg.expireTimeMs();
-            } else {
-                long sent = requestArg.lineExpireTimeMs(lineArg);
-                this.expireTimeMs = sent != 0 || windowSeconds <= 0 ? sent : now() + windowSeconds * 1000L;
-            }
-        }
-
-        private RfqCommand request() {
-            RfqCommand wrapped = request;
-            if (wrapped == null) {
-                throw new IllegalStateException("No request wrapped");
-            }
-            return wrapped;
-        }
-
-        private boolean single() {
-            return line < 0;
-        }
-
-        @Override public int commandType() { return 1; }
-        @Override public int sessionId() { return request().sessionId(); }
-        @Override public int side() { return single() ? request().side() : request().lineSide(line); }
-        @Override public int timerType() { return 0; }
-        @Override public int quoteType() {
-            return single() ? request().quoteType() : request().lineQuoteType(line);
-        }
-        @Override public long rfqId() { return rfqId; }
-        @Override public long quoteId() { return 0L; }
-        @Override public int instrumentId() {
-            return single() ? request().instrumentId() : request().lineInstrumentId(line);
-        }
-        @Override public long bidPrice() { return 0L; }
-        @Override public long askPrice() { return 0L; }
-        @Override public long bidQuantity() { return 0L; }
-        @Override public long askQuantity() { return 0L; }
-        @Override public long quantity() {
-            return single() ? request().quantity() : request().lineQuantity(line);
-        }
-        @Override public long expireTimeMs() { return expireTimeMs; }
-        @Override public int firmId() { return request().firmId(); }
-        @Override public int accountId() {
-            return single() ? request().accountId() : request().lineAccountId(line);
-        }
-        @Override public int namedDealerCount() {
-            return single() ? request().namedDealerCount() : request().lineNamedDealerCount(line);
-        }
-        @Override public int namedDealer(final int index) {
-            return single() ? request().namedDealer(index) : request().lineNamedDealer(line, index);
-        }
     }
 
     // --- Quotes ---------------------------------------------------------------------------------------
@@ -1146,7 +1042,7 @@ public class RfqEngine {
         boolean accepted = processor.onQuote(command, dealer, quoteId, windowManager, eventPublisher,
             processor.held().allowsQuoteUpdate(), quantityMatchingPolicy);
         if (accepted && validUntil > 0) {
-            armQuoteExpiry(processor.rfqId(), quoteId, validUntil);
+            armQuoteExpiry(processor.rfqId(), quoteId, dealer, validUntil);
         }
     }
 
@@ -1168,9 +1064,9 @@ public class RfqEngine {
 
     /// T-0361: arms a quote's expiry timer at its ValidUntilTime, or the horizon from the logged time if that
     /// comes first; armed again when it fires before the ValidUntilTime. Nothing is armed during a replay.
-    private void armQuoteExpiry(final long rfqId, final long quoteId, final long validUntil) {
+    private void armQuoteExpiry(final long rfqId, final long quoteId, final int dealer, final long validUntil) {
         if (!eventPublisher.replaying()) {
-            timerCommandPublisher.scheduleQuoteExpiry(rfqId, quoteId,
+            timerCommandPublisher.scheduleQuoteExpiry(rfqId, quoteId, dealer,
                 Math.min(validUntil, now() + quoteTimerHorizonMs));
         }
     }
@@ -1188,8 +1084,9 @@ public class RfqEngine {
     /// the logged time, else (the timer was armed at the horizon) the timer is armed again.
     private void onQuoteExpiryTimer(final RfqProcessor processor, final long rfqId, final long quoteId) {
         long validUntil = processor.liveQuoteValidUntil(quoteId);
-        if (validUntil > now()) {
-            armQuoteExpiry(rfqId, quoteId, validUntil);
+        QuoteEntry quote = processor.quoteCollector().getByQuoteId(quoteId);
+        if (validUntil > now() && quote != null) {
+            armQuoteExpiry(rfqId, quoteId, quote.dealerSessionId(), validUntil);
             return;
         }
         processor.onQuoteExpired(quoteId, eventPublisher);
@@ -1479,10 +1376,7 @@ public class RfqEngine {
                 }
             }
         });
-        ArrayDeque<Ended> ended = endedByParticipant.get(participant);
-        if (ended != null && ended.isEmpty()) {
-            endedByParticipant.remove(participant);
-        }
+        ended.dropIfEmpty(participant);
         if (withdraw) {
             withdrawals.disconnected(participant, waiting[0]);
         }
@@ -1490,8 +1384,20 @@ public class RfqEngine {
         clientIds.forgetSession(session);
     }
 
+    /// ADR 066 (section 5): a session cleared, without the disconnect rules: its handle, its clients' ids of
+    /// this logon and, for a dealer, its place among the dealers online.
+    ///
+    /// @param session the session
+    void clearSession(final int session) {
+        int participant = participants.logoff(session);
+        if (participant != 0 && participants.factsOf(participant).deals()) {
+            onlineDealerIdsStale |= onlineDealers.remove(participant);
+        }
+        clientIds.forgetSession(session);
+    }
+
     /// T-0303 (Rule DC-1): the requester disconnected: its RFQ ends, kept under the participant (T-0363).
-    private void requesterDown(final RfqProcessor processor, final int participant) {
+    void requesterDown(final RfqProcessor processor, final int participant) {
         if (processor.isTerminal()) {
             return;
         }
@@ -1502,7 +1408,7 @@ public class RfqEngine {
 
     /// T-0303 (Rule DC-2): the dealer disconnected with `rfq-cancel-on-disconnect` on: its live quote is
     /// withdrawn, kept under the participant (T-0363).
-    private void dealerDown(final RfqProcessor processor, final int participant) {
+    void dealerDown(final RfqProcessor processor, final int participant) {
         QuoteEntry live = processor.isInvited(participant) && !processor.isTerminal()
             ? processor.quoteCollector().liveQuoteOf(participant) : null;
         if (live != null) {
@@ -1511,17 +1417,6 @@ public class RfqEngine {
                 DEALER_DISCONNECTED));
         }
         processor.onDealerDown(participant, eventPublisher);
-    }
-
-    /// T-0363: what the participant's disconnects ended and the venue still remembers, created when absent;
-    /// `null` for an unknown participant (0).
-    private @Nullable ArrayDeque<Ended> endedOf(final int participantId) {
-        if (participantId == 0) {
-            return null;
-        }
-        ArrayDeque<Ended> ended = endedByParticipant.computeIfAbsent(participantId, k -> new ArrayDeque<>());
-        ended.removeIf(e -> e.rfqId() <= nextRfqId - rememberedRfqs);
-        return ended;
     }
 
     /// T-0363: sets how many of the latest RFQs are remembered (ADR 044); tests set it before the first
@@ -1614,46 +1509,15 @@ public class RfqEngine {
                 reports[0] += processor.reportStatus(participant, participant, quoteNamed, ref, eventPublisher);
             }
         });
-        reports[0] += reportEnded(command, participant, rfqNamed, quoteNamed, ref);
+        reports[0] += ended.report(command, participant, rfqNamed, quoteNamed, ref, nextRfqId - rememberedRfqs);
         if (reports[0] == 0) {
             eventPublisher.publishStatusReport(participant, 0, 0, instrument, RfqEventPublisher.QS_QUOTE_NOT_FOUND, 0,
                 0, 0, ref);
         }
     }
 
-    /// T-0363: the reports (QuoteStatus 6) of the participant's RFQs and quotes a disconnect ended.
-    private int reportEnded(final RfqCommand command, final int participant, final long rfq, final long quote,
-                            final long ref) {
-        ArrayDeque<Ended> ended = endedByParticipant.containsKey(participant) ? endedOf(participant) : null;
-        if (ended == null) {
-            return 0;
-        }
-        int instrument = command.instrumentId();
-        int reports = 0;
-        for (final Ended e : ended) {
-            if ((instrument == 0 || e.instrumentId() == instrument)
-                    && (rfq == 0 || e.rfqId() == rfq || isLineOf(command, e.rfqId()))
-                    && (quote == 0 || e.quoteId() == quote)) {
-                eventPublisher.publishStatusReport(participant, e.rfqId(), e.quoteId(), e.instrumentId(),
-                    RfqEventPublisher.QS_REMOVED_FROM_MARKET, e.bid(), e.offer(), e.bidSize(), e.offerSize(), 0L,
-                    e.text(), ref, 0, 0L, 0);
-                reports++;
-            }
-        }
-        return reports;
-    }
-
-    private static boolean isLineOf(final RfqCommand command, final long rfqId) {
-        for (int i = 0; i < command.lineCount(); i++) {
-            if (command.lineRfqId(i) == rfqId) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /// Runs `action` on every live RFQ, in RFQ id order, then releases those it ended.
-    private void forEachLive(final Consumer<RfqProcessor> action) {
+    void forEachLive(final Consumer<RfqProcessor> action) {
         terminalScratch.clear();
         registry.forEach(processor -> {
             if (!processor.isTerminal()) {
@@ -1761,15 +1625,58 @@ public class RfqEngine {
 
     /// The gateway's answer, in log order; one for a check not pending (answered, timed out, ended) is passed
     /// over.
+    /// ADR 066 (section 5): each leg is answered by its own gateway ([RfqCommand#riskLegs]); the requester's leg
+    /// decides first: its refusal is the trade's whatever the dealer answered, and a dealer's refusal is acted
+    /// on only once the requester's leg has passed. A second answer for a leg already answered is passed over.
     private void onRiskAnswer(final RfqCommand command) {
         RfqProcessor processor = pendingChecks.get(command.checkId());
         if (processor == null) {
             return;
         }
+        RfqSelection selection = processor.selection();
+        int legs = command.riskLegs() & RfqCommand.RISK_LEGS_BOTH;
+        int fresh = (legs == 0 ? RfqCommand.RISK_LEGS_BOTH : legs) & ~selection.legsAnswered();
+        if (fresh != 0 && legAnswered(processor, command, fresh)) {
+            afterLegs(processor);
+        }
+    }
+
+    /// ADR 066: records the answer for its `fresh` legs; a requester's refusal resolves the check at once.
+    ///
+    /// @return `false` when the check was resolved
+    private boolean legAnswered(final RfqProcessor processor, final RfqCommand command, final int fresh) {
+        RfqSelection selection = processor.selection();
         int verdict = command.riskVerdict();
-        String text = command.riskText();
-        resolve(processor, verdict, text.isEmpty() ? defaultRefusal(verdict) : text, command.blockedScopeKind(),
-            command.blockedScopeId());
+        if (verdict == RfqCommand.RISK_PASS) {
+            selection.answered(fresh, fresh);
+            return true;
+        }
+        String text = command.riskText().isEmpty() ? defaultRefusal(verdict) : command.riskText();
+        boolean dealerVerdict = verdict == RfqCommand.RISK_DEALER_BLOCKED || verdict == RfqCommand.RISK_DEALER_LIMIT;
+        if (fresh == RfqCommand.RISK_LEG_REQUESTER || (fresh == RfqCommand.RISK_LEGS_BOTH && !dealerVerdict)) {
+            int requesterVerdict = verdict == RfqCommand.RISK_REQUESTER_BLOCKED ? verdict
+                : RfqCommand.RISK_REQUESTER_LIMIT;
+            resolve(processor, requesterVerdict, text, RfqCommand.BLOCKED_SCOPE_NONE, 0); // the trade's refusal
+            return false;
+        }
+        selection.answered(fresh, fresh & RfqCommand.RISK_LEG_REQUESTER);
+        selection.dealerRefused(verdict == RfqCommand.RISK_DEALER_BLOCKED ? verdict : RfqCommand.RISK_DEALER_LIMIT,
+            text, command.blockedScopeKind(), command.blockedScopeId());
+        return true;
+    }
+
+    /// ADR 066: once the requester's leg has passed, a dealer's refusal is acted on, or both legs passed trade.
+    private void afterLegs(final RfqProcessor processor) {
+        RfqSelection selection = processor.selection();
+        if ((selection.legsPassed() & RfqCommand.RISK_LEG_REQUESTER) == 0) {
+            return; // the requester's leg decides first
+        }
+        if (selection.dealerVerdict() != RfqCommand.RISK_PASS) {
+            resolve(processor, selection.dealerVerdict(), selection.dealerText(), selection.dealerScopeKind(),
+                selection.dealerScopeId());
+        } else if (selection.legsPassed() == RfqCommand.RISK_LEGS_BOTH) {
+            resolve(processor, RfqCommand.RISK_PASS, "", RfqCommand.BLOCKED_SCOPE_NONE, 0);
+        }
     }
 
     private static String defaultRefusal(final int verdict) {
@@ -1794,18 +1701,21 @@ public class RfqEngine {
     /// dealer its quotes inside the blocked scope are withdrawn on every RFQ (Rule RK-5); then the effects that
     /// waited are applied, each at its own logged time; then, if the RFQ can still trade, AUTO_BEST goes on;
     /// and a day's cut waiting for the selection is told when it has ended.
-    private void resolve(final RfqProcessor processor, final int verdict, final String text, final int scopeKind,
+    void resolve(final RfqProcessor processor, final int verdict, final String text, final int scopeKind,
                          final int scopeId) {
         RfqSelection selection = processor.selection();
         long checkId = selection.checkId();
         int heldDealer = selection.dealer();
+        boolean asked = selection.asked(); // ADR 066: a check deferred behind a cut may be refused unasked
         pendingChecks.remove(checkId);
         if (verdict == RfqCommand.RISK_PASS) {
             processor.executeHeld(eventPublisher, reporter(), checkId);
-            eventPublisher.publishRiskResolved(checkId, processor.rfqId(), RfqEvent.RISK_TRADED);
         } else {
             processor.refuseHeld(verdict, text, eventPublisher);
-            eventPublisher.publishRiskResolved(checkId, processor.rfqId(), RfqEvent.RISK_REFUSED);
+        }
+        if (asked) {
+            eventPublisher.publishRiskResolved(checkId, processor.rfqId(),
+                verdict == RfqCommand.RISK_PASS ? RfqEvent.RISK_TRADED : RfqEvent.RISK_REFUSED);
         }
         selection.release();
         if (verdict == RfqCommand.RISK_DEALER_BLOCKED) {
@@ -1968,17 +1878,39 @@ public class RfqEngine {
         registry.forEach(action);
     }
 
-    /// ADR 065 (T-0310): what a replay rebuilds that no other accessor shows, for the tests' replay check: the
-    /// counters, the participants, the clients' ids, the dealers online and reported, the closed instruments,
-    /// the ended records, the pending checks and the day's cut.
+    // --- ADR 066 (T-0614, section 4): the snapshot ------------------------------------------------------
+
+    /// The engine's whole state, serialised ([RfqSnapshots]): bounded by its capacities, every collection in a
+    /// fixed order, so two members write the same bytes.
+    ///
+    /// @return the snapshot
+    public byte[] snapshot() {
+        return RfqSnapshots.write(this);
+    }
+
+    /// Restores a [#snapshot] into this engine, freshly built and before any command; nothing is journaled,
+    /// printed or armed.
+    ///
+    /// @param state the snapshot
+    /// @throws IllegalStateException for a snapshot of another RFQ snapshot or schema version
+    public void restore(final byte[] state) {
+        RfqSnapshots.read(this, state);
+    }
+
+    /// The state digest: SHA-256 of [#canonicalState].
     ///
     /// @return the digest
-    String stateDigest() {
-        return "ids=" + nextRfqId + '/' + nextQuoteId + '/' + nextResponseRef + " start=" + venueStartTimeMs
-            + "\n" + participants + "\n" + clientIds + "\nonline=" + onlineDealers + " reported="
-            + new TreeSet<>(reportedDealers) + " closed=" + new TreeSet<>(closedInstruments) + "\nended="
-            + new TreeMap<>(endedByParticipant) + " withdrawing=" + withdrawals + "\nchecks="
-            + new TreeSet<>(pendingChecks.keySet()) + " cut=" + dayCut;
+    public byte[] stateDigest() {
+        return RfqSnapshots.digest(canonicalState());
+    }
+
+    /// ADR 065, ADR 066: the engine's state as text, every field the snapshot holds (the counters, the run's
+    /// settings, the participants and sessions, the clients' ids, the dealers, the instruments closed, the
+    /// ended records, the withdrawals, the day's cut, the timers and each open RFQ in RFQ id order).
+    ///
+    /// @return the canonical state
+    public String canonicalState() {
+        return RfqSnapshots.canonicalState(this);
     }
 
     /// T-0309 (RQ-9): every RFQ that opened passes here when it ends; its best-execution record is completed
@@ -1990,6 +1922,10 @@ public class RfqEngine {
             eventPublisher.publishBestExecution(processor.bestExecution());
         }
         registry.remove(rfqId);
+        dayCut.forget(processor);
+        if (!eventPublisher.replaying()) {
+            timerCommandPublisher.rfqEnded(rfqId); // ADR 066: a cluster's timers of the RFQ are cancelled
+        }
         windowManager.onRfqClosed(rfqId); // T-0271
         processor.reset();
         processorPool.release(processor);

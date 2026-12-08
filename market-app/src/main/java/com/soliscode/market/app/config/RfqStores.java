@@ -4,6 +4,7 @@
  */
 package com.soliscode.market.app.config;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.agrona.ExpandableArrayBuffer;
@@ -59,6 +60,27 @@ final class RfqStores implements AutoCloseable {
         return new RfqStores(new ChronicleRfqEventJournal(root.resolve("events")),
                 new ChronicleRfqCommandLog(root.resolve("commands")),
                 SessionJournalPosition.open(root.resolve("session-position")));
+    }
+
+    /// T-0614 (ADR 066, sections 5 and 7): a gateway's stores on RFQ's cluster: its copy of RFQ's output (the
+    /// journal) and its poller's reported position, under `root`; no command log, the cluster's log being RFQ's.
+    /// A command log found there, of a venue before RFQ's cluster, refuses the start: its directories are of
+    /// another format, and are moved away, never misread.
+    ///
+    /// @param root the directory (`<event-log-path>-rfq` in Topologies B and C)
+    /// @return the stores
+    /// @throws IllegalStateException if the directory holds a command log
+    static RfqStores gatewayCopy(final String root) {
+        Path dir = Path.of(root);
+        Path commands = dir.resolve("commands");
+        if (Files.exists(commands)) {
+            throw new IllegalStateException("RFQ runs on a cluster of its own (ADR 066): the RFQ command log "
+                    + commands.toAbsolutePath() + " is of an earlier release; move " + dir.toAbsolutePath()
+                    + " away before starting");
+        }
+        LOG.info("RFQ's output copied to the journal under {}", dir.toAbsolutePath());
+        return new RfqStores(new ChronicleRfqEventJournal(dir.resolve("events")), RfqCommandLog.NONE,
+                SessionJournalPosition.open(dir.resolve("session-position")));
     }
 
     /// Topology A's: an in-memory journal, nothing kept.

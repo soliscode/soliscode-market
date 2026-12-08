@@ -70,7 +70,8 @@ class DeploymentManifestFilesTest {
     @ParameterizedTest(name = "{0} validates")
     @ValueSource(strings = {"topology-b.yaml", "topology-c.yaml", "topology-c-aggregation.yaml",
         "topology-c-market-data-layer.yaml", "topology-c-two-shards.yaml", "topology-d.yaml",
-        "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml", "topology-c-drop-copy.yaml"})
+        "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml", "topology-c-drop-copy.yaml",
+        "topology-c-rfq.yaml"})
     void eachSystemTestManifestValidates(final String file) throws IOException {
         ManifestValidator.ValidationResult result = validator.validate(load(file));
 
@@ -84,7 +85,8 @@ class DeploymentManifestFilesTest {
             assertThat(files.map(path -> path.getFileName().toString()).toList()).containsExactlyInAnyOrder(
                 "topology-b.yaml", "topology-c.yaml", "topology-c-aggregation.yaml",
                 "topology-c-market-data-layer.yaml", "topology-c-two-shards.yaml", "topology-d.yaml",
-                "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml", "topology-c-drop-copy.yaml");
+                "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml", "topology-c-drop-copy.yaml",
+                "topology-c-rfq.yaml");
         }
     }
 

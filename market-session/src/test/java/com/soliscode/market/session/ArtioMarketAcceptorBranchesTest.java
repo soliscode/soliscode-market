@@ -186,6 +186,24 @@ class ArtioMarketAcceptorBranchesTest {
     }
 
     @Test
+    @DisplayName("T-0614: an RFQ request longer than RFQ's cluster takes is refused before it is sent")
+    void anRfqRequestTooLongIsRefusedBeforeItIsSent() {
+        ArtioMarketAcceptor acceptor = acceptor(MassCancelTotalAffectedSemantics.DISPATCHED, null, null);
+        Session s = session(TARGET, 13L, SessionState.ACTIVE);
+        acceptor.onSessionStart(s);
+        when(translator.translateQuoteCancel(any(), anyInt(), anyInt(), anyInt(), any(), any()))
+                .thenAnswer(inv -> new MutableRfqCommand().commandType(3).sessionId(1));
+        org.mockito.Mockito.doReturn(true).when(rfq).send(any());
+        acceptor.setRfqRequestLimit(command -> 70_000, 65_536);
+
+        deliver(acceptor, s, "35=Z|117=Q1|", 'Z');
+
+        assertThat(lastBusinessReject().text().toString())
+                .isEqualTo("Request too large: 70000 bytes, the venue's limit is 65536");
+        verify(rfq, never()).send(org.mockito.ArgumentMatchers.argThat(c -> c.commandType() == 3));
+    }
+
+    @Test
     @DisplayName("ADR 065: while a session command is kept, a client's RFQ command is refused venue busy, not sent "
             + "ahead of it")
     void aClientCommandWaitsBehindAKeptSessionCommand() {

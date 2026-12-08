@@ -43,6 +43,7 @@ import com.soliscode.market.session.LogBlocks;
 import com.soliscode.market.session.MutableOrderContext;
 import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.PositionFillHandler;
 import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.RestingOrderCounts;
 import com.soliscode.market.session.WaitingReports;
@@ -281,6 +282,28 @@ class GatewayStateInstallerTest {
         assertThat(firms.exposureOf(FIRM)).isZero();
         assertThat(positions.size()).isZero();
         assertThat(volumes.checkLimits(1, 3, 55L, 0L, 55L, 0L)).isTrue();
+    }
+
+    @Test
+    @DisplayName("T-0614: a read-back keeps RFQ's share of a position the replica holds as well")
+    void aReadBackKeepsRfqsShareOfAPosition() {
+        when(clock.millis()).thenReturn(NOW);
+        PositionStore positions = new PositionStore();
+        DailyVolumeStore volumes = new DailyVolumeStore();
+        PositionFillHandler fills = new PositionFillHandler(positions, volumes, new OrderContextStore());
+        fills.onRfqPosition(1, 3, 0, 7L);
+        fills.onRfqPosition(1, 3, 1, 2L);
+        GatewayStateInstaller installer = installer(expiries, tradingSessions);
+        installer.ownShare(null, positions, volumes);
+        installer.rfqShare(fills);
+        State state = new State(new Heading(true, false, 0L, 0L, PLACES), 77L, List.of(), List.of(),
+                List.of(new ReadBackProtocol.OwnPosition(1, 3, 40L, 15L)), List.of());
+
+        installer.reset();
+        installer.install(state, FENCES);
+
+        assertThat(positions.getOrCreate(1, 3).longQty()).as("the replica's and RFQ's").isEqualTo(47L);
+        assertThat(positions.getOrCreate(1, 3).shortQty()).isEqualTo(17L);
     }
 
     @Test

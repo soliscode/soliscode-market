@@ -22,4 +22,12 @@ public interface CommandWriter<C> {
     /// @param offset where the command's body starts
     /// @return the body's length
     int write(C command, UnsafeBuffer buffer, int offset);
+
+    /// T-0614 (ADR 066, section 3): the service's largest request, header included: the size of the
+    /// client's slots.
+    ///
+    /// @return the length; matching's [ClusterProtocol#MAX_MESSAGE_LENGTH] by default
+    default int maxRequestLength() {
+        return ClusterProtocol.MAX_MESSAGE_LENGTH;
+    }
 }

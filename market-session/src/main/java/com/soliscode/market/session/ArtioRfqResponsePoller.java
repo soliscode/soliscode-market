@@ -23,6 +23,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.LongConsumer;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 import org.jspecify.annotations.Nullable;
@@ -39,6 +40,7 @@ import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventReader;
 import com.soliscode.market.api.TradingDates;
 import com.soliscode.market.api.VenueClock;
+import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.session.artiogen.builder.ExecutionReportEncoder;
 import com.soliscode.market.session.artiogen.builder.InstrumentEncoder;
 import com.soliscode.market.session.artiogen.builder.PartiesEncoder;
@@ -92,6 +94,8 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
     /// ADR 048: the RFQ journal's stream in the derived-ExecID space (ADR 045).
     static final long RFQ_EXEC_ID_STREAM = (1L << 62) | (0x3FFFL << 48);
+    /// T-0614 (ADR 066): RFQ's shard number on its cluster, in its records' identity.
+    static final int RFQ_SHARD = 15;
 
     /// T-0313: PartyRole (452) values naming an RFQ's other side.
     static final int PARTY_ROLE_ORDER_ORIGINATION_FIRM = 13;
@@ -157,6 +161,14 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
     /// T-0307 (ADR 049): told of RFQ trades for the downstream consumers.
     private final List<RfqTradeListener> tradeListeners = new CopyOnWriteArrayList<>();
+    /// T-0614 (ADR 066, section 5): whether a CompID's session is this gateway's; every one in a venue of one
+    /// gateway.
+    private Predicate<String> ownCompId = compId -> true;
+    /// T-0614 (ADR 066, section 5): the journal is a copy of RFQ's output still being written: a group the catch-up
+    /// ends part way through is completed by the live reading, not cut short.
+    private boolean liveCopy;
+    /// T-0614 (ADR 066, section 9): the trades before the poller's start, counted at its start; `null` for none.
+    private @Nullable RfqTotalsRebuild totalsRebuild;
     /// T-0309: audit's feed of best-execution records, where the RFQ journal is not durable.
     private final List<Consumer<RfqBestExecution>> bestExecutionListeners = new CopyOnWriteArrayList<>();
     /// T-0307: a trade's first leg (the requester's), waiting for its second; the reported position
@@ -238,7 +250,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
             }
             advanceReported();
         }
-        if (!heldGroup.isEmpty()) {
+        if (!heldGroup.isEmpty() && !liveCopy) {
             // T-0355: the engine stopped part way through writing a group; the rest will never come.
             cutShort(true);
             advanceReported();
@@ -262,12 +274,59 @@ public final class ArtioRfqResponsePoller implements Runnable {
     public long takeInContext(final RfqEventReader fromStart) {
         long read = 0L;
         RfqEvent event;
+        RfqRiskAnswers risk = riskAnswers;
+        RfqTotalsRebuild totals = totalsRebuild;
         while ((event = fromStart.poll()) != null) {
             rfqIds.onJournaled(event);
+            if (totals != null) {
+                totals.onJournaled(event, fromStart.position());
+            }
+            if (risk != null) {
+                // T-0614 (ADR 066, section 9): every check the journal holds unresolved, wherever it is
+                // against the reported position, is answered at the catch-up's end.
+                risk.read(event, false);
+            }
             read++;
+        }
+        rfqIds.clearRefused();
+        if (totals != null) {
+            LOG.info("RFQ start-up: {} trade leg(s) before the reported position counted in positions and volumes",
+                    totals.finish());
         }
         LOG.info("RFQ start-up: {} journal record(s) read for the participants and the clients' ids", read);
         return read;
+    }
+
+    /// T-0614 (ADR 066, section 5): this gateway delivers to its own participants only (the sessions reference
+    /// data assigns to it); every event is still taken in by the ids, the risk answers and the downstream
+    /// counters before this filter.
+    ///
+    /// @param ownCompIdArg whether a CompID's session is this gateway's; `null` for a single gateway, every session's
+    public void setOwnCompIds(final @Nullable Predicate<String> ownCompIdArg) {
+        this.ownCompId = ownCompIdArg != null ? ownCompIdArg : compId -> true;
+    }
+
+    /// T-0614 (ADR 066, section 9): the positions and daily volumes of the trades before the poller's start, counted
+    /// by [#takeInContext]; set before it.
+    ///
+    /// @param rebuild the rebuild
+    public void setTotalsRebuild(final RfqTotalsRebuild rebuild) {
+        this.totalsRebuild = rebuild;
+    }
+
+    /// T-0614 (ADR 066, section 5): the journal is a copy of RFQ's output, written as the copy reads it: a group the
+    /// start-up's catch-up ends part way through is held for the live reading to complete.
+    ///
+    /// @param liveCopyArg whether the journal is a live copy
+    public void setLiveCopy(final boolean liveCopyArg) {
+        this.liveCopy = liveCopyArg;
+    }
+
+    /// T-0614: whether an event is this gateway's to deliver: one with no participant known (a record) is
+    /// handled as before.
+    private boolean delivers(final RfqEvent event) {
+        String compId = compIdOf(event);
+        return compId == null || ownCompId.test(compId);
     }
 
     /// ADR 065: the engine's journal-only records, never sent.
@@ -328,7 +387,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
             LOG.warn("Error telling the downstream consumers of RFQ event type={} rfqId={} at start-up", type,
                     event.rfqId(), e);
         }
-        if (grouped(event, true) || isRecord(type) || type == RfqEvent.WITHDRAWALS_DONE
+        if (!delivers(event) || grouped(event, true) || isRecord(type) || type == RfqEvent.WITHDRAWALS_DONE
                 || type == RfqEvent.STATUS_REPORT) {
             return false;
         }
@@ -736,7 +795,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
             }
         }
         try {
-            if (!grouped(event, false)) {
+            if (delivers(event) && !grouped(event, false)) {
                 routeEvent(event);
             }
         } catch (final RuntimeException e) {
@@ -950,9 +1009,25 @@ public final class ArtioRfqResponsePoller implements Runnable {
 
     /// ADR 048: the ExecID of the report of the event being handled: the decimal of
     /// `(1 << 62) | (0x3FFF << 48) | position`, the RFQ journal's stream in the derived-ExecID space
-    /// (ADR 045).
-    private String execId() {
-        return Long.toString(RFQ_EXEC_ID_STREAM | position);
+    /// (ADR 045). T-0614 (ADR 066, section 1): on RFQ's cluster, the identity of the output record the event was
+    /// copied from, as a matching shard's (`VenueIds.execId(incarnation, 15, record number)`).
+    ///
+    /// @param event the event
+    /// @param position its journal position
+    /// @return the ExecID
+    static String execId(final RfqEvent event, final long position) {
+        return event.logIncarnation() != 0L ? VenueIds.execId(event.logIncarnation(), RFQ_SHARD, event.recordNumber())
+                : Long.toString(RFQ_EXEC_ID_STREAM | position);
+    }
+
+    /// ADR 048: a trade's id on both legs (SecondaryExecID), the decimal of its trade number; T-0614: on RFQ's
+    /// cluster, with its log incarnation (`VenueIds.tradeId`), as a matching shard's trade id.
+    ///
+    /// @param event a leg
+    /// @return the trade id
+    static String tradeId(final RfqEvent event) {
+        return event.logIncarnation() != 0L ? VenueIds.tradeId(event.logIncarnation(), event.tradeId())
+                : Long.toString(event.tradeId());
     }
 
     private void send(final Encoder enc, final Session fixSession) {
@@ -1199,7 +1274,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
         String rfqName = RfqIds.venueRfqId(event.rfqId());
         enc.orderID(rfqName + "-1");
         // ADR 048: from the event's journal position, the same in every run.
-        enc.execID(execId());
+        enc.execID(execId(event, position));
         RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
         String parked = parkedRefusedEcho;
         parkedRefusedEcho = null;
@@ -1257,9 +1332,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
         enc.orderID(rfqName + (requester ? "-1" : "-2"));
         // ADR 048: the ExecID from the event's journal position; the trade's id on both legs, in
         // SecondaryExecID (527): FIX 4.4's ExecutionReport has no TradeReportID.
-        enc.execID(execId());
+        enc.execID(execId(event, position));
         if (event.tradeId() != 0) {
-            enc.secondaryExecID(Long.toString(event.tradeId()));
+            enc.secondaryExecID(tradeId(event));
         }
         if (requester) {
             requesterFillIds(enc, event, rfq);

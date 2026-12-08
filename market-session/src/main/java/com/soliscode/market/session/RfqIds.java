@@ -535,6 +535,13 @@ public final class RfqIds {
         return compId + '\u0001' + id;
     }
 
+    /// T-0614 (ADR 066, section 9): forgets the refused command's client id, at the end of the poller's
+    /// start-up scan of the whole journal, so that a refusal read again at the catch-up finds only the context
+    /// record that precedes it there.
+    public void clearRefused() {
+        refused = null;
+    }
+
     /// ADR 065: the client id of the refused command whose context record came last, of the kind asked,
     /// for the refusal that follows it (a repeated QuoteReqID or QuoteRespID, a reused QuoteID).
     ///

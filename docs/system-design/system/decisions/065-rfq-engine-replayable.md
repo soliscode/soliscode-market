@@ -11,6 +11,8 @@ and is listed under "The choices".
 Amends [ADR 048](048-rfq-command-log-and-event-journal.md) (sections 1, 4, 5 and 8) and
 [ADR 049](049-rfq-trades-downstream.md) (the risk check at a trade).
 
+> **Changed by [ADR 066](066-rfq-on-a-cluster.md)** (T-0614, ADR 054 step 7b; built 2026-12-08): on a cluster the log is the cluster's, the command number and log time the shard's (`applyLogged`), timers the cluster's (keyed, a fresh correlation id per arming), the start command applies the run's settings only, a gateway's new epoch is a `SESSIONS_CLEARED` step, risk is answered per leg, and the snapshot is the engine's state (`RfqSnapshots`), checked by a round trip after every engine test.
+
 ## Context
 
 ADR 048 gave RFQ a command log, numbered by the engine, and an event journal. Its section 8 lists what a replay still

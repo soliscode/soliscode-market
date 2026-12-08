@@ -377,6 +377,17 @@ public final class ClusterProtocol {
         };
     }
 
+    /// T-0614 (ADR 066, section 3): the ingress channel's term length for a service whose longest request
+    /// is `maxRequestLength`: the shortest power of two, at least 64 KiB, whose eighth (Aeron's longest
+    /// message) holds the request behind the cluster's session header.
+    ///
+    /// @param maxRequestLength the longest request, header included
+    /// @return the term length
+    public static int ingressTermLength(final int maxRequestLength) {
+        int needed = 8 * (maxRequestLength + io.aeron.cluster.client.AeronCluster.SESSION_HEADER_LENGTH);
+        return Math.max(64 * 1024, Integer.highestOneBit(needed - 1) << 1);
+    }
+
     /// T-0520: whether an ingress message of a shared kind ([#isShared]), of at least a header, has a
     /// length that its kind can have. Only lengths are looked at, never a field's value, except the
     /// length that a session entry or an [#ADD_OUTPUT_DESTINATION] states. T-0616: a kind that is not

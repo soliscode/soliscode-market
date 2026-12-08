@@ -69,7 +69,7 @@ public final class RfqEventCodec {
             if (record == null) {
                 throw new IllegalArgumentException("a best-execution event without its record: RFQ " + event.rfqId());
             }
-            return encodeBestExecution(record, buffer, offset);
+            return encodeBestExecution(record, event.recordNumber(), event.logIncarnation(), buffer, offset);
         }
         buffer.putByte(offset, (byte) MARKER);
         buffer.putByte(offset + 1, (byte) RfqEventEncoder.SCHEMA_VERSION);
@@ -106,7 +106,9 @@ public final class RfqEventCodec {
                 .counterpartyFirmId(event.counterpartyFirmId())
                 .counterpartyAccountId(event.counterpartyAccountId())
                 .clientIdKind((short) event.clientIdKind())
-                .counterpartySide((byte) event.counterpartySide());
+                .counterpartySide((byte) event.counterpartySide())
+                .recordNumber(event.recordNumber())
+                .logIncarnation(event.logIncarnation());
         String text = event.text();
         if (text.length() * 3 > MAX_TEXT_BYTES) {
             text = text.substring(0, MAX_TEXT_BYTES / 3);
@@ -115,10 +117,28 @@ public final class RfqEventCodec {
         return PREFIX_LENGTH + encoder.encodedLength();
     }
 
+    /// ADR 066 (T-0614): encodes an event as the copy of the output record `(logIncarnation, recordNumber)`: the
+    /// gateway's copier writes each record's event so, and [RfqEvent#recordNumber] and
+    /// [RfqEvent#logIncarnation] read them back.
+    ///
+    /// @param event the event
+    /// @param recordNumber the output record's number
+    /// @param logIncarnation the output record's log incarnation
+    /// @param buffer where to write, with room for [#MAX_LENGTH]
+    /// @param offset the offset to write at
+    /// @return the encoded length
+    public int encode(final RfqEvent event, final long recordNumber, final long logIncarnation,
+            final MutableDirectBuffer buffer, final int offset) {
+        int length = encode(event, buffer, offset);
+        stampRecord(buffer, offset, recordNumber, logIncarnation);
+        return length;
+    }
+
     /// T-0309: the ordinary part (type 15, the record's RFQ, instrument and end time, everything else
-    /// 0, an empty text), then the record's body. Allocates nothing.
-    private int encodeBestExecution(final RfqBestExecutionView record, final MutableDirectBuffer buffer,
-            final int offset) {
+    /// 0, an empty text), then the record's body. Allocates nothing. T-0614: with the output record the event
+    /// is a copy of (both 0 for none), as every other event keeps it, so that a gateway's copy resumes after it.
+    private int encodeBestExecution(final RfqBestExecutionView record, final long recordNumber,
+            final long logIncarnation, final MutableDirectBuffer buffer, final int offset) {
         buffer.putByte(offset, (byte) MARKER);
         buffer.putByte(offset + 1, (byte) RfqEventEncoder.SCHEMA_VERSION);
         encoder.wrap(buffer, offset + PREFIX_LENGTH)
@@ -154,7 +174,9 @@ public final class RfqEventCodec {
                 .counterpartyFirmId(0)
                 .counterpartyAccountId(0)
                 .clientIdKind((short) 0)
-                .counterpartySide((byte) 0);
+                .counterpartySide((byte) 0)
+                .recordNumber(recordNumber)
+                .logIncarnation(logIncarnation);
         encoder.putText(buffer, 0, 0);
         int body = encoder.limit();
         return body - offset + bestExecution.encode(record, buffer, body);
@@ -179,8 +201,11 @@ public final class RfqEventCodec {
         }
         decoder.wrap(buffer, offset + PREFIX_LENGTH, RfqEventDecoder.BLOCK_LENGTH, version);
         if (decoder.eventType() == RfqEvent.BEST_EXECUTION) {
+            long recordNumber = decoder.recordNumber();
+            long logIncarnation = decoder.logIncarnation();
             decoder.skipText();
-            return new RfqBestExecutionEvent(bestExecution.decode(buffer, decoder.limit(), version), version);
+            return new RfqBestExecutionEvent(bestExecution.decode(buffer, decoder.limit(), version), version,
+                    recordNumber, logIncarnation);
         }
         return decodeJournaled(version);
     }
@@ -198,7 +223,22 @@ public final class RfqEventCodec {
                 decoder.groupSize(), decoder.counterpartyId(), decoder.counterPrice(), decoder.checkId(),
                 decoder.commandSeqNo(), decoder.venueId(), decoder.clientIdKind(), decoder.firmId(),
                 decoder.counterpartySide(), decoder.counterpartyPrice(), decoder.counterpartyQuantity(),
-                decoder.counterpartyFirmId(), decoder.counterpartyAccountId());
+                decoder.counterpartyFirmId(), decoder.counterpartyAccountId(), decoder.recordNumber(),
+                decoder.logIncarnation());
+    }
+
+    /// ADR 066 (T-0614): stamps an encoded entry (written by [#encode]) in place with the output record it is
+    /// a copy of: the gateway's copier writes each record's event with its record number and log
+    /// incarnation, as [RfqEvent#recordNumber] and [RfqEvent#logIncarnation] read them back.
+    ///
+    /// @param buffer the entry's buffer
+    /// @param offset the entry's offset (its marker)
+    /// @param recordNumber the output record's number
+    /// @param logIncarnation the output record's log incarnation
+    public static void stampRecord(final MutableDirectBuffer buffer, final int offset, final long recordNumber,
+            final long logIncarnation) {
+        RfqEventEncoder stamp = new RfqEventEncoder().wrap(buffer, offset + PREFIX_LENGTH);
+        stamp.recordNumber(recordNumber).logIncarnation(logIncarnation);
     }
 
     /// An event read back from the RFQ event journal.
@@ -239,6 +279,8 @@ public final class RfqEventCodec {
     /// @param counterpartyQuantity a risk check's dealer quantity (ADR 065), 0 when none
     /// @param counterpartyFirmId a risk check's dealer firm (ADR 065), 0 when none
     /// @param counterpartyAccountId a risk check's dealer account (ADR 065), 0 when none
+    /// @param recordNumber the output record the entry was copied from on a cluster (ADR 066), 0 elsewhere
+    /// @param logIncarnation that record's log incarnation (ADR 066), 0 elsewhere
     public record Journaled(int eventType, int targetSessionId, int status, long rfqId, long quoteId,
                             int instrumentId, int side, long price, long quantity, long offerPrice, long bidSize,
                             long offerSize, long expireTimeMs, int quoteType, long requestRef, int participantId,
@@ -246,8 +288,64 @@ public final class RfqEventCodec {
                             int groupIndex, int groupSize, int counterpartyId, long counterPrice, long checkId,
                             long commandSeqNo, long venueId, int clientIdKind, int firmId, int counterpartySide,
                             long counterpartyPrice, long counterpartyQuantity, int counterpartyFirmId,
-                            int counterpartyAccountId)
+                            int counterpartyAccountId, long recordNumber, long logIncarnation)
             implements RfqEvent {
+
+        /// An event from no cluster's record (before ADR 066).
+        ///
+        /// @param eventTypeArg the event type
+        /// @param targetSessionIdArg the target
+        /// @param statusArg the FIX code
+        /// @param rfqIdArg the RFQ
+        /// @param quoteIdArg the quote
+        /// @param instrumentIdArg the instrument
+        /// @param sideArg the side
+        /// @param priceArg the bid or single price
+        /// @param quantityArg the quantity
+        /// @param offerPriceArg the offer
+        /// @param bidSizeArg the bid size
+        /// @param offerSizeArg the offer size
+        /// @param expireTimeMsArg the expiry
+        /// @param quoteTypeArg the QuoteType, or -1
+        /// @param requestRefArg the reference of the request answered
+        /// @param participantIdArg the target's participant id
+        /// @param tradeIdArg the trade id
+        /// @param textArg the text
+        /// @param accountIdArg a fill leg's account, 0 when none
+        /// @param transactTimeMsArg a fill's venue time, 0 when not known
+        /// @param schemaVersionArg the schema version the entry was written under
+        /// @param groupIndexArg the event's place in its group, 0 when not grouped
+        /// @param groupSizeArg its group's size, 0 when not grouped
+        /// @param counterpartyIdArg the counterparty the message names, 0 when none
+        /// @param counterPriceArg a counter's price on a dealer's status answer, 0 when none
+        /// @param checkIdArg a risk check's id, 0 when none
+        /// @param commandSeqNoArg a context record's command number, 0 when none
+        /// @param venueIdArg the venue id a context record names, 0 when none
+        /// @param clientIdKindArg a context record's client id kind, 0 when none
+        /// @param firmIdArg a risk check's requester firm, 0 when none
+        /// @param counterpartySideArg a risk check's dealer side
+        /// @param counterpartyPriceArg a risk check's dealer price, 0 when none
+        /// @param counterpartyQuantityArg a risk check's dealer quantity, 0 when none
+        /// @param counterpartyFirmIdArg a risk check's dealer firm, 0 when none
+        /// @param counterpartyAccountIdArg a risk check's dealer account, 0 when none
+        public Journaled(final int eventTypeArg, final int targetSessionIdArg, final int statusArg, final long
+                rfqIdArg, final long quoteIdArg, final int instrumentIdArg, final int sideArg, final long
+                priceArg, final long quantityArg, final long offerPriceArg, final long bidSizeArg, final long
+                offerSizeArg, final long expireTimeMsArg, final int quoteTypeArg, final long requestRefArg,
+                final int participantIdArg, final long tradeIdArg, final String textArg, final int accountIdArg,
+                final long transactTimeMsArg, final int schemaVersionArg, final int groupIndexArg, final int
+                groupSizeArg, final int counterpartyIdArg, final long counterPriceArg, final long checkIdArg,
+                final long commandSeqNoArg, final long venueIdArg, final int clientIdKindArg, final int
+                firmIdArg, final int counterpartySideArg, final long counterpartyPriceArg, final long
+                counterpartyQuantityArg, final int counterpartyFirmIdArg, final int counterpartyAccountIdArg) {
+            this(eventTypeArg, targetSessionIdArg, statusArg, rfqIdArg, quoteIdArg, instrumentIdArg, sideArg,
+                    priceArg, quantityArg, offerPriceArg, bidSizeArg, offerSizeArg, expireTimeMsArg,
+                    quoteTypeArg, requestRefArg, participantIdArg, tradeIdArg, textArg, accountIdArg,
+                    transactTimeMsArg, schemaVersionArg, groupIndexArg, groupSizeArg, counterpartyIdArg,
+                    counterPriceArg, checkIdArg, commandSeqNoArg, venueIdArg, clientIdKindArg, firmIdArg,
+                    counterpartySideArg, counterpartyPriceArg, counterpartyQuantityArg, counterpartyFirmIdArg,
+                    counterpartyAccountIdArg, 0L, 0L);
+        }
 
         /// An event carrying none of the fields ADR 065 adds.
         ///
@@ -288,7 +386,7 @@ public final class RfqEventCodec {
                     priceArg, quantityArg, offerPriceArg, bidSizeArg, offerSizeArg, expireTimeMsArg, quoteTypeArg,
                     requestRefArg, participantIdArg, tradeIdArg, textArg, accountIdArg, transactTimeMsArg,
                     schemaVersionArg, groupIndexArg, groupSizeArg, counterpartyIdArg, counterPriceArg, 0L, 0L, 0L,
-                    0, 0, 0, 0L, 0L, 0, 0);
+                    0, 0, 0, 0L, 0L, 0, 0, 0L, 0L);
         }
 
         /// An event carrying no counter's price (before T-0357).

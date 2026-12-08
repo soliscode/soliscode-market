@@ -404,6 +404,10 @@ graph TD
     market_aggregation["market-aggregation"] --> market_api
     market_aggregation --> market_cluster["market-cluster"]
     market_aggregation --> market_transport
+    market_cluster --> market_api
+    market_cluster --> market_matching
+    market_cluster --> market_transport
+    market_cluster --> market_rfq
     market_app --> market_aggregation
     market_app["market-app"] --> market_refdata
     market_app --> market_session

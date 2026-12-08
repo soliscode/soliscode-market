@@ -930,7 +930,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThat(record.getLong(ClusterProtocol.OUT_COMMAND_OFFSET)).isEqualTo(3L);
         assertThat(record.getInt(ClusterProtocol.OUT_COUNT_OFFSET)).isEqualTo(1);
         assertThat(record.getLong(ClusterProtocol.OUT_POSITION_OFFSET)).isEqualTo(header.position());
-        assertThat(OutputRecording.isRecord(record, 0, length, MatchingEventReader.SHORTEST_BODY)).isTrue();
+        assertThat(OutputRecording.isRecord(record, 0, length, RecordShape.MATCHING)).isTrue();
         assertThat(member.events).as("no processor saw it").hasSize(venueEvents);
         assertThat(venueBytes(member)).as("no book changed").isEqualTo(venueBefore);
 
@@ -1118,7 +1118,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
         assertThat(record.getLong(ClusterProtocol.OUT_INCARNATION_OFFSET)).isEqualTo(INCARNATION);
         assertThat(record.getInt(ClusterProtocol.OUT_SHARD_OFFSET)).isEqualTo(3);
         assertThat(record.getLong(ClusterProtocol.OUT_POSITION_OFFSET)).isEqualTo(header.position());
-        assertThat(OutputRecording.isRecord(record, 0, length, MatchingEventReader.SHORTEST_BODY)).isTrue();
+        assertThat(OutputRecording.isRecord(record, 0, length, RecordShape.MATCHING)).isTrue();
         assertThat(member.events).as("the venue saw nothing").isEmpty();
 
         command(member, 1, order(MOVING, 0, 100));
@@ -1379,7 +1379,7 @@ class MatchingClusteredServiceTest extends ClusteredServiceHarness {
             assertThat(record.getLong(ClusterProtocol.OUT_COMMAND_OFFSET)).isEqualTo(commands + 1);
             assertThat(record.getInt(ClusterProtocol.OUT_COUNT_OFFSET)).isEqualTo(1);
             assertThat(record.getLong(ClusterProtocol.OUT_POSITION_OFFSET)).isEqualTo(header.position());
-            assertThat(OutputRecording.isRecord(record, 0, length, MatchingEventReader.SHORTEST_BODY)).isTrue();
+            assertThat(OutputRecording.isRecord(record, 0, length, RecordShape.MATCHING)).isTrue();
 
             bodyLength = body(entry[0]);
             member.send(entry[0], request, bodyLength);

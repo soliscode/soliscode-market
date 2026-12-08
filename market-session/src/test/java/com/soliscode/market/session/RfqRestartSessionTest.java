@@ -65,8 +65,10 @@ class RfqRestartSessionTest {
     }
 
     /// ADR 065 (T-0310, section 4): the poller's start reads the journal from its first record for the
-    /// participants and the clients' ids, delivering nothing and answering no risk check; then it delivers from
+    /// participants and the clients' ids, delivering nothing and answering no risk check yet; then it delivers from
     /// its reported position, so an event after it finds the client's id however long before its context is.
+    /// T-0614 (ADR 066, section 9): a check that no `RISK_RESOLVED` follows is answered once the catch-up is done,
+    /// wherever it is against the reported position.
     @Test
     @DisplayName("the start takes in the context from the journal's first record, then delivers from reported")
     void theStartTakesInTheContextThenDeliversFromReported() {
@@ -105,7 +107,63 @@ class RfqRestartSessionTest {
 
         assertThat(sent(requesterAway)).contains("|35=AI|", "|131=MY-QR|", "|117=R4|", "|297=6|");
         assertThat(sent(dealerAway)).contains("|35=AI|", "|131=R4|", "|117=DLR-Q|", "|297=6|");
-        assertThat(engine.taken()).as("the start's check came before the reported position").isEmpty();
+        // T-0614 (ADR 066, section 9): a check the journal holds unresolved is answered at the catch-up's end,
+        // though it came before the reported position.
+        assertThat(engine.taken()).as("the start's unresolved check, answered once the catch-up is done")
+                .extracting(com.soliscode.market.api.RfqCommand::checkId).containsExactly(9L);
+    }
+
+    /// T-0614 (ADR 066, section 5): with several gateways, a gateway delivers only to its own participants, while it
+    /// still takes in every record (the participants, the clients' ids).
+    @Test
+    @DisplayName("a gateway delivers only to the participants reference data assigns to it")
+    void aGatewayDeliversOnlyToItsOwnParticipants() {
+        QueueRfqEventReader fromStart = new QueueRfqEventReader();
+        fromStart.offer(TestRfqEvent.participant(REQUESTER_PARTICIPANT, "REQ1"));
+        fromStart.offer(TestRfqEvent.participant(DEALER_PARTICIPANT, "DLR1"));
+        fromStart.offer(TestRfqEvent.request(REQUESTER_PARTICIPANT, "MY-QR", 4L));
+        fromStart.offer(TestRfqEvent.quote(DEALER_PARTICIPANT, "DLR-Q", 1L, 4L));
+        QueueRfqEventReader fromReported = new QueueRfqEventReader();
+        Session requesterAway = session("REQ1");
+        Session dealerAway = session("DLR1");
+        Map<String, Session> held = Map.of("REQ1", requesterAway, "DLR1", dealerAway);
+        RfqIds ids = new RfqIds(16);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(fromReported, new HashMap<>(),
+                new SessionRegistry(), new OeOutboundSender(new Fix44OeStandardPlugin()));
+        poller.setRfqIds(ids);
+        poller.setOfflineRoute(held::get, compId -> null);
+        poller.setOwnCompIds("REQ1"::equals);
+        poller.takeInContext(fromStart);
+
+        fromReported.offerAt(new Ev(RfqEvent.RFQ_ENDED, 0, 6, 4L, 0, 0, REQUESTER_PARTICIPANT, 0,
+                "Venue restarted"), 7L);
+        fromReported.offer(new Ev(RfqEvent.QUOTE_STATUS, 0, 6, 4L, 1L, 1, DEALER_PARTICIPANT, 0, "Venue restarted"));
+        poller.catchUp();
+
+        assertThat(sent(requesterAway)).contains("|35=AI|", "|131=MY-QR|");
+        verify(dealerAway, never()).trySend(any(Encoder.class));
+        assertThat(ids.compIdOf(DEALER_PARTICIPANT)).as("another gateway's participant is still known")
+                .isEqualTo("DLR1");
+    }
+
+    /// T-0614 (ADR 066, section 5): on RFQ's cluster the journal is a copy still being written: a group the catch-up
+    /// ends part way through is held, not cut short, and the reported position stays before it.
+    @Test
+    @DisplayName("a group the catch-up ends part way through a live copy is held, not cut short")
+    void aGroupPartWayThroughALiveCopyIsHeld() {
+        QueueRfqEventReader journal = new QueueRfqEventReader();
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, new HashMap<>(), new SessionRegistry(),
+                new OeOutboundSender(new Fix44OeStandardPlugin()));
+        poller.setRfqIds(new RfqIds(16));
+        poller.setLiveCopy(true);
+        long[] reported = {0L};
+        poller.setReportedSink(position -> reported[0] = position);
+        journal.offerAt(TestRfqEvent.of(RfqEvent.INVITATION).target(5).participant(DEALER_PARTICIPANT).rfq(4L)
+                .group(0, 2), 3L);
+
+        poller.catchUp();
+
+        assertThat(reported[0]).as("not past the held group's head").isLessThan(3L);
     }
 
     /// ADR 065 (section 6): a check the start-up's catch-up reads, which no RISK_RESOLVED follows, is answered

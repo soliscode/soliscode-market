@@ -106,6 +106,24 @@ public class RfqProcessorPool {
         return all.length - top;
     }
 
+    /// ADR 066 (T-0614): the processors of the pool, claimed or not.
+    ///
+    /// @return the pool's size
+    public int size() {
+        return all.length;
+    }
+
+    /// ADR 066: the most dealer slots of a processor of the pool.
+    ///
+    /// @return the slots
+    public int maxDealerCapacity() {
+        int slots = 0;
+        for (final RfqProcessor processor : all) {
+            slots = Math.max(slots, processor.dealerCapacity());
+        }
+        return slots;
+    }
+
     /// Returns the number of available processors in the pool.
     ///
     /// @return available processor count

@@ -35,9 +35,10 @@ public enum RoleSpec {
     MARKET_DATA_STANDBY("market-data-standby"),
 
     // RFQ
-    /// The active RFQ process.
+    /// The active RFQ process. T-0614: refused by the validator (it never ran on its own); RFQ runs as
+    /// [#RFQ_MEMBER]s. Kept so that the roles after it keep their Aeron port blocks.
     RFQ_ACTIVE("rfq-active"),
-    /// The standby RFQ process.
+    /// The standby RFQ process. T-0614: refused, as [#RFQ_ACTIVE].
     RFQ_STANDBY("rfq-standby"),
 
     // Off-critical-path
@@ -81,7 +82,12 @@ public enum RoleSpec {
     // T-0606: last, for the same reason
     /// An instance of a partition of drop copy (ADR 064): it serves the drop-copy sessions of its partition's
     /// firms ([HostSpec#dropCopy]) from every matching shard's output. Only with a matching cluster.
-    DROP_COPY("drop-copy");
+    DROP_COPY("drop-copy"),
+
+    // T-0614: last, for the same reason
+    /// A member of RFQ's cluster (ADR 066): one or three, one per host. Every gateway sends its RFQ commands
+    /// to it and copies its output.
+    RFQ_MEMBER("rfq-member");
 
     private final String wire;
 

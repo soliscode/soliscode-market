@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import io.aeron.cluster.client.AeronCluster;
 import io.aeron.cluster.codecs.MessageHeaderDecoder;
 import io.aeron.cluster.codecs.SessionMessageHeaderDecoder;
+import io.aeron.cluster.codecs.TimerEventDecoder;
 import io.aeron.logbuffer.Header;
 
 /// T-0533 (ADR 041, "Filling a gap") — makes again, outside the service, the output records that a
@@ -40,6 +41,7 @@ final class OutputGapFiller {
     private final long logRecordingId;
     private final MessageHeaderDecoder messageHeader = new MessageHeaderDecoder();
     private final SessionMessageHeaderDecoder sessionHeader = new SessionMessageHeaderDecoder();
+    private final TimerEventDecoder timerEvent = new TimerEventDecoder();
     private long position;
 
     private OutputGapFiller(final MemberArchive archiveArg, final ShardService serviceArg,
@@ -146,6 +148,13 @@ final class OutputGapFiller {
                     messageHeader.version());
             service.applyLogged(sessionHeader.timestamp(), buffer, offset + AeronCluster.SESSION_HEADER_LENGTH,
                     length - AeronCluster.SESSION_HEADER_LENGTH, header);
+        }
+        // T-0614 (ADR 066, section 2): a service's timer events are entries that write records too.
+        if (messageHeader.schemaId() == MessageHeaderDecoder.SCHEMA_ID
+                && messageHeader.templateId() == TimerEventDecoder.TEMPLATE_ID) {
+            timerEvent.wrap(buffer, offset + MessageHeaderDecoder.ENCODED_LENGTH, messageHeader.blockLength(),
+                    messageHeader.version());
+            service.applyLoggedTimer(timerEvent.correlationId(), timerEvent.timestamp(), header.position());
         }
         return true;
     }

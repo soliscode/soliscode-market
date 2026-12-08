@@ -26,10 +26,12 @@ import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.app.config.FirmsProperties;
 import com.soliscode.market.app.config.InstrumentGroupsProperties;
 import com.soliscode.market.app.config.InstrumentsProperties;
+import com.soliscode.market.app.config.RfqClusterSettings;
 import com.soliscode.market.app.config.RfqConfiguration;
 import com.soliscode.market.app.config.RfqListConfig;
 import com.soliscode.market.app.config.RfqProperties;
 import com.soliscode.market.app.config.SessionsProperties;
+import com.soliscode.market.cluster.RfqProtocol;
 import com.soliscode.market.transport.codec.sbe.RfqBestExecutionCodec;
 
 /// T-0304 (Feature 011, RQ-4): the RFQ settings checked at start-up, run by [MarketConfigValidator]
@@ -417,6 +419,8 @@ public final class RfqSettingsValidator {
                     + ", the most dealers an RFQ's best-execution record lists");
         }
         if (environment == null || !environment.containsProperty(BEST_EXECUTION_MAX_QUOTES)) {
+            // T-0614: unset, the record lists as many quotes as dealers (RfqProperties.bestExecutionMaxQuotes).
+            checkRecordFits(capacity, RfqProperties.bestExecutionMaxQuotes(capacity, 0), errors);
             return;
         }
         int maxQuotes = intProperty(BEST_EXECUTION_MAX_QUOTES, capacity);
@@ -427,6 +431,21 @@ public final class RfqSettingsValidator {
         if (maxQuotes > MAX_RECORD_QUOTES) {
             errors.add(BEST_EXECUTION_MAX_QUOTES + "=" + maxQuotes + " is above " + MAX_RECORD_QUOTES
                     + ", the most quotes an RFQ's best-execution record lists");
+        }
+        checkRecordFits(capacity, maxQuotes, errors);
+    }
+
+    /// T-0614 (ADR 066, section 3): on RFQ's cluster, a best-execution record of `max-dealers` dealers and
+    /// `max-quotes` quotes is one output record, of at most [RfqProtocol#MAX_EVENT_BODY] bytes.
+    private void checkRecordFits(final int dealers, final int quotes, final List<String> errors) {
+        if (environment == null || !RfqClusterSettings.modeOf(environment).clustered()) {
+            return;
+        }
+        int length = RfqProtocol.bestExecutionBodyLength(dealers, quotes);
+        if (length > RfqProtocol.MAX_EVENT_BODY) {
+            errors.add("market.rfq.max-dealers=" + dealers + " with " + BEST_EXECUTION_MAX_QUOTES + "=" + quotes
+                    + " makes a best-execution record of " + length + " bytes, past the " + RfqProtocol.MAX_EVENT_BODY
+                    + " an RFQ cluster's output record holds (ADR 066): lower either");
         }
     }
 
@@ -545,6 +564,14 @@ public final class RfqSettingsValidator {
             if (!persistence) {
                 errors.add(RESTART_OPEN_RFQS + "=REBUILD needs the RFQ command log: without persistence "
                         + "(Topology A) nothing of RFQ survives a restart; use END");
+            }
+            int gateways = environment == null ? 1
+                    : Integer.parseInt(environment.getProperty("market.session.gateways", "1").trim());
+            if (gateways > 1) {
+                // T-0614 (ADR 066, section 5): other gateways' participants trade on while one restarts.
+                errors.add(RESTART_OPEN_RFQS + "=REBUILD keeps a restarted gateway's dealers' quotes: with "
+                        + gateways + " gateways other gateways' requesters could trade against them while it is "
+                        + "down (ADR 066); use END");
             }
         } else if (!"END".equalsIgnoreCase(value)) {
             errors.add(RESTART_OPEN_RFQS + "=" + value + " is not a choice: use END (the default) or REBUILD");

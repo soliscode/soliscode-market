@@ -27,6 +27,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import com.soliscode.market.api.RfqBestExecution;
 import com.soliscode.market.api.RfqBestExecutionRecords;
 import com.soliscode.market.api.RfqBestExecutionView;
+import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.app.MarketApplication;
 import com.soliscode.market.app.config.EndOfDayRun;
 import com.soliscode.market.audit.FileBestExecutionRecords;
@@ -73,6 +74,7 @@ class TopologyBRfqDownstreamSystemTest {
         ResumingOrderEntryClient requester = new ResumingOrderEntryClient(REQUESTER, VENUE);
         ResumingOrderEntryClient dealer = new ResumingOrderEntryClient(DEALER, VENUE);
         String tradeId;
+        String tradeNumber;
         LocalDate tradeDate;
         String rfq;
 
@@ -103,10 +105,16 @@ class TopologyBRfqDownstreamSystemTest {
             List<String> rows = Files.readAllLines(dir.resolve("eod").resolve("settlement_" + tradeDate + "_0.csv"));
             assertThat(rows).anyMatch(r -> r.contains(",AAPL,100,100,0,200,2,"));
 
+            // T-0614 (ADR 066): on RFQ's cluster the fills' trade id (527) is the record identity's text; audit, the
+            // best-execution record and the feed keep the trade's number.
+            assertThat(tradeId).hasSize(VenueIds.TRADE_ID_LENGTH);
+            tradeNumber = Long.toString(awaitRecord(new FileBestExecutionRecords(dir.resolve("eod")
+                    .resolve("audit")), rfq).tradeId());
+
             // Audit: the trade's two legs, once each, across the restart.
             Path audit = dir.resolve("eod").resolve("audit").resolve("trades-" + tradeDate + ".log");
-            List<String> legs = awaitLines(audit, tradeId, 2);
-            assertThat(legs).hasSize(2).allMatch(l -> l.startsWith("RFQ,2," + tradeId + ","));
+            List<String> legs = awaitLines(audit, tradeNumber, 2);
+            assertThat(legs).hasSize(2).allMatch(l -> l.startsWith("RFQ,2," + tradeNumber + ","));
 
             // T-0309: the best-execution records, from the durable journal, each kept once, read back as
             // the admin API reads them (this profile runs no admin API).
@@ -116,7 +124,7 @@ class TopologyBRfqDownstreamSystemTest {
             assertThat(traded.incomplete()).isFalse();
             assertThat(traded.dealersAsked()).isEqualTo(1);
             assertThat(traded.dealersQuoting()).isEqualTo(1);
-            assertThat(Long.toString(traded.tradeId())).isEqualTo(tradeId);
+            assertThat(Long.toString(traded.tradeId())).isEqualTo(tradeNumber);
             assertThat(traded.coverQuoteId()).as("one quote: no cover").isZero();
             assertThat(traded.quotes()).singleElement().satisfies(q -> {
                 assertThat(q.end()).isEqualTo(RfqBestExecutionView.END_EXECUTED);
@@ -143,7 +151,7 @@ class TopologyBRfqDownstreamSystemTest {
         Thread feedThread = new Thread(feed::run, "t0307-feed");
         feedThread.start();
         try {
-            List<InMemoryFeedSink.Event> rfqTrades = awaitRfqTrades(sink, tradeId, 2);
+            List<InMemoryFeedSink.Event> rfqTrades = awaitRfqTrades(sink, tradeNumber, 2);
             assertThat(rfqTrades).allSatisfy(e -> {
                 assertThat(e.record().fields()).containsEntry("mechanism", "RFQ").containsKey("eventId");
                 assertThat(e.record().version()).as("T-0524: eventId").isEqualTo(4);

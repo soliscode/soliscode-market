@@ -161,7 +161,8 @@ and in fact reads no exit status at all (it keeps only a `ProcessHandle`, and re
   - **a live instrument move** (each gateway's route is moved by its own migration follower, and
     a second one would go on sending to the source shard): the gateways get no migration settings,
     and the coordinator refuses a live move, until T-0525 removes it;
-  - **RFQ** (the RFQ process routes events to sessions on one gateway): step 7, T-0310.
+  - **RFQ** (the RFQ process routes events to sessions on one gateway): step 7, T-0310. *Lifted by ADR 066
+    (T-0614): RFQ runs on a cluster of its own, every gateway its producer.*
   - `gateways > 1` without a matching cluster is refused too.
 - **A lost gateway's sessions wait for it**, or for its spare's takeover: they do not move to
   another gateway.

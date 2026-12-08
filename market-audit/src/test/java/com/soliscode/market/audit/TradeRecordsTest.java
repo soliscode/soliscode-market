@@ -8,6 +8,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.RfqEvent;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// T-0307 (ADR 049): what audit records of each execution.
@@ -66,5 +68,31 @@ class TradeRecordsTest {
         assertThat(r.cumulativeQuantity()).isEqualTo(1_000L);
         assertThat(r.leavesQuantity()).isZero();
         assertThat(r.source()).isEqualTo(15);
+    }
+
+    @Test
+    @DisplayName("T-0614: an rfq leg copied from rfq's cluster carries its output record's identity")
+    void anRfqLegFromRfqsClusterCarriesItsRecord() {
+        RfqEvent leg = AuditFixtures.leg(77L, 3L, 5, 0, 99_000_000_000L, 1_000L);
+        RfqEvent copied = new RfqEvent() {
+            @Override public int eventType() { return leg.eventType(); }
+            @Override public int targetSessionId() { return leg.targetSessionId(); }
+            @Override public int status() { return leg.status(); }
+            @Override public long rfqId() { return leg.rfqId(); }
+            @Override public long quoteId() { return leg.quoteId(); }
+            @Override public int instrumentId() { return leg.instrumentId(); }
+            @Override public int side() { return leg.side(); }
+            @Override public long price() { return leg.price(); }
+            @Override public long quantity() { return leg.quantity(); }
+            @Override public long tradeId() { return leg.tradeId(); }
+            @Override public long recordNumber() { return 12L; }
+            @Override public long logIncarnation() { return 0xABCL; }
+        };
+        TradeRecord r = TradeRecords.ofRfq(copied, 15, 4L, DATES);
+
+        assertThat(r).isNotNull();
+        assertThat(r.logIncarnation()).isEqualTo(0xABCL);
+        assertThat(r.recordNumber()).isEqualTo(12L);
+        assertThat(TradeRecords.ofRfq(leg, 15, 4L, DATES).logIncarnation()).as("off a cluster").isZero();
     }
 }

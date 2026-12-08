@@ -5,6 +5,8 @@
 package com.soliscode.market.app.config;
 
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
@@ -12,6 +14,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
 
 import com.soliscode.market.api.EventLogTailerSupplier;
 import com.soliscode.market.api.RfqClientIds;
@@ -250,5 +254,37 @@ class AuditConfigurationTest {
         org.mockito.Mockito.when(aeron.context()).thenReturn(context);
         org.mockito.Mockito.when(cluster.aeron()).thenReturn(aeron);
         return cluster;
+    }
+
+    @Test
+    void onRfqsClusterOnlyGatewayOneReadsRfqsTradesForAudit() {
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("rfqResponsePoller", mock(ArtioRfqResponsePoller.class));
+        RfqStores stores = RfqStores.inMemory(16);
+        beans.addBean("rfqStores", stores);
+        Map<String, Object> keys = new HashMap<>(Map.of(RfqClusterSettings.MODE, "REMOTE"));
+        StandardEnvironment cluster = env(keys);
+
+        AuditConfiguration.RfqRoute one = AuditConfiguration.rfqRoute(cluster, beans.getBeanProvider(RfqStores.class),
+                beans);
+        assertThat(one.stores()).isSameAs(stores);
+        assertThat(one.responses()).isTrue();
+
+        keys.put(RfqClusterSettings.PREFIX + "producer-id", "2");
+        AuditConfiguration.RfqRoute two = AuditConfiguration.rfqRoute(cluster, beans.getBeanProvider(RfqStores.class),
+                beans);
+        assertThat(two.stores()).isNull();
+        assertThat(two.responses()).isFalse();
+
+        AuditConfiguration.RfqRoute none = AuditConfiguration.rfqRoute(env(Map.of()),
+                beans.getBeanProvider(RfqStores.class), new StaticListableBeanFactory());
+        assertThat(none.responses()).isFalse();
+    }
+
+    /// A settings environment of the given keys, changed by changing the map.
+    private static StandardEnvironment env(final Map<String, Object> keys) {
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new MapPropertySource("test", keys));
+        return env;
     }
 }

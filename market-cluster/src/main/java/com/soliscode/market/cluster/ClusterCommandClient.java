@@ -183,7 +183,7 @@ public final class ClusterCommandClient extends ShardClient<MatchingCommand> {
     /// @param length its length
     /// @return the request number, or -1 if the outbox is full
     public long sendMigration(final int kind, final DirectBuffer body, final int offset, final int length) {
-        if (ClusterProtocol.HEADER_LENGTH + length > SLOT) {
+        if (ClusterProtocol.HEADER_LENGTH + length > requestSlot) {
             throw new IllegalArgumentException("migration request of " + length + " bytes");
         }
         header(encodeView, kind, 0L);

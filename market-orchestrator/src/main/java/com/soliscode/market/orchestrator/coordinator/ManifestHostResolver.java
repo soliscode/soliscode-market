@@ -129,6 +129,8 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
 
     /// Where the matching cluster's ports start, from the Aeron base port (past every role's block).
     static final int CLUSTER_PORT_OFFSET = 500;
+    /// T-0614 (ADR 066, section 7): RFQ's cluster's first port: member `i` uses `+ 10 i + 1..5`.
+    static final int RFQ_CLUSTER_PORT_OFFSET = 400;
 
     /// T-0522 (ADR 057, section 1): the admin process's producer id.
     static final int ADMIN_PRODUCER_ID = 4095;
@@ -152,6 +154,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     private static final String MATCHING_AERON = "--market.transport.matching-channel.aeron.";
     private static final String MATCHING_CLUSTER = "--market.transport.matching-channel.cluster.";
     private static final String CLUSTER = "--market.cluster.";
+    private static final String RFQ_CLUSTER = "--market.rfq.cluster.";
     private static final String AGGREGATION = "--market.aggregation.";
     private static final String UDP_ENDPOINT = "aeron:udp?endpoint=";
     /// T-0539: the aggregation replicas' ports, from `aeronBasePort + 3500`: three for each replica
@@ -371,7 +374,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             // orchestrator names this host active. T-0522 (ADR 057, section 6): on a matching cluster
             // with etcd the manifest's active starts so too, and binds only if its gateway's binding
             // names it; it creates the binding, naming itself, only if none exists.
-            cmd.add("--spring.profiles.active=" + RoleSpec.SESSION_ACTIVE.wire());
+            cmd.add("--spring.profiles.active=" + RoleSpec.SESSION_ACTIVE.wire() + rfqProfile(m));
             cmd.add("--market.session.mode=COLD_SPARE");
             cmd.add("--market.session.cold-spare.host-id=" + host.id());
             cmd.add("--market.session.cold-spare.region=" + m.region());
@@ -382,7 +385,8 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
                 cmd.add("--market.session.cold-spare.creates-binding=true");
             }
         } else {
-            cmd.add("--spring.profiles.active=" + role.wire());
+            cmd.add("--spring.profiles.active=" + role.wire()
+                + (role == RoleSpec.SESSION_ACTIVE ? rfqProfile(m) : ""));
         }
         // T-0522 (ADR 057, section 5): the number of gateways, which every venue process's start-up
         // check of the sessions' gateways and the admin process's membership API read.
@@ -397,6 +401,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             addAggregationArgs(cmd, m, host, role);
             addDropCopyArgs(cmd, m, host, role);
         }
+        addRfqArgs(cmd, m, host, role);
         addAuditArgs(cmd, m, role);
         if (MATCHING_ROLES.contains(role) && !etcdEndpoints.isBlank()) {
             // T-0092: a primary and its standby both receive the commands; only the holder of the
@@ -537,6 +542,46 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     /// the orchestrator's etcd, every session process does, whatever its role.
     private boolean bindsByName(final DeploymentManifest m, final RoleSpec role) {
         return role == RoleSpec.SESSION_ACTIVE && isCluster(m) && !etcdEndpoints.isBlank();
+    }
+
+    /// T-0614 (ADR 066, section 7): RFQ's cluster. A member is given its id (its place among the manifest's
+    /// `rfq-member`s), every member's host, the cluster's first port and its directory; a gateway's session process
+    /// (and its cold spare) the members' hosts and first port, its producer id (its gateway's number), the
+    /// endpoint its copy of RFQ's output is replayed to (its block's first port) and the copy's directory, and RFQ
+    /// is on in it.
+    private void addRfqArgs(final List<String> cmd, final DeploymentManifest m, final HostSpec host,
+            final RoleSpec role) {
+        List<HostRole> members = processes(m, EnumSet.of(RoleSpec.RFQ_MEMBER));
+        if (members.isEmpty()) {
+            return;
+        }
+        String hosts = String.join(",", members.stream().map(p -> p.host().address()).toList());
+        if (role == RoleSpec.RFQ_MEMBER) {
+            int memberId = 0;
+            while (!members.get(memberId).host().id().equals(host.id())) {
+                memberId++;
+            }
+            cmd.add(RFQ_CLUSTER + "mode=MEMBER");
+            cmd.add(RFQ_CLUSTER + "member-id=" + memberId);
+            cmd.add(RFQ_CLUSTER + "hosts=" + hosts);
+            cmd.add(RFQ_CLUSTER + "base-port=" + (aeronBasePort + RFQ_CLUSTER_PORT_OFFSET));
+            cmd.add(RFQ_CLUSTER + "dir=" + transportRoot + "/rfq-cluster/member-" + memberId);
+            cmd.add("--market.rfq.enabled=true");
+        } else if (role == RoleSpec.SESSION_ACTIVE || role == RoleSpec.SESSION_COLD_SPARE) {
+            cmd.add("--market.rfq.enabled=true");
+            cmd.add(RFQ_CLUSTER + "mode=REMOTE");
+            cmd.add(RFQ_CLUSTER + "hosts=" + hosts);
+            cmd.add(RFQ_CLUSTER + "base-port=" + (aeronBasePort + RFQ_CLUSTER_PORT_OFFSET));
+            cmd.add(RFQ_CLUSTER + "producer-id=" + host.gatewayOrDefault());
+            cmd.add(RFQ_CLUSTER + "replay-endpoint=" + endpoint(host, role, 0).substring(UDP_ENDPOINT.length()));
+            cmd.add(RFQ_CLUSTER + "host=" + host.address());
+            cmd.add(RFQ_CLUSTER + "journal-path=" + transportRoot + "/rfq-gateway");
+        }
+    }
+
+    /// T-0614: a gateway runs RFQ's gateway side (`rfq-active`) when the manifest has RFQ's cluster.
+    private static String rfqProfile(final DeploymentManifest m) {
+        return processes(m, EnumSet.of(RoleSpec.RFQ_MEMBER)).isEmpty() ? "" : ",rfq-active";
     }
 
     private static boolean isCluster(final DeploymentManifest m) {

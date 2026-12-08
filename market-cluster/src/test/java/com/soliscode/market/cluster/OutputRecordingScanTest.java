@@ -50,7 +50,7 @@ class OutputRecordingScanTest {
 
         List<Long> all = new ArrayList<>();
         OutputRecordingScan fromFront = new OutputRecordingScan(FIRST, null, (place, b, o, l) ->
-                all.add(place.recordNumber()), MatchingEventReader.SHORTEST_BODY);
+                all.add(place.recordNumber()), RecordShape.MATCHING);
         assertThat(fromFront.seeking()).isFalse();
         assertThat(fromFront.last()).isNull();
         feed(fromFront, recording);
@@ -61,7 +61,7 @@ class OutputRecordingScanTest {
         assertThat(third).isEqualTo(new Place(FIRST, FIRST, 0, 3L, 1, 3L, 300L));
         List<Place> after = new ArrayList<>();
         OutputRecordingScan scan = new OutputRecordingScan(FIRST, third, (place, b, o, l) -> after.add(place),
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         assertThat(scan.seeking()).isTrue();
         feed(scan, recording.subList(0, 3));
         assertThat(scan.seeking()).as("the place is found").isFalse();
@@ -95,7 +95,7 @@ class OutputRecordingScanTest {
         OutputRecordingScan scan = new OutputRecordingScan(FIRST, null, (place, buffer, offset, length) -> {
             places.add(place);
             delivered.add(ClusterProtocol.kindOf(buffer.getInt(offset + ClusterProtocol.OUT_KIND_OFFSET)));
-        }, MatchingEventReader.SHORTEST_BODY);
+        }, RecordShape.MATCHING);
         feed(scan, recording);
 
         assertThat(delivered).containsExactly(ClusterProtocol.OUT_REFRESHED, ClusterProtocol.OUT_FENCE,
@@ -109,7 +109,7 @@ class OutputRecordingScanTest {
         // A reader whose place is one of them goes on after it.
         List<Long> after = new ArrayList<>();
         OutputRecordingScan resumed = new OutputRecordingScan(FIRST, places.get(3), (place, b, o, l) ->
-                after.add(place.recordNumber()), MatchingEventReader.SHORTEST_BODY);
+                after.add(place.recordNumber()), RecordShape.MATCHING);
         feed(resumed, recording);
         assertThat(after).containsExactly(5L, 6L, 7L);
     }
@@ -130,7 +130,7 @@ class OutputRecordingScanTest {
         restored.add(copy(stream, 5L));
         write(stream, restored, 6, 2);
         OutputRecordingScan through = new OutputRecordingScan(FIRST, fourth, (place, b, o, l) ->
-                numbers.add(place.recordNumber()), MatchingEventReader.SHORTEST_BODY);
+                numbers.add(place.recordNumber()), RecordShape.MATCHING);
         feed(through, restored);
         assertThat(numbers).containsExactly(5L, 6L, 7L);
         assertThat(through.last().incarnation()).isEqualTo(FORKED);
@@ -144,14 +144,14 @@ class OutputRecordingScanTest {
         // It delivers records of the window, and stops at the fork's record.
         List<Long> delivered = new ArrayList<>();
         OutputRecordingScan front = new OutputRecordingScan(FIRST, null, (place, b, o, l) ->
-                delivered.add(place.recordNumber()), MatchingEventReader.SHORTEST_BODY);
+                delivered.add(place.recordNumber()), RecordShape.MATCHING);
         assertStops(() -> feed(front, recording), Reason.AHEAD_OF_FORK, "restore boundary 400", "record 7");
         assertThat(delivered).as("the fork's record is not delivered").containsExactly(1L, 2L, 3L, 4L, 5L, 6L);
 
         // Its place is a record of the window, which the recording holds: it still stops at the fork.
         Place window = Place.of(FIRST, new UnsafeBuffer(recording.get(4)), 0);
         OutputRecordingScan found = new OutputRecordingScan(FIRST, window, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         feed(found, recording.subList(0, 5));
         assertThat(found.seeking()).isFalse();
         assertStops(() -> feed(found, recording.subList(5, 7)), Reason.AHEAD_OF_FORK, "log position 600");
@@ -159,7 +159,7 @@ class OutputRecordingScanTest {
         // Its place is of the lost end of the log, which the recording does not hold.
         Place lost = new Place(FIRST, FIRST, 0, 9L, 1, 9L, 900L);
         OutputRecordingScan missing = new OutputRecordingScan(FIRST, lost, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         assertStops(() -> feed(missing, recording), Reason.AHEAD_OF_FORK, "record 9 of incarnation a1",
                 "Start the consumer again at or after the fork's record");
 
@@ -167,7 +167,7 @@ class OutputRecordingScanTest {
         Place fork = Place.of(FIRST, new UnsafeBuffer(recording.get(6)), 0);
         List<Long> later = new ArrayList<>();
         OutputRecordingScan restarted = new OutputRecordingScan(FIRST, fork, (place, b, o, l) ->
-                later.add(place.recordNumber()), MatchingEventReader.SHORTEST_BODY);
+                later.add(place.recordNumber()), RecordShape.MATCHING);
         feed(restarted, recording);
         assertThat(later).containsExactly(8L, 9L);
     }
@@ -183,7 +183,7 @@ class OutputRecordingScanTest {
         Place lost = new Place(FIRST, FIRST, 0, 9L, 1, 9L, 900L);
         List<Long> fromFork = new ArrayList<>();
         OutputRecordingScan missing = new OutputRecordingScan(FIRST, lost, (place, b, o, l) ->
-                fromFork.add(place.recordNumber()), MatchingEventReader.SHORTEST_BODY);
+                fromFork.add(place.recordNumber()), RecordShape.MATCHING);
         missing.takeUpAtForks(incarnation -> incarnation == FORKED, (reached, fork, boundary) ->
                 tookUp.add(reached.recordNumber() + "@" + fork.recordNumber() + "/" + boundary));
         feed(missing, recording);
@@ -194,14 +194,14 @@ class OutputRecordingScanTest {
         Place window = Place.of(FIRST, new UnsafeBuffer(recording.get(4)), 0);
         List<Long> after = new ArrayList<>();
         OutputRecordingScan found = new OutputRecordingScan(FIRST, window, (place, b, o, l) ->
-                after.add(place.recordNumber()), MatchingEventReader.SHORTEST_BODY);
+                after.add(place.recordNumber()), RecordShape.MATCHING);
         found.takeUpAtForks(incarnation -> incarnation == FORKED, (reached, fork, boundary) -> { });
         feed(found, recording);
         assertThat(after).containsExactly(6L, 7L, 8L, 9L);
 
         // Another fork listed: this one still stops it.
         OutputRecordingScan other = new OutputRecordingScan(FIRST, lost, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         other.takeUpAtForks(incarnation -> incarnation == 0xC3L, (reached, fork, boundary) -> { });
         assertStops(() -> feed(other, recording), Reason.AHEAD_OF_FORK, "record 9 of incarnation a1");
     }
@@ -212,20 +212,20 @@ class OutputRecordingScanTest {
         List<byte[]> recording = forkedRecording();
         Place other = new Place(0xC3L, 0xC3L, 0, 2L, 1, 2L, 200L);
         assertStops(() -> new OutputRecordingScan(FIRST, other, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY), Reason.NOT_OF_THIS_LOG,
+                RecordShape.MATCHING), Reason.NOT_OF_THIS_LOG,
                 "first incarnation c3");
 
         // The same log, an incarnation that this recording never had, at a number that it holds.
         Place removed = new Place(FIRST, 0xD4L, 0, 8L, 1, 8L, 800L);
         OutputRecordingScan scan = new OutputRecordingScan(FIRST, removed, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         assertStops(() -> feed(scan, recording), Reason.NOT_OF_THIS_LOG, "record 8 of incarnation b2",
                 "incarnation d4");
 
         // The place's own incarnation and number, another record: the two recordings disagree.
         Place disagreeing = new Place(FIRST, FIRST, 0, 77L, 1, 3L, 300L);
         OutputRecordingScan differs = new OutputRecordingScan(FIRST, disagreeing, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         assertStops(() -> feed(differs, recording), Reason.DISAGREES, "command 3", "command 77");
     }
 
@@ -239,7 +239,7 @@ class OutputRecordingScanTest {
 
         Place early = new Place(FIRST, FIRST, 0, 2L, 1, 2L, 200L);
         OutputRecordingScan behind = new OutputRecordingScan(FIRST, early, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         // T-0524 (ADR 063, section 1, rule 5): the error says how far.
         assertStops(() -> feed(behind, recording), Reason.BEHIND, "needs record 3", "starts at record 5",
                 "2 records between are no longer kept");
@@ -248,17 +248,17 @@ class OutputRecordingScanTest {
         Place justBefore = new Place(FIRST, FIRST, 0, 4L, 1, 4L, 400L);
         List<Long> fromFirst = new ArrayList<>();
         OutputRecordingScan adjoining = new OutputRecordingScan(FIRST, justBefore, (place, b, o, l) ->
-                fromFirst.add(place.recordNumber()), MatchingEventReader.SHORTEST_BODY);
+                fromFirst.add(place.recordNumber()), RecordShape.MATCHING);
         feed(adjoining, recording);
         assertThat(fromFirst).containsExactly(5L, 6L, 7L);
         Place otherLine = new Place(FIRST, 0xD4L, 0, 4L, 1, 4L, 400L);
         OutputRecordingScan unrelated = new OutputRecordingScan(FIRST, otherLine, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         assertStops(() -> feed(unrelated, recording), Reason.NOT_OF_THIS_LOG, "starts at record 5");
 
         Place ahead = new Place(FIRST, FIRST, 0, 9L, 1, 9L, 900L);
         OutputRecordingScan waiting = new OutputRecordingScan(FIRST, ahead, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         feed(waiting, recording);
         assertThat(waiting.seeking()).as("this member's recording may be behind").isTrue();
         assertThat(waiting.delivered()).isZero();
@@ -271,7 +271,7 @@ class OutputRecordingScanTest {
         write(stream(FIRST), recording, 1, 4);
 
         OutputRecordingScan gap = new OutputRecordingScan(FIRST, null, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         feed(gap, recording.subList(0, 2));
         assertStops(() -> feed(gap, recording.subList(3, 4)), Reason.BROKEN, "record 4", "after record 2");
 
@@ -280,7 +280,7 @@ class OutputRecordingScanTest {
         write(other, new ArrayList<>(), 1, 2);
         write(other, otherLine, 3, 1);
         OutputRecordingScan line = new OutputRecordingScan(FIRST, null, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         feed(line, recording.subList(0, 2));
         assertStops(() -> feed(line, otherLine), Reason.BROKEN, "incarnation e5");
 
@@ -291,21 +291,21 @@ class OutputRecordingScanTest {
         forking.beginEntry(3L, 300L);
         forking.incarnationChanged(0xF6L, 3L, 300L, 200L);
         OutputRecordingScan parent = new OutputRecordingScan(FIRST, null, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         feed(parent, recording.subList(0, 2));
         assertStops(() -> feed(parent, List.of(copy(forking, 3L))), Reason.BROKEN, "incarnation b2");
 
         byte[] otherFormat = recording.get(2).clone();
         new UnsafeBuffer(otherFormat).putInt(ClusterProtocol.OUT_KIND_OFFSET, ClusterProtocol.OUT_EVENT);
         OutputRecordingScan format = new OutputRecordingScan(FIRST, null, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         feed(format, recording.subList(0, 2));
         assertStops(() -> feed(format, List.of(otherFormat)), Reason.BROKEN, "not an output record of format");
         // T-0543: nor is a record of format 2, the release before.
         byte[] formatBefore = recording.get(2).clone();
         new UnsafeBuffer(formatBefore).putInt(ClusterProtocol.OUT_KIND_OFFSET, 2 << 24 | ClusterProtocol.OUT_REFRESHED);
         OutputRecordingScan before = new OutputRecordingScan(FIRST, null, (place, b, o, l) -> { },
-                MatchingEventReader.SHORTEST_BODY);
+                RecordShape.MATCHING);
         feed(before, recording.subList(0, 2));
         assertStops(() -> feed(before, List.of(formatBefore)), Reason.BROKEN, "not an output record of format");
         assertStops(() -> feed(format, List.of(new byte[8])), Reason.BROKEN, "8 bytes");

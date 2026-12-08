@@ -494,6 +494,40 @@ class ManifestHostResolverTest {
     }
 
     @Test
+    @DisplayName("T-0614: an rfq-member is given its id, the members' hosts, the cluster's ports and directory; each "
+            + "gateway is RFQ's producer and runs RFQ's gateway side")
+    void rfqMembersAndGatewaysAreGivenRfqsCluster() {
+        DeploymentManifest base = twoGateways();
+        List<HostSpec> hosts = new java.util.ArrayList<>();
+        for (final HostSpec host : base.hosts().subList(0, 3)) {
+            List<RoleSpec> roles = new java.util.ArrayList<>(host.roles());
+            roles.add(RoleSpec.RFQ_MEMBER);
+            hosts.add(new HostSpec(host.id(), host.address(), roles, host.gateway()));
+        }
+        hosts.add(base.hosts().get(3));
+        DeploymentManifest m = new DeploymentManifest(base.version(), base.topology(), base.region(), base.artifact(),
+            hosts, base.secrets(), base.observability(), null, 2);
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(m), TRANSPORT_ROOT, 41000,
+            "http://etcd:2379", "/market/orchestrator/session/");
+        String r = "market.rfq.cluster.";
+
+        var member = args(resolver, "host-2:rfq-member");
+        assertThat(member).containsEntry(r + "mode", "MEMBER").containsEntry(r + "member-id", "1")
+            .containsEntry(r + "hosts", "10.0.0.1,10.0.0.2,10.0.0.3").containsEntry(r + "base-port", "41400")
+            .containsEntry(r + "dir", TRANSPORT_ROOT + "/rfq-cluster/member-1")
+            .containsEntry("spring.profiles.active", "rfq-member").containsEntry("market.rfq.enabled", "true");
+
+        var gatewayTwo = args(resolver, "host-3:session-active");
+        assertThat(gatewayTwo).containsEntry(r + "mode", "REMOTE").containsEntry(r + "producer-id", "2")
+            .containsEntry(r + "hosts", "10.0.0.1,10.0.0.2,10.0.0.3").containsEntry(r + "base-port", "41400")
+            .containsEntry(r + "journal-path", TRANSPORT_ROOT + "/rfq-gateway")
+            .containsEntry("spring.profiles.active", "session-active,rfq-active");
+        assertThat(args(resolver, "host-4:session-cold-spare")).containsEntry(r + "producer-id", "2")
+            .containsEntry("spring.profiles.active", "session-active,rfq-active");
+        assertThat(args(resolver, "host-1:admin-active")).doesNotContainKey(r + "mode");
+    }
+
+    @Test
     @DisplayName("T-0522: each gateway's processes are its producer and bind by name; the admin is 4095; no gateway "
             + "follows migrations when there are several")
     void eachGatewayIsItsProducerAndBindsByName() {

@@ -15,7 +15,6 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.jctools.queues.MpscArrayQueue;
 import org.jspecify.annotations.Nullable;
 
-import com.soliscode.market.api.Quote;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.RfqEventJournal;
 import com.soliscode.market.api.VenueClock;
@@ -189,6 +188,7 @@ final class RfqReplayCheck {
             throw new AssertionError("ADR 065: the replay's state differs from the run's.\nrun:    " + ran
                 + "\nreplay: " + made);
         }
+        RfqSnapshotCheck.verify(run.engine, run.journal, run.args);
     }
 
     private static void applySettings(final List<Setting> settings, final long beforeSeqNo, final RfqEngine twin) {
@@ -209,36 +209,12 @@ final class RfqReplayCheck {
         };
     }
 
-    /// A digest of the state a replay rebuilds: the engine's own ([RfqEngine#stateDigest]), the last command's
-    /// number, and each RFQ open, in RFQ id order, with its deadlines, its selection and its live quotes.
+    /// A digest of the state a replay rebuilds: the engine's canonical state ([RfqEngine#canonicalState]), every
+    /// field its snapshot holds.
     ///
     /// @param engine the engine
     /// @return the digest
     static String digest(final RfqEngine engine) {
-        StringBuilder out = new StringBuilder(engine.stateDigest()).append("\nseq=").append(engine.lastSeqNo());
-        engine.forEachOpen(p -> digest(p, out));
-        return out.toString();
-    }
-
-    private static void digest(final RfqProcessor p, final StringBuilder out) {
-        out.append("\nrfq ").append(p.rfqId()).append(' ').append(p.state()).append(" instrument=")
-            .append(p.instrumentId()).append(" requester=").append(p.requesterSessionId()).append(" list=")
-            .append(p.listId()).append(" type=").append(p.requestedQuoteType()).append(" disclosure=")
-            .append(p.disclosure()).append(" size=").append(p.showsSize()).append(" close=")
-            .append(p.windowCloseTimeEpochMs()).append(" open=").append(p.quotingOpen()).append(" generation=")
-            .append(p.selectionGeneration()).append(" countered=").append(p.counterQuoteId()).append(" invited=");
-        for (int i = 0; i < p.invitedCount(); i++) {
-            out.append(p.invitedDealer(i)).append(',');
-        }
-        out.append("\n  held ").append(p.held()).append("\n  selection ").append(p.selection());
-        for (final Quote q : p.quoteCollector().collectAllActiveQuotes()) {
-            QuoteEntry e = (QuoteEntry) q;
-            out.append("\n  quote ").append(e.quoteId()).append(" dealer=").append(e.dealerSessionId())
-                .append(' ').append(e.bidPrice()).append('/').append(e.askPrice()).append(" size=")
-                .append(e.statedBidQuantity()).append('/').append(e.statedOfferQuantity()).append('/')
-                .append(e.quantity()).append(" type=").append(e.quoteType()).append(" until=")
-                .append(e.validUntilTime()).append(" account=").append(e.accountId()).append(" tradeable=")
-                .append(e.isTradeable());
-        }
+        return engine.canonicalState();
     }
 }

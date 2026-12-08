@@ -142,6 +142,32 @@ public final class RfqHeld {
         this.negotiationDeadlineMs = deadlineMs;
     }
 
+    /// ADR 066 (T-0614, section 4): sets everything the RFQ holds, from the engine's snapshot.
+    ///
+    /// @param type the window type, or `null`
+    /// @param durationMs the window's duration, ms
+    /// @param minDealers the quotes a MIN_DEALER window waits for
+    /// @param negotiation whether a counter is allowed
+    /// @param quoteUpdate whether a dealer may revise its quote
+    /// @param selectionTimeout the selection timeout, ms
+    /// @param withdrawOnLimit whether a dealer-limit refusal withdraws the quote
+    /// @param selector the quote selector, or `null`
+    /// @param selectionDeadline the selection deadline, or 0
+    /// @param negotiationDeadline the reply window's deadline, or 0
+    void restore(final @Nullable RfqWindowType type, final long durationMs, final int minDealers,
+                 final boolean negotiation, final boolean quoteUpdate, final long selectionTimeout,
+                 final boolean withdrawOnLimit, final @Nullable QuoteSelector selector, final long selectionDeadline,
+                 final long negotiationDeadline) {
+        window(type, durationMs, minDealers);
+        this.allowNegotiation = negotiation;
+        this.allowQuoteUpdate = quoteUpdate;
+        this.selectionTimeoutMs = selectionTimeout;
+        this.withdrawOnDealerLimit = withdrawOnLimit;
+        this.quoteSelector = selector;
+        this.selectionDeadlineMs = selectionDeadline;
+        this.negotiationDeadlineMs = negotiationDeadline;
+    }
+
     /// Clears everything, with the processor.
     void reset() {
         this.windowType = null;

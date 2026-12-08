@@ -184,8 +184,8 @@ public final class MatchingClusteredService extends ShardService {
     }
 
     @Override
-    protected int shortestEventBody() {
-        return MatchingEventReader.SHORTEST_BODY;
+    protected RecordShape recordShape() {
+        return RecordShape.MATCHING;
     }
 
     @Override

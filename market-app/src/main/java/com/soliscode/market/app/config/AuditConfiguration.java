@@ -144,15 +144,40 @@ public class AuditConfiguration {
                     new MatchingRoute(eventLog, roleDriven, outbound, channelType, chroniclePath, codecType));
         }
 
-        // RFQ trade legs.
-        RfqStores rfq = rfqStores.getIfAvailable();
-        boolean rfqResponses = beans.getBeanNamesForType(ArtioRfqResponsePoller.class, false, false).length > 0;
+        // RFQ trade legs. T-0614 (ADR 066, section 7): on RFQ's cluster every gateway copies RFQ's output, and gateway
+        // 1 alone records it, until T-0617.
+        RfqRoute rfq = rfqRoute(environment, rfqStores, beans);
         // T-0309: and each RFQ's best-execution record, by the same route.
-        BestExecutionFeed bestExecutionFeed = sources.addRfq(rfq, rfqResponses, new LazyClientIds(rfqIds),
+        BestExecutionFeed bestExecutionFeed = sources.addRfq(rfq.stores(), rfq.responses(), new LazyClientIds(rfqIds),
                 bestExecutionFeedCapacity);
         return new AuditRecording(new AuditTradeRecorder(sources.sources(), store, new AuditMetrics(), BATCH_SIZE,
                 BACKOFF_NANOS), sources.feed(), feedMatching, bestExecutionFeed != null, bestExecutionFeed,
                 clusterSource);
+    }
+
+    /// T-0614 (ADR 066, section 7): where audit reads RFQ's trades in this process: its journal and whether its
+    /// response poller feeds them; neither in a gateway of RFQ's cluster other than gateway 1, which records them all.
+    ///
+    /// @param environment the settings
+    /// @param rfqStores the RFQ stores, where RFQ runs
+    /// @param beans the beans, for the response poller
+    /// @return the route
+    static RfqRoute rfqRoute(final Environment environment, final ObjectProvider<RfqStores> rfqStores,
+            final ListableBeanFactory beans) {
+        boolean here = !RfqClusterSettings.modeOf(environment).clustered()
+                || environment.getProperty(RfqClusterSettings.PREFIX + "producer-id", Integer.class, 1) == 1;
+        if (!here) {
+            return new RfqRoute(null, false);
+        }
+        return new RfqRoute(rfqStores.getIfAvailable(),
+                beans.getBeanNamesForType(ArtioRfqResponsePoller.class, false, false).length > 0);
+    }
+
+    /// T-0614: where audit reads RFQ's trades.
+    ///
+    /// @param stores the RFQ stores, or `null` for none
+    /// @param responses whether the response poller feeds them
+    record RfqRoute(@Nullable RfqStores stores, boolean responses) {
     }
 
     /// T-0524 (ADR 063, section 2): audit's source of every shard's output, in gateway 1; `null` in another

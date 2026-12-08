@@ -307,6 +307,8 @@ scopes:
     applies: "Every topology and process role of the main venue process; read only when market.readiness-file is set."
   - prefix: market.rfq
     applies: "Every topology's rfq-active and rfq-standby roles; read only when market.rfq.enabled=true."
+  - prefix: market.rfq.cluster
+    applies: "T-0614: a process on RFQ's cluster: the session process of the application's Topologies B and C (LOCAL, with persistence), an orchestrated gateway (REMOTE) or rfq-member process (MEMBER); unread in Topology A."
   - prefix: market.rfq.enabled
     applies: "Every topology's rfq-active and rfq-standby roles, and the RFQ transport and lease beans of the Topology A, B and C bundles."
   - prefix: market.rfq.quote-window

@@ -145,7 +145,8 @@ public final class RfqCommandCodec {
                 .firmDeals(flag(command.firmDeals()))
                 .checkId(command.checkId())
                 .blockedScopeId(command.blockedScopeId())
-                .relationshipsRestricted(flag(command.relationshipsRestricted()));
+                .relationshipsRestricted(flag(command.relationshipsRestricted()))
+                .riskLegs((short) command.riskLegs());
     }
 
     private void encodeLines(final RfqCommand command) {
@@ -348,7 +349,7 @@ public final class RfqCommandCodec {
         RfqRunSettings settings = decodeSettings();
         Facts facts = new Facts(decoder.clientId(), decoder.quoteClientId(), decoder.compId(), firmDeals != 0,
                 terms, firms, restricted, List.of(allowed), checkId, riskVerdict, decoder.riskText(),
-                blockedScopeKind, blockedScopeId, settings);
+                blockedScopeKind, blockedScopeId, settings, decoder.riskLegs());
         return block.logged(List.of(named), lines, facts);
     }
 
@@ -555,15 +556,43 @@ public final class RfqCommandCodec {
     /// @param blockedScopeKind a blocked dealer's scope kind
     /// @param blockedScopeId a blocked dealer's scope id, 0 when none
     /// @param runSettings the start command's run settings, or `null`
+    /// @param riskLegs a risk answer's legs (ADR 066): [RfqCommand#RISK_LEGS_BOTH] and the other `RISK_LEG` bits
     public record Facts(String clientId, String quoteClientId, String compId, boolean firmDeals,
                         @Nullable RfqInstrumentTerms instrumentTerms, List<DealerFirm> dealerFirms,
                         boolean relationshipsRestricted, List<Integer> allowedDealerFirms, long checkId,
                         int riskVerdict, String riskText, int blockedScopeKind, int blockedScopeId,
-                        @Nullable RfqRunSettings runSettings) {
+                        @Nullable RfqRunSettings runSettings, int riskLegs) {
 
         /// A command carrying none of them.
         public static final Facts NONE = new Facts("", "", "", false, null, List.of(), false, List.of(), 0L,
                 RfqCommand.RISK_PASS, "", RfqCommand.BLOCKED_SCOPE_NONE, 0, null);
+
+        /// The facts of a command whose risk answer, if any, answers both legs.
+        ///
+        /// @param clientIdArg the client's own id for the message, empty when none
+        /// @param quoteClientIdArg the dealer's own QuoteID a cancel or status request names, empty when none
+        /// @param compIdArg a logon's CompID, empty when none
+        /// @param firmDealsArg whether a logging-on participant's firm deals
+        /// @param instrumentTermsArg a single request's instrument terms, or `null`
+        /// @param dealerFirmsArg the facts about the dealer firms a request names or its lists hold
+        /// @param relationshipsRestrictedArg whether the requester may ask only the allowed dealer firms
+        /// @param allowedDealerFirmsArg the dealer firms a restricted requester may ask
+        /// @param checkIdArg a risk answer's check id, 0 when none
+        /// @param riskVerdictArg a risk answer's verdict
+        /// @param riskTextArg a refusing risk answer's text, empty when none
+        /// @param blockedScopeKindArg a blocked dealer's scope kind
+        /// @param blockedScopeIdArg a blocked dealer's scope id, 0 when none
+        /// @param runSettingsArg the start command's run settings, or `null`
+        public Facts(final String clientIdArg, final String quoteClientIdArg, final String compIdArg, final
+                boolean firmDealsArg, final @Nullable RfqInstrumentTerms instrumentTermsArg, final
+                List<DealerFirm> dealerFirmsArg, final boolean relationshipsRestrictedArg, final List<Integer>
+                allowedDealerFirmsArg, final long checkIdArg, final int riskVerdictArg, final String
+                riskTextArg, final int blockedScopeKindArg, final int blockedScopeIdArg, final @Nullable
+                RfqRunSettings runSettingsArg) {
+            this(clientIdArg, quoteClientIdArg, compIdArg, firmDealsArg, instrumentTermsArg, dealerFirmsArg,
+                    relationshipsRestrictedArg, allowedDealerFirmsArg, checkIdArg, riskVerdictArg, riskTextArg,
+                    blockedScopeKindArg, blockedScopeIdArg, runSettingsArg, RfqCommand.RISK_LEGS_BOTH);
+        }
 
         /// Keeps unmodifiable copies of the lists.
         public Facts {
@@ -923,6 +952,11 @@ public final class RfqCommandCodec {
         @Override
         public @Nullable RfqRunSettings runSettings() {
             return facts.runSettings();
+        }
+
+        @Override
+        public int riskLegs() {
+            return facts.riskLegs() == 0 ? RISK_LEGS_BOTH : facts.riskLegs();
         }
     }
 }

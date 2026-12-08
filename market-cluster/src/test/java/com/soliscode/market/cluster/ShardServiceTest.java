@@ -35,6 +35,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// copy of the service. RFQ's cluster (#614) relies on this.
 class ShardServiceTest {
 
+    /// The minimal service's records: an event of one long.
+    private static final RecordShape SHAPE = new RecordShape(Long.BYTES, ClusterProtocol.MAX_RECORD_LENGTH);
+
     private static final Duration TIMEOUT = Duration.ofSeconds(120);
     private static final long INCARNATION = 0x0FED_CBA9_8765_4321L;
     private static final int PRODUCER = 3;
@@ -133,8 +136,8 @@ class ShardServiceTest {
         }
 
         @Override
-        protected int shortestEventBody() {
-            return Long.BYTES;
+        protected RecordShape recordShape() {
+            return SHAPE;
         }
     }
 
@@ -187,7 +190,7 @@ class ShardServiceTest {
 
         UnsafeBuffer record = new UnsafeBuffer(new byte[ClusterProtocol.MAX_RECORD_LENGTH]);
         int length = service.outputRecord(service.eventNumber(), record);
-        assertThat(OutputRecording.isRecord(record, 0, length, Long.BYTES)).isTrue();
+        assertThat(OutputRecording.isRecord(record, 0, length, SHAPE)).isTrue();
         assertThat(ClusterProtocol.kindOf(record.getInt(ClusterProtocol.OUT_KIND_OFFSET)))
                 .isEqualTo(ClusterProtocol.OUT_EVENT);
         assertThat(record.getLong(ClusterProtocol.OUT_INCARNATION_OFFSET)).isEqualTo(INCARNATION);
@@ -281,7 +284,7 @@ class ShardServiceTest {
                         (place, buffer, offset, length) -> events.add(ClusterProtocol.kindOf(buffer.getInt(
                                 offset + ClusterProtocol.OUT_KIND_OFFSET)) == ClusterProtocol.OUT_EVENT
                                 ? buffer.getLong(offset + ClusterProtocol.OUT_BODY_OFFSET) : -1L),
-                        Long.BYTES)) {
+                        SHAPE)) {
             SpikeCluster.await(() -> events.size() >= count, TIMEOUT, reader::poll, "the recording's records");
         }
         return events;

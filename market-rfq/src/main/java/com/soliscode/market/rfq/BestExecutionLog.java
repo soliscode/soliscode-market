@@ -658,6 +658,167 @@ final class BestExecutionLog implements RfqBestExecutionView {
         return -1;
     }
 
+    // --- ADR 066 (T-0614, section 4): the snapshot ---
+
+    /// Writes the record as captured so far: the run's identity, the request, the times and the end, the
+    /// dealer slots in invitation order, and the quote slots in use with their arrival order.
+    ///
+    /// @param out the snapshot
+    void write(final SnapshotOut out) {
+        out.putInt(capacity);
+        out.putString(selectionStrategy);
+        out.putLong(venueStartTimeMs);
+        out.putBoolean(opened);
+        out.putLong(rfqId);
+        out.putInt(instrumentId);
+        out.putInt(side);
+        out.putInt(tradeSide);
+        out.putLong(quantity);
+        out.putInt(quoteType);
+        out.putInt(requesterParticipantId);
+        out.putInt(requesterFirmId);
+        out.putInt(requesterAccountId);
+        out.putInt(executionMode);
+        out.putInt(presentation);
+        out.putInt(firmsAsked);
+        out.putLong(openTimeMs);
+        out.putLong(quotingClosedTimeMs);
+        out.putLong(endTimeMs);
+        out.putBoolean(endKnown);
+        out.putInt(outcome);
+        out.putString(endText);
+        out.putLong(tradeId);
+        out.putLong(executedQuoteId);
+        out.putLong(tradePrice);
+        out.putLong(tradeQuantity);
+        out.putLong(coverPrice);
+        out.putLong(coverQuoteId);
+        out.putInt(dealersAnswering);
+        out.putInt(dealersQuoting);
+        out.putInt(dealersPassing);
+        out.putInt(quotesNotListed);
+        out.putInt(dealerCount);
+        for (int d = 0; d < dealerCount; d++) {
+            out.putInt(dealerSession[d]);
+            out.putInt(dealerParticipant[d]);
+            out.putInt(dealerFirm[d]);
+            out.putBoolean(dealerQuoted[d]);
+            out.putBoolean(dealerPassed[d]);
+            out.putLong(dealerFirstResponse[d]);
+        }
+        out.putLong(nextArrival);
+        out.putInt(used);
+        for (int k = 0; k < used; k++) {
+            out.putInt(order[k]);
+        }
+        for (int s = 0; s < used; s++) {
+            writeSlot(out, s);
+        }
+    }
+
+    private void writeSlot(final SnapshotOut out, final int s) {
+        out.putLong(arrival[s]);
+        out.putLong(quoteId[s]);
+        out.putInt(quoteDealer[s]);
+        out.putInt(quoteParticipant[s]);
+        out.putInt(quoteFirm[s]);
+        out.putInt(quoteKind[s]);
+        out.putLong(bid[s]);
+        out.putLong(offer[s]);
+        out.putLong(bidSize[s]);
+        out.putLong(offerSize[s]);
+        out.putLong(validUntil[s]);
+        out.putLong(received[s]);
+        out.putLong(ended[s]);
+        out.putInt(end[s]);
+        out.putInt(bidRank[s]);
+        out.putInt(offerRank[s]);
+        out.putInt(strategyRank[s]);
+    }
+
+    /// Reads what [#write] wrote, the quote slots re-allocated to the written capacity.
+    ///
+    /// @param in the snapshot
+    void read(final SnapshotIn in) {
+        resize(in.getInt());
+        selectionStrategy = in.getString();
+        venueStartTimeMs = in.getLong();
+        opened = in.getBoolean();
+        rfqId = in.getLong();
+        instrumentId = in.getInt();
+        side = in.getInt();
+        tradeSide = in.getInt();
+        quantity = in.getLong();
+        quoteType = in.getInt();
+        requesterParticipantId = in.getInt();
+        requesterFirmId = in.getInt();
+        requesterAccountId = in.getInt();
+        executionMode = in.getInt();
+        presentation = in.getInt();
+        firmsAsked = in.getInt();
+        openTimeMs = in.getLong();
+        quotingClosedTimeMs = in.getLong();
+        endTimeMs = in.getLong();
+        endKnown = in.getBoolean();
+        outcome = in.getInt();
+        endText = in.getString();
+        tradeId = in.getLong();
+        executedQuoteId = in.getLong();
+        tradePrice = in.getLong();
+        tradeQuantity = in.getLong();
+        coverPrice = in.getLong();
+        coverQuoteId = in.getLong();
+        dealersAnswering = in.getInt();
+        dealersQuoting = in.getInt();
+        dealersPassing = in.getInt();
+        quotesNotListed = in.getInt();
+        readDealers(in);
+        nextArrival = in.getLong();
+        used = in.getInt();
+        for (int k = 0; k < used; k++) {
+            order[k] = in.getInt();
+        }
+        for (int s = 0; s < used; s++) {
+            readSlot(in, s);
+        }
+    }
+
+    private void readDealers(final SnapshotIn in) {
+        dealerCount = in.getInt();
+        if (dealerCount > dealerSession.length) {
+            throw new IllegalStateException("RFQ snapshot: " + dealerCount + " dealers in a best-execution record, "
+                + "the processor has " + dealerSession.length);
+        }
+        for (int d = 0; d < dealerCount; d++) {
+            dealerSession[d] = in.getInt();
+            dealerParticipant[d] = in.getInt();
+            dealerFirm[d] = in.getInt();
+            dealerQuoted[d] = in.getBoolean();
+            dealerPassed[d] = in.getBoolean();
+            dealerFirstResponse[d] = in.getLong();
+        }
+    }
+
+    private void readSlot(final SnapshotIn in, final int s) {
+        arrival[s] = in.getLong();
+        quoteId[s] = in.getLong();
+        quoteDealer[s] = in.getInt();
+        quoteParticipant[s] = in.getInt();
+        quoteFirm[s] = in.getInt();
+        quoteKind[s] = in.getInt();
+        bid[s] = in.getLong();
+        offer[s] = in.getLong();
+        bidSize[s] = in.getLong();
+        offerSize[s] = in.getLong();
+        validUntil[s] = in.getLong();
+        received[s] = in.getLong();
+        ended[s] = in.getLong();
+        end[s] = in.getInt();
+        bidRank[s] = in.getInt();
+        offerRank[s] = in.getInt();
+        strategyRank[s] = in.getInt();
+    }
+
     // --- the view ---
 
     @Override public long venueStartTimeMs() { return venueStartTimeMs; }

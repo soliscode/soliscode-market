@@ -21,4 +21,12 @@ interface EventWriter {
     /// @param offset where the event's body starts
     /// @return the body's length, or -1 if the message is not an event of the service
     int write(Object message, UnsafeBuffer buffer, int offset);
+
+    /// T-0614 (ADR 066, section 3): the service's largest record, header included: the size of the
+    /// output ring's slots and of the encode buffer.
+    ///
+    /// @return the length; matching's [ClusterProtocol#MAX_RECORD_LENGTH] by default
+    default int maxRecordLength() {
+        return ClusterProtocol.MAX_RECORD_LENGTH;
+    }
 }

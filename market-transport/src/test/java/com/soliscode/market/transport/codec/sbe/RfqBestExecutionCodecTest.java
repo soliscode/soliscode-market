@@ -54,6 +54,18 @@ class RfqBestExecutionCodecTest {
     }
 
     @Test
+    @DisplayName("T-0614: a copy of an output record keeps its record number and log incarnation")
+    void aCopyKeepsItsRecord() {
+        RfqBestExecution in = BestExecutionFixtures.record(9L, 2, 2, "");
+
+        codec.encode(new RfqBestExecutionEvent(in, RfqEventCodec.SCHEMA_VERSION, 20L, 0x51L), buffer, 0);
+        RfqEvent out = codec.decode(buffer, 0);
+
+        assertThat(out.recordNumber()).isEqualTo(20L);
+        assertThat(out.logIncarnation()).isEqualTo(0x51L);
+    }
+
+    @Test
     @DisplayName("a small record round trips and non ascii is written as a question mark")
     void aSmallRecordRoundTripsAndNonAsciiIsWrittenAsAQuestionMark() {
         RfqBestExecution in = BestExecutionFixtures.record(7L, 3, 5, "Cancelled by requester é");

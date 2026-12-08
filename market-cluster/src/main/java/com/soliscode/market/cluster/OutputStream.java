@@ -48,7 +48,6 @@ import io.aeron.Publication;
 /// Thread safety: the service thread only.
 final class OutputStream implements Transport<Object, Object>, MarketDataOutput {
 
-    private static final int SLOT = ClusterProtocol.MAX_RECORD_LENGTH;
     private static final int REPLAY_BATCH = 256;
     private static final int RECORD_BATCH = 256;
 
@@ -80,8 +79,10 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     private final int mask;
     private final UnsafeBuffer ring;
     private final int[] lengths;
-    private final ByteBuffer encodeBuffer = BufferUtil.allocateDirectAligned(SLOT, 64);
-    private final UnsafeBuffer encodeView = new UnsafeBuffer(encodeBuffer);
+    /// T-0614 (ADR 066, section 3): the service's largest record, the size of a ring slot.
+    private final int slotLength;
+    private final ByteBuffer encodeBuffer;
+    private final UnsafeBuffer encodeView;
     /// T-0616: the service's events, as [ClusterProtocol#OUT_EVENT] bodies.
     private final EventWriter writer;
 
@@ -105,7 +106,7 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     private long replayNext;
     private long replayEnd;
     /// T-0533: the handover of the recording's publication; shared with the recorder thread.
-    private final RecordingHandover handover = new RecordingHandover();
+    private final RecordingHandover handover;
     private Forks forks = incarnationArg -> -1L;
     /// T-0533: whether the service owns the recording's publication.
     private boolean recording;
@@ -134,7 +135,11 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         this.capacity = capacityArg;
         this.writer = writerArg;
         this.mask = capacityArg - 1;
-        this.ring = new UnsafeBuffer(BufferUtil.allocateDirectAligned(capacityArg * SLOT, 64));
+        this.slotLength = writerArg.maxRecordLength();
+        this.encodeBuffer = BufferUtil.allocateDirectAligned(slotLength, 64);
+        this.encodeView = new UnsafeBuffer(encodeBuffer);
+        this.handover = new RecordingHandover(slotLength);
+        this.ring = new UnsafeBuffer(BufferUtil.allocateDirectAligned(capacityArg * slotLength, 64));
         this.lengths = new int[capacityArg];
     }
 
@@ -304,7 +309,7 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
     /// @return the record's length
     int read(final long number, final org.agrona.MutableDirectBuffer target) {
         int slot = (int) (number & mask);
-        target.putBytes(0, ring, slot * SLOT, lengths[slot]);
+        target.putBytes(0, ring, slot * slotLength, lengths[slot]);
         return lengths[slot];
     }
 
@@ -357,9 +362,9 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         if (muted) {
             return;
         }
-        if (ClusterProtocol.OUT_MD_BODY_OFFSET + length > SLOT) {
+        if (ClusterProtocol.OUT_MD_BODY_OFFSET + length > slotLength) {
             throw new IllegalStateException("market-data record of " + length + " bytes; at most "
-                    + (SLOT - ClusterProtocol.OUT_MD_BODY_OFFSET));
+                    + (slotLength - ClusterProtocol.OUT_MD_BODY_OFFSET));
         }
         long number = marketDataNumber + 1;
         marketDataNumber = number;
@@ -422,7 +427,7 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         if (recording && recordNext <= number - capacity) {
             giveBack();
         }
-        ring.putBytes(slot * SLOT, encodeView, 0, length);
+        ring.putBytes(slot * slotLength, encodeView, 0, length);
         lengths[slot] = length;
         if (leader) {
             offer(slot);
@@ -444,9 +449,9 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         if (out == null) {
             return false;
         }
-        long result = out.offer(ring, slot * SLOT, lengths[slot]);
+        long result = out.offer(ring, slot * slotLength, lengths[slot]);
         if (result <= 0 && result == Publication.ADMIN_ACTION) {
-            result = out.offer(ring, slot * SLOT, lengths[slot]);
+            result = out.offer(ring, slot * slotLength, lengths[slot]);
         }
         if (result <= 0) {
             handover.stalled();
@@ -469,11 +474,11 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         if (number == fillFrom - 1 && last != null && !sameRecord(slot, last, fillTailLength)) {
             throw new RecordingRefusedException("the output recording's last record, number " + number
                     + ", is not the one that this log makes: " + describe(last) + " recorded, "
-                    + describe(ring, slot * SLOT) + " made again");
+                    + describe(ring, slot * slotLength) + " made again");
         }
         FillSink sink = fillSink;
         if (number >= fillFrom && sink != null) {
-            sink.write(number, ring, slot * SLOT, lengths[slot]);
+            sink.write(number, ring, slot * slotLength, lengths[slot]);
         }
     }
 
@@ -481,7 +486,7 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         if (lengths[slot] != length) {
             return false;
         }
-        int at = slot * SLOT;
+        int at = slot * slotLength;
         for (int i = 0; i < length; i++) {
             if (ring.getByte(at + i) != record.getByte(i)) {
                 return false;
@@ -531,7 +536,7 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
                 if (!sameRecord((int) (last & mask), handover.tail(), handover.tailLength())) {
                     handover.refuse("the output recording's last record, number " + last + ", is not the one that "
                             + "this log makes: " + describe(handover.tail()) + " recorded, "
-                            + describe(ring, (int) (last & mask) * SLOT) + " made");
+                            + describe(ring, (int) (last & mask) * slotLength) + " made");
                     return;
                 }
             } else if (!endsAtSnapshot(last)) {
@@ -659,11 +664,11 @@ final class OutputStream implements Transport<Object, Object>, MarketDataOutput 
         if (out == null) {
             return false;
         }
-        long result = out.offer(ring, slot * SLOT, lengths[slot]);
+        long result = out.offer(ring, slot * slotLength, lengths[slot]);
         if (result > 0) {
             return true;
         }
-        if (result != Publication.ADMIN_ACTION || out.offer(ring, slot * SLOT, lengths[slot]) <= 0) {
+        if (result != Publication.ADMIN_ACTION || out.offer(ring, slot * slotLength, lengths[slot]) <= 0) {
             offerFailures++;
             return false;
         }

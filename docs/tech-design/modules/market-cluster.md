@@ -282,3 +282,21 @@ Nothing moves between threads. The hooks are abstract methods and the writers an
 - **The existing tests** check that nothing else changed: their assertions stay; what changes is references and signatures (`OutputStreamReader<MatchingEvent>`, constants moved to `MatchingProtocol`, `wholeEntry` called through matching's format, `restoreState(bytes)` in place of `restoreState(bytes, venue)`, the shortest event body passed to the recording's readers, types inherited by `ClusterCommandClient` and `MatchingClusterMember` named through `ShardClient` and `ShardMember`, as ErrorProne's `NonCanonicalType` requires).
 - **A client left open** outlives its media driver, and Aeron's default error handler then ends the process (`System.exit(-1)`): a test that connects a client closes it before the cluster (`ShardClientFormatFixtureTest`, `ShardServiceTest`).
 - **`ShardServiceTest`** (new): a minimal service of its own (a command of one long, an event of one long, `shortestBody` 8) launched by `ShardMember` as a one-member cluster with its recorder: incarnation, a numbered command applied once, a duplicate and a gap refused, an unknown kind ignored, an event in the output with its identity, a replay, a snapshot and restart, the output recording read by an `OutputRecordingScan`, and a gap filled by its detached copy. It is the check that the shard runs without matching, which RFQ's cluster (#614) relies on.
+
+## RFQ on a cluster of its own (T-0614)
+
+ADR 066: RFQ's engine as a shard service (shard 15), with the shard made to carry a service's own sizes, timers and
+clock.
+
+| Class | Responsibility |
+|---|---|
+| `RfqClusteredService` | Extends `ShardService`: a `COMMAND` is one `RfqCommand` (`RfqCommandCodec`), applied by the engine under the command number and log time; a codec failure or a client's `SESSIONS_CLEARED` is refused (`refusedCommands()`). Timer events (`applyServiceTimer`) apply `KeyedRfqTimers.timerFired`; a new epoch (`onEpochOpened`) marks its producer's sessions to clear. Its journal is the output; its snapshot the engine's state; its digest the engine's. A start command (`VENUE_RESTARTED`) sets the venue clock's mapping (log time → venue time, venue deadlines → cluster timers, `KeyedRfqTimers.rearmAll` on a change) and clears its producer's sessions if its epoch is new, under its restart mode |
+| `RfqClusterMember` | `ShardMember<RfqClusteredService>`: gaps filled, no pruning or retention |
+| `RfqClusterTransport` | A gateway's producer: `ShardClient<RfqCommand>` under a lock, `send` never waits (a full outbox answers `false`), its own thread polls the client and sends `ALIVE` every second; `awaitEpoch` |
+| `RfqCommandWriter`, `RfqEventWriter`, `RfqEventReader`, `RfqProtocol` | The codecs on the shard; shard 15, 65,536-byte requests, 32,768-byte records, `SHAPE`, `bestExecutionBodyLength` |
+| `RecordShape` | The shortest event body and the longest record, which the recording's readers take (`MATCHING`, `RfqProtocol.SHAPE`) |
+
+**The shard's changes.** `EventWriter`, `EventReader` and `CommandWriter` name their longest record or request (matching's by default); `OutputStream`'s slot, `OutputStreamReader`'s hold (`holdFor`) and the recording's checks take them; `ShardClient` and `ShardMember` size the ingress term from the longest request (`ClusterProtocol.ingressTermLength`). `OutputStreamReader` (`FragmentAssembler`) and `OutputRecordingReader` (`ImageFragmentAssembler`) reassemble records longer than an MTU; `OutputRecording.readEnd` cuts a tail of a record's opening fragments; `MemberArchive`'s assembler passes over fragments before a first one. `ShardService` gives its service `scheduleTimer`/`cancelTimer` (retried, nothing on a detached copy), `applyServiceTimer` (a timer event is an unnumbered entry with a command number of its own), `onEpochOpened` and `maxRequestLength`; `OutputGapFiller` replays timer events.
+
+**Tests.** `RfqClusteredServiceTest` (unit), `ShardServiceSizesTest` (large requests and records, a timer, the gap filler, a restart), `OutputRecordingTest` (torn fragmented tails), `RfqClusterTest` (three members: majority, leader loss, snapshot and whole-cluster restarts).
+

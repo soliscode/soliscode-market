@@ -2,11 +2,16 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.transport.codec.sbe.generated"
                    id="1"
-                   version="19"
+                   version="20"
                    semanticVersion="2.0"
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
 
+  <!-- Schema version 20 (T-0614, ADR 066): RFQ on a cluster of its own. RfqCommand: a risk answer names
+       the legs it answers (riskLegs, uint8 at 133, in the padding; 1 requester, 2 dealer, 3 both).
+       RfqEvent (block 200): the output record's number (recordNumber, 184) and log incarnation
+       (logIncarnation, 192) a gateway's copy was made from, 0 outside a cluster. The RFQ codecs read
+       only this version. Other messages are unchanged. -->
   <!-- Schema version 19 (T-0310, ADR 065): the RFQ engine replayable from its command log.
        RfqCommand (block 136): the risk answer's verdict (117), blocked scope kind (118) and id (128),
        check id (120); whether a logging-on participant's firm deals (119); whether the requester's
@@ -299,7 +304,9 @@
     <field name="blockedScopeId" id="97" type="int32" offset="128"/>
     <!-- T-0310: on QUOTE_REQUEST, 1 when the requester may ask only allowedDealerFirms -->
     <field name="relationshipsRestricted" id="98" type="uint8" offset="132"/>
-    <!-- 3 bytes padding to 136 -->
+    <!-- T-0614 (ADR 066): a RISK_ANSWER's legs: 1 the requester's, 2 the dealer's, 3 both -->
+    <field name="riskLegs"      id="99" type="uint8"  offset="133" sinceVersion="20"/>
+    <!-- 2 bytes padding to 136 -->
     <group name="namedDealers" id="21" dimensionType="groupSizeEncoding" blockLength="4">
       <field name="dealerFirmId" id="22" type="int32" offset="0"/>
     </group>
@@ -408,9 +415,9 @@
   </sbe:message>
 
   <!--
-    RfqEvent (templateId=6, blockLength=184; schema version 19, ADR 048, ADR 049, ADR 065)
+    RfqEvent (templateId=6, blockLength=200; schema version 20, ADR 048, ADR 049, ADR 065, ADR 066)
   -->
-  <sbe:message name="RfqEvent" id="6" blockLength="184"
+  <sbe:message name="RfqEvent" id="6" blockLength="200"
                description="Event from RFQ engine to session layer, as the RFQ event journal keeps it">
     <field name="eventType"       id="1"  type="uint8"  offset="0"/>
     <field name="status"          id="3"  type="uint8"  offset="1"/>
@@ -449,6 +456,9 @@
     <field name="clientIdKind"          id="33" type="uint8" offset="180" sinceVersion="19"/>
     <field name="counterpartySide"      id="34" type="int8"  offset="181" sinceVersion="19"/>
     <!-- 2 bytes padding to 184 -->
+    <!-- T-0614 (ADR 066): the output record a gateway's copy was made from, 0 outside a cluster -->
+    <field name="recordNumber"          id="35" type="int64" offset="184" sinceVersion="20"/>
+    <field name="logIncarnation"        id="36" type="int64" offset="192" sinceVersion="20"/>
     <data  name="text"            id="14" type="varStringEncoding"/>
   </sbe:message>
 

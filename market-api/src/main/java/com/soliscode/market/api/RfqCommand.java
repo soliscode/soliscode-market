@@ -61,6 +61,19 @@ public interface RfqCommand {
     /// account.
     int BLOCKED_SCOPE_ACCOUNT = 3;
 
+    /// ADR 066 (T-0614): a [RfqCommandType#RISK_ANSWER]'s [#riskLegs] bit for the requester's leg.
+    int RISK_LEG_REQUESTER = 1;
+    /// ADR 066: a [RfqCommandType#RISK_ANSWER]'s [#riskLegs] bit for the dealer's leg.
+    int RISK_LEG_DEALER = 2;
+    /// ADR 066: a [RfqCommandType#RISK_ANSWER] answering both legs (Topology A, or both legs on one gateway).
+    int RISK_LEGS_BOTH = RISK_LEG_REQUESTER | RISK_LEG_DEALER;
+
+    /// ADR 066 (T-0614): a [RfqCommandType#SESSIONS_CLEARED]'s mode ([#side]): the producer's sessions end
+    /// with the disconnect rules (`market.rfq.restart.open-rfqs` END).
+    int SESSIONS_CLEARED_END = 0;
+    /// ADR 066: the producer's sessions are cleared without the disconnect rules; its RFQs go on (REBUILD).
+    int SESSIONS_CLEARED_REBUILD = 1;
+
     /// Command type discriminator: an [RfqCommandType] wire value.
     ///
     /// @return the command type wire value
@@ -460,6 +473,14 @@ public interface RfqCommand {
     /// @return the id, or 0
     default int blockedScopeId() {
         return 0;
+    }
+
+    /// ADR 066 (T-0614): on a [RfqCommandType#RISK_ANSWER], the legs it answers: [#RISK_LEG_REQUESTER],
+    /// [#RISK_LEG_DEALER] or both ([#RISK_LEGS_BOTH], the default); 0 is read as both.
+    ///
+    /// @return the legs' bits
+    default int riskLegs() {
+        return RISK_LEGS_BOTH;
     }
 
     /// ADR 065: on the start command ([RfqCommandType#VENUE_RESTARTED]), the run's venue settings and

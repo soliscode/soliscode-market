@@ -32,6 +32,7 @@ import com.soliscode.market.session.GtdExpiryMonitor;
 import com.soliscode.market.session.LogBlocks;
 import com.soliscode.market.session.OpenOrderTrackers;
 import com.soliscode.market.session.OrderContextStore;
+import com.soliscode.market.session.PositionFillHandler;
 import com.soliscode.market.session.PositionStore;
 import com.soliscode.market.session.ReadBackInstaller;
 import com.soliscode.market.session.RestingOrderCounts;
@@ -79,6 +80,7 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
     private @Nullable FirmOpenOrderTracker firmExposure;
     private @Nullable PositionStore positions;
     private @Nullable DailyVolumeStore dailyVolumes;
+    private @Nullable PositionFillHandler rfqShare;
     private @Nullable BlockSweep sweep;
 
     GatewayStateInstaller(final OrderContextStore storeArg, final @Nullable OpenOrderTrackers exposureArg,
@@ -113,6 +115,14 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
         this.dailyVolumes = dailyVolumesArg;
     }
 
+    /// T-0614 (ADR 066, section 9): what keeps RFQ's share of the positions and daily volumes, which the replicas
+    /// do not hold: put back after the stores start again.
+    ///
+    /// @param fills the fill handler, or `null` where RFQ does not run
+    void rfqShare(final @Nullable PositionFillHandler fills) {
+        this.rfqShare = fills;
+    }
+
     /// T-0587 (ADR 059, section 6): the sweep, whose [LogBlocks] the read-back installs every shard's
     /// blocks and breach states in, and which then sweeps the orders read back.
     ///
@@ -132,11 +142,19 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
         if (firmExposure != null) {
             firmExposure.reset();
         }
-        if (positions != null) {
-            positions.resetAll();
-        }
-        if (dailyVolumes != null) {
-            dailyVolumes.resetAll();
+        Runnable ownShare = () -> {
+            if (positions != null) {
+                positions.resetAll();
+            }
+            if (dailyVolumes != null) {
+                dailyVolumes.resetAll();
+            }
+        };
+        PositionFillHandler fills = rfqShare;
+        if (fills != null) {
+            fills.resetKeepingRfq(ownShare); // T-0614: the replicas hold no RFQ trade
+        } else {
+            ownShare.run();
         }
         if (exposure != null) {
             exposure.reset();
@@ -156,8 +174,10 @@ final class GatewayStateInstaller implements GatewayReadBack.Installer {
     private void ownTotals(final State state) {
         PositionStore own = positions;
         if (own != null) {
+            // Added, not set: [#reset] started the store again with RFQ's share in it (T-0614).
             for (final ReadBackProtocol.OwnPosition row : state.positions()) {
-                own.reset(row.account(), row.instrument(), row.bought(), row.sold());
+                own.onFill(row.account(), row.instrument(), 0, row.bought());
+                own.onFill(row.account(), row.instrument(), 1, row.sold());
             }
         }
         DailyVolumeStore day = dailyVolumes;

@@ -188,4 +188,50 @@ public class QuoteEntry implements Quote {
         this.bidQuantity = 0;
         this.offerQuantity = 0;
     }
+
+    /// ADR 066 (T-0614, section 4): writes the entry for the engine's snapshot.
+    ///
+    /// @param out the snapshot
+    void write(final SnapshotOut out) {
+        out.putInt(dealerSessionId);
+        out.putLong(quoteId);
+        out.putLong(bidPrice);
+        out.putLong(askPrice);
+        out.putLong(quantity);
+        out.putInt(quoteType);
+        out.putLong(validUntilTime);
+        out.putInt(state);
+        out.putInt(accountId);
+        out.putLong(statedBidQuantity);
+        out.putLong(statedOfferQuantity);
+        out.putLong(bidQuantity);
+        out.putLong(offerQuantity);
+    }
+
+    /// ADR 066: reads what [#write] wrote.
+    ///
+    /// @param in the snapshot
+    void read(final SnapshotIn in) {
+        dealerSessionId = in.getInt();
+        quoteId = in.getLong();
+        bidPrice = in.getLong();
+        askPrice = in.getLong();
+        quantity = in.getLong();
+        quoteType = in.getInt();
+        validUntilTime = in.getLong();
+        state = in.getInt();
+        accountId = in.getInt();
+        statedBidQuantity = in.getLong();
+        statedOfferQuantity = in.getLong();
+        bidQuantity = in.getLong();
+        offerQuantity = in.getLong();
+    }
+
+    /// Every field; the state digest's.
+    @Override
+    public String toString() {
+        return dealerSessionId + "/" + quoteId + '/' + bidPrice + '/' + askPrice + '/' + quantity + '/' + quoteType
+            + '/' + validUntilTime + '/' + state + '/' + accountId + '/' + statedBidQuantity + '/'
+            + statedOfferQuantity + '/' + bidQuantity + '/' + offerQuantity;
+    }
 }

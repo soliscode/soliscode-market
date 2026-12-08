@@ -1096,6 +1096,17 @@ models", numbered as sent), since a line naming the requester would name it on e
   disconnects ended, while the venue remembers the RFQ. A trade done before the restart stands; its
   reports keep their ExecIDs and trade id. Ids continue: the next RFQ's id is above every
   earlier one. Topology A keeps nothing across a restart.
+- **RFQ on its cluster** (T-0614, ADR 066: Topologies B and C, with persistence, and every orchestrated
+  deployment). A restart of RFQ's cluster, or the loss of its leader, ends no RFQ: the RFQs open go on with
+  their timers, and the participants' sessions (the gateways') stay logged on. **A gateway's restart** is what
+  ends its participants' RFQs under `END`: by the disconnect rules (Rule DC-1, DC-2), Text "Requester
+  disconnected" to the requester (QuoteStatusReport 297=6) and to every dealer it invited (QuoteResponse 694=6),
+  and "Quote withdrawn: the dealer disconnected" for its dealers' quotes, sent at logon as above; in the
+  one-gateway Topologies B and C that is every RFQ, as "Venue restarted" was. Under `REBUILD` (one gateway only)
+  they go on. ExecIDs and trade ids come from RFQ's output record (`<incarnation hex>…`, as a matching shard's),
+  and do not repeat after its directories are moved away; an RFQ trade's market-data print still carries the bare
+  trade number (the plugin API's `TradePrintEvent.tradeIncarnation` is 0 for an RFQ trade; #628). A gateway sends
+  RFQ messages only to the sessions reference data assigns to it.
   Under `REBUILD` (T-0310, ADR 065) nothing is ended at the restart: each RFQ open goes on, under its
   own ids, and its participants log on again to find it in progress. A deadline that passed while the
   venue was down (the window, a quote's ValidUntilTime, the selection timeout) is applied at once, so
@@ -1281,6 +1292,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | A dealer's accept or decline: no counter outstanding on its quote ("No counter outstanding on this quote"), an accept whose Price is not the counter's ("Price (44) is not the counter's price"), past the quote's ValidUntilTime, on an RFQ that has ended ("The RFQ has ended"), the dealer killed or suspended ("Kill switch active", "Firm suspended"), the trade refused by its own risk limits (the check's text) or the requester's ("The counter could not be traded"; the requester is told "Counter ended: " and its own reason), a QuoteRespID already used (T-0357) | QuoteStatusReport | 297 = 5 (Rejected), QuoteID the dealer's own |
 | Quote: QuoteType 3 (Counter) not answering an outstanding counter ("QuoteType 3 (Counter) answers a counter"), or an indicative quote answering one ("A counter is answered by a firm quote: QuoteType 0 is refused") (T-0357) | QuoteStatusReport | 297 = 5 (Rejected) |
 | A requester's QuoteCancel | BusinessMessageReject | 380 = 6 (Not Authorized), Text "A requester ends its RFQ with QuoteResponse QuoteRespType 6 (Pass)" |
+| An RFQ request whose log entry would pass 65,536 bytes (T-0614, ADR 066: on RFQ's cluster; a long list of many-dealer lines) | BusinessMessageReject | Text "Request too large: *n* bytes, the venue's limit is 65536"; the request reaches no RFQ |
 | Any RFQ message while the RFQ engine's queue is full, or (T-0310) while the session's own logon or logoff waits for room in it, so that the engine never sees a session's message before its logon nor after its logoff | BusinessMessageReject | 380 = 3, Text "Venue busy - request not processed (queue full)"; the message reaches no RFQ, so the engine has used up none of its ids |
 | QuoteResponse or NewOrderSingle (D): the requester's gateway does not answer the trade's risk check within `market.rfq.risk.answer-timeout` (T-0310, Rule RK) | ExecutionReport | 150 = 8, 39 = 8, Text "Risk check unavailable"; under AUTO_BEST the next quote is tried |
 | QuoteResponse Hit/Lift or Counter, or a dealer's answer to a counter, on an RFQ whose trade's risk check is pending (T-0310) | as the message's other refusals | Text "Selection in progress" |
@@ -1292,7 +1304,7 @@ The reason is always in Text (58), in the words of Feature 011.
 | `quote-presentation` (venue `market.rfq.quote-presentation`, group `market.instrument-groups.groups[*].rfq-quote-presentation`, instrument `market.instruments[*].rfq.quote-presentation`) | `LIVE`, `SEALED` | `LIVE` | When the requester sees quotes (Presentation) |
 | Dealer list (instrument `market.instruments[*].rfq.dealers`, group `market.instrument-groups.groups[*].rfq-dealers`; both changeable through the admin API) | SenderCompIDs | as `no-dealer-list` says | Which dealers are invited (below) |
 | `market.rfq.no-dealer-list` | `EVERYONE`, `REJECT` | `EVERYONE` | What a request on an instrument that names no dealer list gets: every dealer logged on, or a refusal (658 = 8, "No dealer list for this instrument") (T-0352) |
-| `market.rfq.restart.open-rfqs` | `END`, `REBUILD` | `END` | What a restart does with an RFQ that was open: ends it, "Venue restarted", or (`REBUILD`, T-0310) keeps it going (above). No effect in Topology A, where `REBUILD` is refused at start-up (T-0306) |
+| `market.rfq.restart.open-rfqs` | `END`, `REBUILD` | `END` | What a restart does with an RFQ that was open. On RFQ's cluster (T-0614): what a gateway's restart does to its sessions: `END` applies the disconnect rules, `REBUILD` keeps its RFQs going, refused with more than one gateway (above). No effect in Topology A, where `REBUILD` is refused at start-up (T-0306) |
 | `anonymization.strategy` (venue `market.rfq.anonymization.strategy`, group `market.instrument-groups.groups[*].rfq-anonymization-strategy`, instrument `market.instruments[*].rfq.anonymization-strategy`; an instrument's changeable through `POST` and `PATCH /admin/instruments/{id}` `rfqAnonymizationStrategy`) | `FULL_DISCLOSURE`, `ANONYMOUS`, `POST_TRADE` | `ANONYMOUS` | Who is named, and where ("Who is named", T-0313) |
 | `anonymization.min-dealers` (venue `market.rfq.anonymization.min-dealers`, group `rfq-anonymization-min-dealers`, instrument `rfq.anonymization-min-dealers`; admin `rfqAnonymizationMinDealers`) | 1 to `max-dealers` | 1 | The fewest dealer firms an `ANONYMOUS` request must reach (T-0313) |
 | `market.rfq.quantity-matching` | `EXACT`, `DEALER_QUANTITY`, `MINIMUM` | `EXACT` | Whether a quote of another size than the request's is taken (each side on its own, T-0358), and what an acceptance without OrderQty trades: the requested quantity, the side's size, or the smaller (TE-4). A fill's `OrderQty`, `LastQty` and `CumQty` are the traded quantity |

@@ -30,7 +30,6 @@ import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.cluster.ClusterSessionTransport;
 import com.soliscode.market.cluster.ShardedClusterTransport;
 import com.soliscode.market.eod.EodController;
-import com.soliscode.market.rfq.RfqEngine;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.DailyVolumeStore;
 import com.soliscode.market.session.MutableRfqCommand;
@@ -157,9 +156,10 @@ public class EndOfDayConfiguration {
             run.follow();
         }
         // T-0307 (ADR 049): where the RFQ engine runs, the end of each day is cut in its journal too.
-        // Whether the RFQ engine runs here, from the bean definitions (creating it now would bring its
-        // beans forward, before the configuration database is migrated); its transport when the cut is sent.
-        if (beans.getBeanNamesForType(RfqEngine.class, false, false).length > 0) {
+        // Whether RFQ runs here (its engine, or T-0614 its gateway to RFQ's cluster), from the bean definitions
+        // (creating them now would bring their beans forward, before the configuration database is migrated); its
+        // transport when the cut is sent.
+        if (beans.getBeanNamesForType(RfqCommandOutbox.class, false, false).length > 0) {
             run.setRfqCut(date -> sendRfqCut(rfqVenueCommands.getIfAvailable(), date));
             run.setRfqLatestMarker(() -> {
                 EodConfiguration.RfqSettlementSource latest = rfqLatest.getIfAvailable();

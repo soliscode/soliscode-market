@@ -30,6 +30,11 @@ public final class PositionFillHandler {
     private final PositionStore positionStore;
     private final DailyVolumeStore dailyVolumeStore;
     private final OrderContextStore orderContextStore;
+    /// T-0614 (ADR 066, section 9): RFQ's share of the positions, which a matching cluster's read-back (whose
+    /// replicas hold no RFQ trade) puts back after it starts the stores again ([#resetKeepingRfq]).
+    private final PositionStore rfqPositions = new PositionStore();
+    /// T-0614: RFQ's share of the daily volumes since RFQ's last end-of-day cut.
+    private final DailyVolumeStore rfqVolumes = new DailyVolumeStore();
     /// T-0289: each instrument's notional basis; `null` counts every instrument per unit, × 1.
     private volatile @Nullable EffectiveConfigLookup notionalBases;
 
@@ -94,11 +99,48 @@ public final class PositionFillHandler {
     /// @param side 0 buy, 1 sell
     /// @param quantity the quantity
     /// @param price the price (`PriceScale`)
-    public void onRfqTrade(final int accountId, final int instrumentId, final int side, final long quantity,
-                           final long price) {
+    public synchronized void onRfqTrade(final int accountId, final int instrumentId, final int side,
+                                        final long quantity, final long price) {
         EffectiveConfigLookup bases = notionalBases;
         NotionalBasis basis = bases != null ? bases.notionalBasis(instrumentId) : NotionalBasis.DEFAULT;
+        long notional = basis.notional(quantity, price);
         positionStore.onFill(accountId, instrumentId, side, quantity);
-        dailyVolumeStore.onFill(accountId, instrumentId, quantity, basis.notional(quantity, price));
+        dailyVolumeStore.onFill(accountId, instrumentId, quantity, notional);
+        rfqPositions.onFill(accountId, instrumentId, side, quantity);
+        rfqVolumes.onFill(accountId, instrumentId, quantity, notional);
+    }
+
+    /// T-0614 (ADR 066, section 9): RFQ's end-of-day cut: RFQ's share of the daily volumes starts again.
+    public synchronized void onRfqDayCut() {
+        rfqVolumes.resetAll();
+    }
+
+    /// T-0614 (ADR 066, section 9): starts the stores again (a matching cluster's read-back, before it installs
+    /// its share) and puts RFQ's share back, with no RFQ trade counted in between.
+    ///
+    /// @param reset what starts the stores again
+    public synchronized void resetKeepingRfq(final Runnable reset) {
+        reset.run();
+        rfqPositions.forEach((key, record) -> {
+            int account = (int) (key >>> 32);
+            int instrument = (int) (long) key;
+            positionStore.onFill(account, instrument, 0, record.longQty());
+            positionStore.onFill(account, instrument, 1, record.shortQty());
+        });
+        rfqVolumes.forEach((key, record) -> dailyVolumeStore.onFill((int) (key >>> 32), (int) (long) key,
+                record.dailyCumQty(), record.dailyCumNotional()));
+    }
+
+    /// T-0614 (ADR 066, section 9): an RFQ trade's leg of an earlier day, read again at a gateway's start: its
+    /// position only, the daily volume having started again since.
+    ///
+    /// @param accountId the leg's account
+    /// @param instrumentId the instrument
+    /// @param side the leg's side
+    /// @param quantity the quantity
+    public synchronized void onRfqPosition(final int accountId, final int instrumentId, final int side,
+                                           final long quantity) {
+        positionStore.onFill(accountId, instrumentId, side, quantity);
+        rfqPositions.onFill(accountId, instrumentId, side, quantity);
     }
 }

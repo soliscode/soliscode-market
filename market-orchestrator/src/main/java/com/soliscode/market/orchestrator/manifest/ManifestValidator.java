@@ -63,6 +63,7 @@ public final class ManifestValidator {
         validateEventFeed(m, errors);
         validateMarketDataLayer(m, errors);
         validateDropCopy(m, errors);
+        validateRfq(m, errors);
 
         return errors.isEmpty() ? ValidationResult.ok()
             : ValidationResult.errors(errors);
@@ -261,10 +262,6 @@ public final class ManifestValidator {
             if (m.topology() == TopologyKind.B) {
                 errors.add("several gateways need a matching cluster; Topology B has none");
             }
-            if (countRole(m, RoleSpec.RFQ_ACTIVE) + countRole(m, RoleSpec.RFQ_STANDBY) > 0) {
-                errors.add("RFQ cannot run with several gateways yet: its process routes events to sessions "
-                    + "on one gateway (T-0310)");
-            }
         }
     }
 
@@ -329,9 +326,9 @@ public final class ManifestValidator {
             errors.add("drop-copy reads every matching shard's output (ADR 064): it requires matching-member roles");
             return;
         }
-        if (countRole(m, RoleSpec.RFQ_ACTIVE) + countRole(m, RoleSpec.RFQ_STANDBY) > 0) {
-            errors.add("drop-copy cannot run with RFQ on a matching cluster yet: RFQ's trades are in no shard's "
-                + "output until RFQ has an output of its own (T-0310)");
+        if (countRole(m, RoleSpec.RFQ_MEMBER) > 0) {
+            errors.add("drop-copy cannot run with RFQ yet: the drop-copy role reads the matching shards' output, "
+                + "and RFQ's trades are in RFQ's output, which it reads from T-0617");
         }
         Map<Integer, List<Integer>> firmsByPartition = new HashMap<>();
         Map<Integer, Integer> partitionByFirm = new HashMap<>();
@@ -451,6 +448,35 @@ public final class ManifestValidator {
         int pairs = countRole(m, RoleSpec.MARKET_DATA_PRIMARY) + countRole(m, RoleSpec.MARKET_DATA_STANDBY);
         if (pairs != 0) {
             errors.add("marketData replaces market-data-primary and market-data-standby (got " + pairs + ")");
+        }
+    }
+
+    /// T-0614 (ADR 066, section 7): RFQ runs only as `rfq-member` processes, one or three (a majority survives the
+    /// loss of one of three), at most one on a host; the roles `rfq-active` and `rfq-standby` never ran on their own.
+    private static void validateRfq(final DeploymentManifest m, final List<String> errors) {
+        if (countRole(m, RoleSpec.RFQ_ACTIVE) + countRole(m, RoleSpec.RFQ_STANDBY) > 0) {
+            errors.add("rfq-active and rfq-standby are removed: RFQ runs as rfq-member processes, one or three "
+                + "(ADR 066)");
+        }
+        int members = countRole(m, RoleSpec.RFQ_MEMBER);
+        if (members > 0 && countRole(m, RoleSpec.SESSION_COLD_SPARE) > 0) {
+            // A spare would open RFQ's epoch at its start, under its active's producer id, and fence it: it must open
+            // it only when it takes over (T-0626).
+            errors.add("rfq-member cannot run beside a session-cold-spare yet: a spare's RFQ gateway opens its epoch "
+                + "at its start and fences its active gateway's (T-0626)");
+        }
+        boolean crossesHosts = m.topology() == TopologyKind.C || m.topology() == TopologyKind.D
+            || m.topology() == TopologyKind.E;
+        if (members > 0 && countRole(m, RoleSpec.AUDIT) > 0 && !crossesHosts
+                && countRole(m, RoleSpec.MATCHING_MEMBER) == 0) {
+            // The audit role records matching's queue there, and the session process records nothing: no process
+            // would read RFQ's output for audit until audit reads it itself (T-0617).
+            errors.add("rfq-member cannot run beside an audit role on one host yet: the audit role records "
+                + "matching's queue and no process would audit RFQ's trades (T-0617)");
+        }
+        if (members != 0 && members != 1 && members != 3) {
+            errors.add("RFQ's cluster has one or three rfq-member (got " + members + "; ADR 066: three, so that a "
+                + "majority survives the loss of one)");
         }
     }
 

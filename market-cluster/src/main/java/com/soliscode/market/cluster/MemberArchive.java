@@ -477,6 +477,9 @@ final class MemberArchive {
         private final Fragments handler;
         private final ExpandableArrayBuffer assembled = new ExpandableArrayBuffer();
         private int filled;
+        /// T-0614 (ADR 066, section 3): whether a message's first fragment was seen; a replay that starts
+        /// inside a message (a scan from a term's start) passes over its other fragments.
+        private boolean begun;
         private long position;
         private boolean halted;
         private @Nullable RuntimeException failure;
@@ -517,6 +520,9 @@ final class MemberArchive {
             }
             if ((flags & FrameDescriptor.BEGIN_FRAG_FLAG) != 0) {
                 filled = 0;
+                begun = true;
+            } else if (!begun) {
+                return;
             }
             assembled.putBytes(filled, buffer, offset, length);
             filled += length;

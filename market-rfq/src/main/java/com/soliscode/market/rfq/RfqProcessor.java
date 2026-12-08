@@ -67,108 +67,108 @@ public class RfqProcessor {
 
     private static final int[] NO_DEALERS = new int[0];
 
-    private long rfqId;
-    private int requesterSessionId;
+    long rfqId;
+    int requesterSessionId;
     /// T-0307: the requester's account, from its QuoteRequest's Account (1); 0 when none.
-    private int requesterAccountId;
+    int requesterAccountId;
     /// T-0308: the requester's firm, from its QuoteRequest (the session layer's, at the request), for
     /// the risk check; 0 when none.
-    private int requesterFirmId;
-    private int instrumentId;
-    private int side;                         // RfqSide wire value
-    private long requestedQuantity;
+    int requesterFirmId;
+    int instrumentId;
+    int side;                         // RfqSide wire value
+    long requestedQuantity;
     /// When quoting closes (epoch ms, venue clock): on the invitations and the acknowledgement.
-    private long windowCloseTimeEpochMs;
-    private @Nullable RfqSessionState state;
+    long windowCloseTimeEpochMs;
+    @Nullable RfqSessionState state;
     /// T-0357 (Feature 011 design "Counters"): the counter outstanding: the countered quote and its dealer
     /// (0 when none), the counter's price (its offer on a buy, its bid on a sell), and the session layer's
     /// reference of the requester's counter (its QuoteRespID).
-    private int counterDealer;
-    private long counterQuoteId;
-    private long counterPrice;
-    private long counterRef;
+    int counterDealer;
+    long counterQuoteId;
+    long counterPrice;
+    long counterRef;
     /// T-0312: the side the outstanding counter trades, 0 buy or 1 sell: the request's on a one-way request,
     /// the one the counter named on a two-way request.
-    private int counterSide;
+    int counterSide;
     /// T-0357: whether quoting is still open, apart from the state: a counter under `LIVE` may come while
     /// it is, and the RFQ is `NEGOTIATING` then.
-    private boolean quotingOpen;
+    boolean quotingOpen;
     /// T-0357: the selection generation, raised on each arming of the selection timer and on entering
     /// `NEGOTIATING`; a selection timer of an older one is stale.
-    private long selectionGeneration;
+    long selectionGeneration;
     /// T-0357: whether the selection timer is to be armed (the RFQ entered `QUOTES_PRESENTED`), and the
     /// reply window (a counter was taken), by the engine after the command.
-    private boolean selectionDue;
-    private boolean replyWindowDue;
+    boolean selectionDue;
+    boolean replyWindowDue;
     /// T-0308 (Rule RK-7): what the last AUTO_BEST search ([#findBest]) found besides its quote.
-    private final AutoBestSearch search = new AutoBestSearch();
+    final AutoBestSearch search = new AutoBestSearch();
 
     /// T-0303: quotes are shown to the requester when quoting closes (`SEALED`), not as they
     /// arrive (`LIVE`). Unconfigured processors present sealed, as before T-0303.
-    private boolean sealed = true;
+    boolean sealed = true;
     /// T-0303: the venue executes against the best quote when quoting closes (AUTO_BEST); the
     /// requester is shown no quote and may not accept one. ADR 065 (section 3): set at open, kept across a
     /// `REBUILD`; the engine's automatic selection and selection timer read it ([#autoBest()]).
-    private boolean autoBest;
+    boolean autoBest;
     /// T-0304 (Feature 011 Rule TE-4): how a quote's size is matched against the request: 0 EXACT
     /// (the default), 1 DEALER_QUANTITY, 2 MINIMUM.
-    private int quantityPolicy;
+    int quantityPolicy;
     /// T-0304: the requester's own dealer id, when its session may also quote; never invited to
     /// its own RFQ. 0 when it has none.
-    private int requesterDealerId;
+    int requesterDealerId;
     /// T-0342 (Feature 011 Rule QT-1): what the request asked for: 1 tradeable quotes only, 0
     /// indicative ones as well.
-    private int requestedQuoteType = 1;
+    int requestedQuoteType = 1;
 
-    private final QuoteCollector quoteCollector;
-    private final QuoteTypeEnforcer quoteTypeEnforcer;
+    final QuoteCollector quoteCollector;
+    final QuoteTypeEnforcer quoteTypeEnforcer;
     /// T-0301: the dealers invited to this RFQ; only they may quote on it.
-    private final int[] invitedDealers;
+    final int[] invitedDealers;
     /// T-0303: per invited dealer, whether it has passed, withdrawn or let its quote expire.
-    private final boolean[] dealerDone;
+    final boolean[] dealerDone;
     /// T-0303: per invited dealer, whether it has passed (a pass is final).
-    private final boolean[] dealerPassed;
-    private int invitedCount;
+    final boolean[] dealerPassed;
+    int invitedCount;
     /// T-0355: the firm of each invited dealer, the distinct firms invited, and what [#prepare] keeps
     /// for [#commit] or [#refusePrepared].
-    private final int[] invitedFirmIds;
-    private int invitedFirmCount;
-    private long requestedExpireTimeMs;
-    private int requesterParticipantId;
+    final int[] invitedFirmIds;
+    int invitedFirmCount;
+    long requestedExpireTimeMs;
+    int requesterParticipantId;
     /// T-0313 (RQ-13): the RFQ's disclosure model, resolved when it opens and kept for its life.
-    private RfqDisclosure disclosure = RfqDisclosure.ANONYMOUS;
+    RfqDisclosure disclosure = RfqDisclosure.ANONYMOUS;
     /// T-0314 (RQ-14): what the RFQ's losing dealers learn, resolved when it opens and kept for its life.
-    private RfqDealerFeedback feedback = RfqDealerFeedback.TRADED_AWAY;
+    RfqDealerFeedback feedback = RfqDealerFeedback.TRADED_AWAY;
     /// T-0312 (RQ-12): whether the RFQ's invitations tell dealers the size, resolved when it opens and kept
     /// for its life.
-    private boolean showSize = true;
+    boolean showSize = true;
     /// T-0358 (design "Partial sizes"): the smallest size a quote may state and an acceptance take, resolved
     /// when it opens and kept for its life; 0 for none.
-    private long minQuoteSize;
+    long minQuoteSize;
     /// T-0361: whether a quote's ValidUntilTime may fall after quoting closes; kept for the RFQ's life.
-    private RfqQuoteLife quoteLife = RfqQuoteLife.PAST_CLOSE;
+    RfqQuoteLife quoteLife = RfqQuoteLife.PAST_CLOSE;
     /// T-0358: the size the outstanding counter trades, for the dealer's accept.
-    private long counterQuantity;
-    private int refusalReason;
-    private String refusalText = "";
+    long counterQuantity;
+    int refusalReason;
+    String refusalText = "";
     /// T-0379: whether [#prepare]'s refusal is the list's, for a line of a list naming dealers.
-    private boolean refusalIsTheLists;
+    boolean refusalIsTheLists;
     /// T-0355: the list the RFQ is a line of; 0 for a single request.
-    private long listId;
+    long listId;
 
     /// ADR 065 (T-0310): its window, the venue settings captured at its open and the deadlines it holds.
-    private final RfqHeld held = new RfqHeld();
+    final RfqHeld held = new RfqHeld();
     /// ADR 065 (section 6): the trade held while its risk check is pending, and what waits for it.
-    private final RfqSelection selection;
+    final RfqSelection selection;
     /// ADR 065 (section 3): the run's most dealers on one RFQ (`market.rfq.max-dealers`), at most the
     /// processor's dealer slots.
-    private int dealerLimit;
+    int dealerLimit;
 
     /// T-0311: whom to invite.
-    private final DealerCandidates dealerCandidates;
+    final DealerCandidates dealerCandidates;
 
     /// T-0309 (RQ-9): this RFQ's best-execution record as it is captured; see [#finishBestExecution].
-    private final BestExecutionLog bestExecution;
+    final BestExecutionLog bestExecution;
 
     /// Creates a processor with the given dealer capacity and quote type enforcer.
     ///

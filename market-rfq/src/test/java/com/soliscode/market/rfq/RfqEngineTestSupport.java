@@ -88,6 +88,8 @@ final class RfqEngineTestSupport {
         String riskText = "";
         int blockedScopeKind;
         int blockedScopeId;
+        /// ADR 066 (T-0614): the legs a risk answer answers.
+        int riskLegs = RfqCommand.RISK_LEGS_BOTH;
 
         @Override public int  commandType()  { return commandType; }
         @Override public int  sessionId()    { return sessionId; }
@@ -148,6 +150,7 @@ final class RfqEngineTestSupport {
         @Override public String riskText() { return riskText; }
         @Override public int blockedScopeKind() { return blockedScopeKind; }
         @Override public int blockedScopeId() { return blockedScopeId; }
+        @Override public int riskLegs() { return riskLegs; }
 
         /// ADR 065 (section 6): the gateway's answer to a risk check.
         static TestRfqCommand riskAnswer(final long checkId, final int verdict, final String text,
@@ -159,6 +162,14 @@ final class RfqEngineTestSupport {
             c.riskText = text;
             c.blockedScopeKind = scopeKind;
             c.blockedScopeId = scopeId;
+            return c;
+        }
+
+        /// ADR 066 (T-0614): one leg's (or both legs') answer to a risk check.
+        static TestRfqCommand riskAnswer(final long checkId, final int legs, final int verdict, final String text,
+                                         final int scopeKind, final int scopeId) {
+            TestRfqCommand c = riskAnswer(checkId, verdict, text, scopeKind, scopeId);
+            c.riskLegs = legs;
             return c;
         }
 
