@@ -136,7 +136,7 @@ class TopologyBDualOutputEquivalenceSystemTest {
         // Production output: the Kafka feed, read by WebUI's stock Kafka consumer.
         EventFeedService feed = new EventFeedService(new EventFeedProperties("DUAL", "market",
                 broker.bootstrapServers(), paths.commandLogDir().toString(), paths.eventLogDir().toString(),
-                paths.adminBroadcastDir().toString(), null, work.resolve("feed.checkpoint").toString(), null, null,
+                paths.adminBroadcastDir().toString(), work.resolve("feed.checkpoint").toString(), null, null,
                 2_000L, "SBE", 0, (short) 0, 0L, 5L, 2_000L, 10_000L, 100L, 100L, Map.of()));
         feed.start();
         closeables.add(feed);

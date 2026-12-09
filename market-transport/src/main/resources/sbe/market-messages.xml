@@ -2,11 +2,20 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.soliscode.market.transport.codec.sbe.generated"
                    id="1"
-                   version="20"
+                   version="21"
                    semanticVersion="2.0"
                    description="Electronic Market SBE Message Schema"
                    byteOrder="littleEndian">
 
+  <!-- Schema version 21 (T-0617, ADR 067): RFQ's consumers read its output. RfqEvent (block 208): a
+       trade's notional basis, its price basis (priceBasis, uint8 at 182, in the padding: 1 per unit,
+       2 percent of par, as the client block's codes) and contract multiplier (multiplier, int64 at 200),
+       written on every event (the default basis, 1 and 1, where it has none); a new event type,
+       VENUE_COMMAND_TAKEN (20); an EOD_CUT marker carries the cut's venue command id in tradeId.
+       RfqCommand: an instrument's terms (terms and lineTerms, block 56) carry the basis too
+       (termsMultiplier / lineTermsMultiplier, int64 at 40; termsPriceBasis / lineTermsPriceBasis, uint8 at
+       48); an EOD_CUT carries its venue command id in rfqId. The RFQ codecs read only this version. Other
+       messages are unchanged. -->
   <!-- Schema version 20 (T-0614, ADR 066): RFQ on a cluster of its own. RfqCommand: a risk answer names
        the legs it answers (riskLegs, uint8 at 133, in the padding; 1 requester, 2 dealer, 3 both).
        RfqEvent (block 200): the output record's number (recordNumber, 184) and log incarnation
@@ -325,7 +334,7 @@
         <field name="lineDealerFirmId" id="33" type="int32" offset="0"/>
       </group>
       <!-- T-0310: the line's instrument terms, 0 or 1 -->
-      <group name="lineTerms" id="40" dimensionType="groupSizeEncoding" blockLength="40">
+      <group name="lineTerms" id="40" dimensionType="groupSizeEncoding" blockLength="56">
         <field name="lineTermsMinQuoteSize" id="41" type="int64" offset="0"/>
         <field name="lineTermsWindowDurationMs" id="42" type="int64" offset="8"/>
         <field name="lineTermsMaxDealers" id="43" type="int32" offset="16"/>
@@ -340,13 +349,17 @@
         <field name="lineTermsSealedPresentation" id="52" type="uint8" offset="37"/>
         <field name="lineTermsWindowType" id="53" type="uint8" offset="38"/>
         <field name="lineTermsDealerListKind" id="54" type="uint8" offset="39"/>
+        <!-- T-0617 (ADR 067, section 10): the instrument's notional basis -->
+        <field name="lineTermsMultiplier" id="57" type="int64" offset="40" sinceVersion="21"/>
+        <field name="lineTermsPriceBasis" id="58" type="uint8" offset="48" sinceVersion="21"/>
+        <!-- 7 bytes padding to 56 -->
         <group name="lineTermsDealers" id="55" dimensionType="groupSizeEncoding" blockLength="0">
           <data name="lineTermsDealerCompId" id="56" type="varAsciiEncoding"/>
         </group>
       </group>
     </group>
     <!-- T-0310: a single request's instrument terms, 0 or 1 -->
-    <group name="terms" id="60" dimensionType="groupSizeEncoding" blockLength="40">
+    <group name="terms" id="60" dimensionType="groupSizeEncoding" blockLength="56">
       <field name="termsMinQuoteSize" id="61" type="int64" offset="0"/>
       <field name="termsWindowDurationMs" id="62" type="int64" offset="8"/>
       <field name="termsMaxDealers" id="63" type="int32" offset="16"/>
@@ -361,6 +374,10 @@
       <field name="termsSealedPresentation" id="72" type="uint8" offset="37"/>
       <field name="termsWindowType" id="73" type="uint8" offset="38"/>
       <field name="termsDealerListKind" id="74" type="uint8" offset="39"/>
+      <!-- T-0617 (ADR 067, section 10): the instrument's notional basis -->
+      <field name="termsMultiplier" id="77" type="int64" offset="40" sinceVersion="21"/>
+      <field name="termsPriceBasis" id="78" type="uint8" offset="48" sinceVersion="21"/>
+      <!-- 7 bytes padding to 56 -->
       <group name="termsDealers" id="75" dimensionType="groupSizeEncoding" blockLength="0">
         <data name="termsDealerCompId" id="76" type="varAsciiEncoding"/>
       </group>
@@ -415,9 +432,9 @@
   </sbe:message>
 
   <!--
-    RfqEvent (templateId=6, blockLength=200; schema version 20, ADR 048, ADR 049, ADR 065, ADR 066)
+    RfqEvent (templateId=6, blockLength=208; schema version 21, ADR 048, ADR 049, ADR 065, ADR 066, ADR 067)
   -->
-  <sbe:message name="RfqEvent" id="6" blockLength="200"
+  <sbe:message name="RfqEvent" id="6" blockLength="208"
                description="Event from RFQ engine to session layer, as the RFQ event journal keeps it">
     <field name="eventType"       id="1"  type="uint8"  offset="0"/>
     <field name="status"          id="3"  type="uint8"  offset="1"/>
@@ -455,10 +472,14 @@
     <field name="counterpartyAccountId" id="32" type="int32" offset="176" sinceVersion="19"/>
     <field name="clientIdKind"          id="33" type="uint8" offset="180" sinceVersion="19"/>
     <field name="counterpartySide"      id="34" type="int8"  offset="181" sinceVersion="19"/>
-    <!-- 2 bytes padding to 184 -->
+    <!-- T-0617 (ADR 067, section 10): a trade leg's price basis, 1 per unit, 2 percent of par -->
+    <field name="priceBasis"            id="37" type="uint8" offset="182" sinceVersion="21"/>
+    <!-- 1 byte padding to 184 -->
     <!-- T-0614 (ADR 066): the output record a gateway's copy was made from, 0 outside a cluster -->
     <field name="recordNumber"          id="35" type="int64" offset="184" sinceVersion="20"/>
     <field name="logIncarnation"        id="36" type="int64" offset="192" sinceVersion="20"/>
+    <!-- T-0617 (ADR 067, section 10): a trade leg's contract multiplier -->
+    <field name="multiplier"            id="38" type="int64" offset="200" sinceVersion="21"/>
     <data  name="text"            id="14" type="varStringEncoding"/>
   </sbe:message>
 

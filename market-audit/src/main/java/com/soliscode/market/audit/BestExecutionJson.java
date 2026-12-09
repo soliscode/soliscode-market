@@ -10,7 +10,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /// T-0309 (RQ-9): a best-execution record as one JSON line, as [FileAuditStore] writes it and
 /// [FileBestExecutionRecords] reads it back: `{"record": {...}, "tradeDate": n, "source": n,
-/// "position": n}`, the record's fields as [com.soliscode.market.api.RfqBestExecution] names them
+/// "position": n, "logIncarnation": n, "count": n, "recordNumber": n, "logPosition": n}` (T-0617: the identity of
+/// RFQ's output record; a line written before reads them as 0), the record's fields as
+/// [com.soliscode.market.api.RfqBestExecution] names them
 /// (prices fixed-point, times epoch ms, codes as numbers).
 ///
 /// Thread safety: safe for concurrent use (the mapper is immutable).

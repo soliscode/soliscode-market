@@ -46,4 +46,20 @@ class SessionJournalPositionTest {
             assertThat(positions.rebuildFrom()).isZero();
         }
     }
+
+    /// T-0617 (ADR 067, section 2): a position forced is read back by the next open.
+    @Test
+    @DisplayName("a forced position is read back")
+    void aForcedPositionIsReadBack() {
+        Path file = dir.resolve("forced");
+        try (SessionJournalPosition positions = SessionJournalPosition.open(file)) {
+            positions.reported(7L);
+            positions.force();
+            positions.rebuildFrom(9L);
+        }
+        try (SessionJournalPosition positions = SessionJournalPosition.open(file)) {
+            assertThat(positions.reported()).isEqualTo(7L);
+            assertThat(positions.rebuildFrom()).isEqualTo(9L);
+        }
+    }
 }

@@ -8,9 +8,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
 import org.junit.jupiter.api.DisplayName;
@@ -26,60 +23,20 @@ import com.soliscode.market.rfq.RfqTradeReporter;
 import com.soliscode.market.session.SessionRegistry;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
-/// T-0614 (ADR 066, sections 5 and 8): a gateway's copy of RFQ's output at its start: who prints, and when the
-/// start waits for the copy or is refused.
+/// T-0614 (ADR 066, section 5), T-0617 (ADR 067, section 3): a gateway's RFQ wiring: who prints RFQ's trades, and
+/// whose participants a gateway answers for.
 @Tag("unit")
 class RfqClusterConfigurationTest {
 
-    private static final long SHORT = TimeUnit.MILLISECONDS.toNanos(50);
-
     @Test
-    @DisplayName("gateway 1 prints RFQ trades, with or without market data in its process; the others do not")
+    @DisplayName("gateway 1 prints RFQ trades where market data runs in its process; no other gateway does")
     void gatewayOnePrints() {
         RfqTradeReporter reporter = RfqTradeReporter.none();
         assertThat(RfqClusterConfiguration.printsFor(1, reporter, mock(MdEventPump.class))).isSameAs(reporter);
-        assertThat(RfqClusterConfiguration.printsFor(1, reporter, null)).isSameAs(reporter);
-        assertThat(RfqClusterConfiguration.printsFor(2, reporter, null)).isNotSameAs(reporter);
-    }
-
-    @Test
-    @DisplayName("the start waits for the copy to catch up")
-    void theStartWaitsForTheCopy() {
-        AtomicInteger polls = new AtomicInteger();
-        AtomicInteger closed = new AtomicInteger();
-        RfqClusterConfiguration.awaitCopy(() -> polls.incrementAndGet() > 3, () -> null, closed::incrementAndGet,
-                TimeUnit.SECONDS.toNanos(10));
-        assertThat(closed).hasValue(0);
-    }
-
-    @Test
-    @DisplayName("a copy that fails, before or as it catches up, or does not catch up in time, refuses the start")
-    void aFailedCopyRefusesTheStart() {
-        AtomicInteger closed = new AtomicInteger();
-        assertThatThrownBy(() -> RfqClusterConfiguration.awaitCopy(() -> false, () -> "another log",
-                closed::incrementAndGet, SHORT)).hasMessageContaining("another log");
-        AtomicBoolean caughtUp = new AtomicBoolean(true);
-        assertThatThrownBy(() -> RfqClusterConfiguration.awaitCopy(caughtUp::get, () -> "refused as it caught up",
-                closed::incrementAndGet, SHORT)).hasMessageContaining("refused as it caught up");
-        assertThatThrownBy(() -> RfqClusterConfiguration.awaitCopy(() -> false, () -> null,
-                closed::incrementAndGet, SHORT)).hasMessageContaining("not caught up in time");
-        assertThat(closed).hasValue(3);
-    }
-
-    @Test
-    @DisplayName("a gateway's copy is kept where the orchestrator names, else beside the event log, else refused")
-    void theCopysRoot() {
-        RfqClusterSettings.Mode mode = RfqClusterSettings.Mode.REMOTE;
-        StandardEnvironment named = env(Map.of(RfqClusterSettings.PREFIX + "journal-path", "/j"));
-        assertThat(RfqConfiguration.copyRoot(named, mode, "/log")).isEqualTo("/j");
-        assertThat(RfqConfiguration.copyRoot(env(Map.of()), mode, "/log")).isEqualTo("/log-rfq");
-        assertThatThrownBy(() -> RfqConfiguration.copyRoot(env(Map.of()), mode, " "))
-                .hasMessageContaining("needs a journal");
-        assertThatThrownBy(() -> RfqConfiguration.copyRoot(env(Map.of()), mode, null))
-                .hasMessageContaining("needs a journal");
+        assertThat(RfqClusterConfiguration.printsFor(1, reporter, null)).isNotSameAs(reporter);
+        assertThat(RfqClusterConfiguration.printsFor(2, reporter, mock(MdEventPump.class))).isNotSameAs(reporter);
     }
 
     @Test

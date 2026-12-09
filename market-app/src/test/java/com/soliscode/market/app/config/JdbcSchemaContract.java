@@ -108,7 +108,7 @@ abstract class JdbcSchemaContract {
     @DisplayName("the migrations build the schema from an empty database")
     void theMigrationsBuildTheSchemaFromAnEmptyDatabase() throws Exception {
         assertThat(Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().info().current()
-                .getVersion().getVersion()).isEqualTo("24");
+                .getVersion().getVersion()).isEqualTo("25");
         assertThat(count("SELECT COUNT(*) FROM market_price_scale WHERE decimals = 9")).isEqualTo(1);
         for (final String table : List.of("market_config_properties", "market_instruments", "market_reference_prices",
                 "market_firm_config", "market_config_audit", "market_firms", "market_accounts", "market_sessions",
@@ -127,7 +127,7 @@ abstract class JdbcSchemaContract {
         Flyway.configure().dataSource(stopped).locations("classpath:db/migration").target("5").load().migrate();
         Flyway latest = Flyway.configure().dataSource(stopped).locations("classpath:db/migration").load();
         assertThat(latest.migrate().success).isTrue();
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("24");
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("25");
         ds = stopped;
         assertThat(count("SELECT COUNT(*) FROM market_sessions")).isZero();
     }
@@ -481,6 +481,40 @@ abstract class JdbcSchemaContract {
         assertThat(first.more()).isTrue();
         assertThat(reader.forDate(LocalDate.of(2025, 11, 3), 2, 2).records()).extracting(RfqBestExecution::rfqId)
                 .containsExactly(3L);
+    }
+
+    /// T-0617 (ADR 067, section 4): V25 keys the best-execution rows of RFQ's output by their record's identity:
+    /// the same command number in another log is another row, a batch read again writes nothing, and RFQ's place
+    /// (shard 15) is kept with them.
+    @Test
+    @DisplayName("T-0617: the audit store keys RFQ's best-execution rows by identity and keeps RFQ's place")
+    void theAuditStoreKeysBestExecutionRowsByIdentity() throws Exception {
+        JdbcAuditStore store = new JdbcAuditStore(ds);
+        List<BestExecutionRecord> batch = new ArrayList<>();
+        com.soliscode.market.audit.OutputPlace last = null;
+        for (int i = 1; i <= 2; i++) {
+            RfqBestExecution r = new RfqBestExecution(1L, i, 5, 0, 10L, 1, 40, 2, 9, 0, 0, "BEST_PRICE", 500L,
+                    2_000L, 3_000L + i, 2_500L + i, RfqBestExecutionView.OUTCOME_TRADED, "", 88L, 7L, 99_515_625_000L,
+                    10L, 99_000_000_000L, 8L, 2, 2, 2, 2, 0, 0, false, "R" + i, "REQ", "qr-" + i, List.of(),
+                    List.of());
+            long incarnation = 0x5eedL + i; // the same command number and count in two logs
+            last = new com.soliscode.market.audit.OutputPlace(incarnation, incarnation, TradeRecord.SOURCE_RFQ, 40L,
+                    3, 100L + i, 4_000L + i);
+            batch.add(new BestExecutionRecord(r, 20_251_103, TradeRecord.SOURCE_RFQ, 40L, incarnation, 3, 100L + i,
+                    4_000L + i));
+        }
+        store.writeOutput(batch, List.of(last));
+        store.writeOutput(batch, List.of(last));
+
+        assertThat(count("SELECT COUNT(*) FROM market_rfq_best_execution WHERE shard_id = 15 AND seq_no = 40"))
+                .as("two logs' rows, once each").isEqualTo(2);
+        assertThat(count("SELECT record_number FROM market_rfq_best_execution WHERE log_incarnation = "
+                + (0x5eedL + 2))).isEqualTo(102);
+        assertThat(count("SELECT log_position FROM market_rfq_best_execution WHERE log_incarnation = "
+                + (0x5eedL + 2))).isEqualTo(4_002);
+        assertThat(count("SELECT record_n FROM market_rfq_best_execution WHERE log_incarnation = "
+                + (0x5eedL + 1))).isEqualTo(3);
+        assertThat(store.outputPlace(TradeRecord.SOURCE_RFQ, 0x5eedL + 2)).isEqualTo(last);
     }
 
     private long count(final String sql) throws SQLException {

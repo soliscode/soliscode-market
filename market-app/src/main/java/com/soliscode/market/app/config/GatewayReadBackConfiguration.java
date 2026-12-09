@@ -184,12 +184,7 @@ public class GatewayReadBackConfiguration {
         // T-0523: the end of day's start-up once the gateway is the gateway (not while it waits as a spare)
         installer.setAfterReadBack(() -> {
             endOfDayRun.ifAvailable(EndOfDayRun::catchUpLater);
-            // T-0524 (ADR 063, section 2): gateway 1's audit reads every shard's output once it is the gateway
-            AuditConfiguration.AuditRecording recording = auditRecording.getIfAvailable();
-            ClusterAuditSource audit = recording == null ? null : recording.clusterSource();
-            if (audit != null) {
-                audit.release();
-            }
+            releaseAudit(auditRecording.getIfAvailable());
         });
         List<@Nullable ShardFreshness> evidence = new ArrayList<>();
         cluster.shardTransports().forEach(transport -> evidence.add(transport.freshness()));
@@ -442,6 +437,24 @@ public class GatewayReadBackConfiguration {
         @Override
         public void close() {
             client.close();
+        }
+    }
+
+    /// T-0524 (ADR 063, section 2): gateway 1's audit reads every shard's output once it is the gateway; T-0617 (ADR
+    /// 067, section 4): and RFQ's output, where gateway 1 records RFQ.
+    ///
+    /// @param recording audit's recording, where audit records here
+    static void releaseAudit(final AuditConfiguration.@Nullable AuditRecording recording) {
+        if (recording == null) {
+            return;
+        }
+        ClusterAuditSource audit = recording.clusterSource();
+        if (audit != null) {
+            audit.release();
+        }
+        RfqAuditSource rfqAudit = recording.rfqSource();
+        if (rfqAudit != null) {
+            rfqAudit.release();
         }
     }
 }

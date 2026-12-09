@@ -155,6 +155,16 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     private static final String MATCHING_CLUSTER = "--market.transport.matching-channel.cluster.";
     private static final String CLUSTER = "--market.cluster.";
     private static final String RFQ_CLUSTER = "--market.rfq.cluster.";
+    private static final String RFQ_OUTPUT = "--market.rfq.output.";
+    /// T-0617 (ADR 067, section 1): the aggregation replicas' RFQ replay ports, from `aeronBasePort + 3700`: one
+    /// for each replica, by its place among the replicas (two may share an address).
+    private static final int AGGREGATION_RFQ_OFFSET = 3_700;
+    /// T-0617: the RFQ replay port in a market-data process's block (past its shards' outputs and the broadcast).
+    private static final int MARKET_DATA_RFQ_REPLAY = 17;
+    /// T-0617: the RFQ replay port in a role's block of four (`+0` is a matching role's commands, `+1` a session
+    /// process's events, `+2` the admin broadcast, `+3` the admin process's requests): no reader of RFQ's output
+    /// given it here is session-side, so `+1` is free in its block.
+    private static final int RFQ_REPLAY_OFFSET = 1;
     private static final String AGGREGATION = "--market.aggregation.";
     private static final String UDP_ENDPOINT = "aeron:udp?endpoint=";
     /// T-0539: the aggregation replicas' ports, from `aeronBasePort + 3500`: three for each replica
@@ -337,6 +347,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         cmd.add("--market.event-feed.checkpoint-file="
             + (checkpoint != null ? checkpoint : transportRoot + "/event-feed/feed.checkpoint"));
         addEventFeedClusterArgs(cmd, m, host);
+        addRfqOutputArgs(cmd, m, host.address(), endpoint(host, RoleSpec.EVENT_FEED, RFQ_REPLAY_OFFSET));
         return cmd;
     }
 
@@ -403,6 +414,7 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
         }
         addRfqArgs(cmd, m, host, role);
         addAuditArgs(cmd, m, role);
+        addRfqReaderArgs(cmd, m, host, role);
         if (MATCHING_ROLES.contains(role) && !etcdEndpoints.isBlank()) {
             // T-0092: a primary and its standby both receive the commands; only the holder of the
             // matching lease, in the orchestrator's etcd, emits events.
@@ -432,20 +444,73 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     /// are host-local), not on the matching cluster, with matching's Chronicle channel. Otherwise the
     /// session-active process does, fed by its pollers (durable audit in Topology C is #367). A cold
     /// spare never does.
+    ///
+    /// T-0617 (ADR 067, section 4): where the audit role records and the manifest has RFQ's cluster, it records
+    /// RFQ's trades too, from RFQ's output (`market.audit.rfq.record`, with the reader's settings of
+    /// [#addRfqReaderArgs]); the session process, given `market.audit.record=false`, then records no RFQ either.
     private void addAuditArgs(final List<String> cmd, final DeploymentManifest m, final RoleSpec role) {
-        boolean auditRoleRecords = !crossesHosts(m.topology()) && !isCluster(m)
-                && m.hosts().stream().anyMatch(h -> h.hasRole(RoleSpec.AUDIT));
+        boolean auditRoleRecords = auditRoleRecords(m);
         if (role == RoleSpec.AUDIT) {
             cmd.add("--market.audit.record=" + auditRoleRecords);
             if (auditRoleRecords) {
                 cmd.add("--market.transport.matching-channel.type=CHRONICLE");
                 cmd.add("--market.transport.matching-channel.chronicle-path=" + matchingChroniclePath());
+                if (hasRfqCluster(m)) {
+                    cmd.add("--market.audit.rfq.record=true");
+                }
             }
         } else if (role == RoleSpec.SESSION_ACTIVE) {
             cmd.add("--market.audit.record=" + !auditRoleRecords);
         } else if (role == RoleSpec.SESSION_COLD_SPARE) {
             cmd.add("--market.audit.record=false");
         }
+    }
+
+    /// Whether the `audit` role records (T-0307): on one host, off a matching cluster, where the manifest has one.
+    private static boolean auditRoleRecords(final DeploymentManifest m) {
+        return !crossesHosts(m.topology()) && !isCluster(m)
+            && m.hosts().stream().anyMatch(h -> h.hasRole(RoleSpec.AUDIT));
+    }
+
+    /// T-0617 (ADR 067, sections 1, 3, 4, 9 and 10): the venue processes other than a gateway that read RFQ's
+    /// output when the manifest has RFQ's cluster: the recording `audit` role, `market-data-primary`, `drop-copy`
+    /// and `aggregation-replica`. Each is given a replay port of its own: a role's in its block of four
+    /// ([#endpoint(DeploymentManifest, HostSpec, RoleSpec, int)]: drop copy's by its place among the deployment's
+    /// instances), an aggregation replica's by its place among the replicas, from `aeronBasePort + 3700`.
+    private void addRfqReaderArgs(final List<String> cmd, final DeploymentManifest m, final HostSpec host,
+            final RoleSpec role) {
+        String replay;
+        if ((role == RoleSpec.AUDIT && auditRoleRecords(m)) || role == RoleSpec.MARKET_DATA_PRIMARY
+                || role == RoleSpec.DROP_COPY) {
+            replay = endpoint(m, host, role, RFQ_REPLAY_OFFSET);
+        } else if (role == RoleSpec.AGGREGATION_REPLICA) {
+            List<HostRole> replicas = processes(m, EnumSet.of(RoleSpec.AGGREGATION_REPLICA));
+            int index = 0;
+            while (!replicas.get(index).host().id().equals(host.id())) {
+                index++;
+            }
+            replay = UDP_ENDPOINT + host.address() + ":" + (aeronBasePort + AGGREGATION_RFQ_OFFSET + index);
+        } else {
+            return;
+        }
+        addRfqOutputArgs(cmd, m, host.address(), replay);
+    }
+
+    /// T-0617 (ADR 067, section 1, "Settings"): a reader of RFQ's output that is not a gateway is given RFQ's
+    /// members' hosts and first port (as a gateway has them), its own address and the endpoint RFQ's archive replays
+    /// to (`aeron:udp?endpoint=host:port`, given as `host:port`); its media driver is an embedded one in a directory
+    /// of its own (`aeron-dir`'s default: none of these roles is given a media driver's directory). Nothing when
+    /// the manifest has no RFQ cluster: the process reads no RFQ.
+    private void addRfqOutputArgs(final List<String> cmd, final DeploymentManifest m, final String address,
+            final String replayEndpoint) {
+        List<HostRole> members = processes(m, EnumSet.of(RoleSpec.RFQ_MEMBER));
+        if (members.isEmpty()) {
+            return;
+        }
+        cmd.add(RFQ_OUTPUT + "hosts=" + String.join(",", members.stream().map(p -> p.host().address()).toList()));
+        cmd.add(RFQ_OUTPUT + "base-port=" + (aeronBasePort + RFQ_CLUSTER_PORT_OFFSET));
+        cmd.add(RFQ_OUTPUT + "host=" + address);
+        cmd.add(RFQ_OUTPUT + "replay-endpoint=" + replayEndpoint.substring(UDP_ENDPOINT.length()));
     }
 
     // MarketDataSpec's constructor sets the default when the manifest names none.
@@ -506,6 +571,9 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             cmd.add(BROADCAST_AERON + "broadcast-channel=" + marketDataBroadcast(process));
             cmd.add(BROADCAST_AERON + "request-channel=" + requests.get());
         }
+        // T-0617 (ADR 067, section 3): it prints RFQ's trades from RFQ's output.
+        addRfqOutputArgs(cmd, m, host.address(), UDP_ENDPOINT + host.address() + ":"
+            + (aeronBasePort + MARKET_DATA_OFFSET + MARKET_DATA_STRIDE * n + MARKET_DATA_RFQ_REPLAY));
         cmd.add(SupervisedProcess.READINESS_FILE_OPTION + transportRoot + "/ready/" + host.id() + "-"
             + process.role());
         return cmd;
@@ -547,8 +615,8 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
     /// T-0614 (ADR 066, section 7): RFQ's cluster. A member is given its id (its place among the manifest's
     /// `rfq-member`s), every member's host, the cluster's first port and its directory; a gateway's session process
     /// (and its cold spare) the members' hosts and first port, its producer id (its gateway's number), the
-    /// endpoint its copy of RFQ's output is replayed to (its block's first port) and the copy's directory, and RFQ
-    /// is on in it.
+    /// endpoint RFQ's output is replayed to (its block's first port) and, T-0617 (ADR 067, section 2), its RFQ
+    /// directory (`gateway-dir`, which holds its `session-position`), and RFQ is on in it.
     private void addRfqArgs(final List<String> cmd, final DeploymentManifest m, final HostSpec host,
             final RoleSpec role) {
         List<HostRole> members = processes(m, EnumSet.of(RoleSpec.RFQ_MEMBER));
@@ -575,13 +643,18 @@ public final class ManifestHostResolver implements DeployDriver.HostResolver {
             cmd.add(RFQ_CLUSTER + "producer-id=" + host.gatewayOrDefault());
             cmd.add(RFQ_CLUSTER + "replay-endpoint=" + endpoint(host, role, 0).substring(UDP_ENDPOINT.length()));
             cmd.add(RFQ_CLUSTER + "host=" + host.address());
-            cmd.add(RFQ_CLUSTER + "journal-path=" + transportRoot + "/rfq-gateway");
+            cmd.add(RFQ_CLUSTER + "gateway-dir=" + transportRoot + "/rfq-gateway");
         }
     }
 
     /// T-0614: a gateway runs RFQ's gateway side (`rfq-active`) when the manifest has RFQ's cluster.
     private static String rfqProfile(final DeploymentManifest m) {
-        return processes(m, EnumSet.of(RoleSpec.RFQ_MEMBER)).isEmpty() ? "" : ",rfq-active";
+        return hasRfqCluster(m) ? ",rfq-active" : "";
+    }
+
+    /// Whether the manifest runs RFQ's cluster (`rfq-member` roles, ADR 066).
+    private static boolean hasRfqCluster(final DeploymentManifest m) {
+        return !processes(m, EnumSet.of(RoleSpec.RFQ_MEMBER)).isEmpty();
     }
 
     private static boolean isCluster(final DeploymentManifest m) {

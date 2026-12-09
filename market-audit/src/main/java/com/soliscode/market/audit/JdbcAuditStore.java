@@ -29,7 +29,8 @@ import com.soliscode.market.api.RfqBestExecutionView;
 /// `audit_output_places`) in the same transaction: a restart resumes after the position, and a replay
 /// writes nothing twice. Runs on H2 and PostgreSQL (T-0296).
 ///
-/// T-0309 (RQ-9): best-execution records go to `market_rfq_best_execution` (migration V16), keyed the
+/// T-0309 (RQ-9): best-execution records go to `market_rfq_best_execution` (migration V16; T-0617, V25: keyed by
+/// `shard_id`, `log_incarnation`, `seq_no` and `record_n`, an RFQ output record's identity), keyed the
 /// same way and checked before each insert, so a replay writes nothing twice and no duplicate rolls a
 /// batch back. An incomplete record whose RFQ already has a complete row is not written; a complete
 /// record removes the incomplete rows of its RFQ (partial records exist only with persistence, where
@@ -55,16 +56,18 @@ public final class JdbcAuditStore implements AuditStore {
             + " record_no, log_position, updated_at, shard_id, first_incarnation)"
             + " VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?)";
     private static final Logger LOG = LoggerFactory.getLogger(JdbcAuditStore.class);
-    private static final String BX_EXISTS_SQL =
-            "SELECT 1 FROM market_rfq_best_execution WHERE shard_id = ? AND seq_no = ?";
+    /// T-0617 (ADR 067, section 4): a best-execution row's identity, as a trade record's (V25).
+    private static final String BX_EXISTS_SQL = "SELECT 1 FROM market_rfq_best_execution WHERE shard_id = ?"
+            + " AND seq_no = ? AND log_incarnation = ? AND record_n = ?";
     private static final String BX_COMPLETE_EXISTS_SQL =
             "SELECT 1 FROM market_rfq_best_execution WHERE rfq_id = ? AND incomplete = FALSE";
     private static final String BX_DELETE_INCOMPLETE_SQL =
             "DELETE FROM market_rfq_best_execution WHERE rfq_id = ? AND incomplete = TRUE";
     private static final String BX_INSERT_SQL = "INSERT INTO market_rfq_best_execution "
-            + "(shard_id, seq_no, venue_start_ms, rfq_id, trade_date, instrument_id, outcome, open_time_ms,"
-            + " end_time_ms, trade_id, cover_price, dealers_asked, dealers_answering, incomplete, record_json) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + "(shard_id, seq_no, log_incarnation, record_n, record_number, log_position, venue_start_ms, rfq_id,"
+            + " trade_date, instrument_id, outcome, open_time_ms, end_time_ms, trade_id, cover_price, dealers_asked,"
+            + " dealers_answering, incomplete, record_json) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     private static final String POSITION_SQL = "SELECT position FROM audit_watermarks WHERE shard_id = ?";
     private static final String UPDATE_POSITION_SQL =
             "UPDATE audit_watermarks SET position = ?, updated_at = CURRENT_TIMESTAMP WHERE shard_id = ?";
@@ -216,7 +219,7 @@ public final class JdbcAuditStore implements AuditStore {
     private static void insert(final Connection conn, final BestExecutionRecord bx) throws SQLException {
         RfqBestExecution record = bx.record();
         boolean keyed = bx.position() != 0L;
-        if (keyed && exists(conn, BX_EXISTS_SQL, bx.source(), bx.position())) {
+        if (keyed && exists(conn, bx)) {
             return;
         }
         if (record.incomplete()) {
@@ -239,10 +242,16 @@ public final class JdbcAuditStore implements AuditStore {
             if (keyed) {
                 ps.setInt(col++, bx.source());
                 ps.setLong(col++, bx.position());
+                ps.setLong(col++, bx.logIncarnation());
+                ps.setInt(col++, bx.count());
             } else {
                 ps.setNull(col++, Types.INTEGER);
                 ps.setNull(col++, Types.BIGINT);
+                ps.setNull(col++, Types.BIGINT);
+                ps.setNull(col++, Types.INTEGER);
             }
+            ps.setLong(col++, bx.recordNumber());
+            ps.setLong(col++, bx.logPosition());
             ps.setLong(col++, record.venueStartTimeMs());
             ps.setLong(col++, record.rfqId());
             ps.setInt(col++, bx.tradeDate());
@@ -280,14 +289,16 @@ public final class JdbcAuditStore implements AuditStore {
                 r.firmsAsked(), r.dealersAnswering(), r.dealersQuoting(), r.dealersPassing(),
                 r.quotesNotListed() + r.quotes().size(), r.incomplete(), r.venueRfqId(), r.requesterCompId(),
                 r.quoteReqId(), r.dealers(), List.of());
-        return BestExecutionJson.format(new BestExecutionRecord(trimmed, bx.tradeDate(), bx.source(), bx.position()));
+        return BestExecutionJson.format(bx.withRecord(trimmed));
     }
 
-    private static boolean exists(final Connection conn, final String sql, final int source, final long position)
-            throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, source);
-            ps.setLong(2, position);
+    /// Whether a best-execution row of the record's identity is kept (T-0617: by its output record's identity).
+    private static boolean exists(final Connection conn, final BestExecutionRecord bx) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(BX_EXISTS_SQL)) {
+            ps.setInt(1, bx.source());
+            ps.setLong(2, bx.position());
+            ps.setLong(3, bx.logIncarnation());
+            ps.setInt(4, bx.count());
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next();
             }

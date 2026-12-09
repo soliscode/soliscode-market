@@ -602,3 +602,19 @@ keeps every unresolved `RISK_CHECK` for the catch-up's end, and forgets the refu
 (`RfqIds.clearRefused`). `ArtioMarketAcceptor.setRfqRequestLimit` refuses a request too long for RFQ's log,
 BusinessMessageReject "Request too large: …".
 
+## The poller and drop copy on RFQ's output (T-0617)
+
+ADR 067, sections 2 and 9. The response poller reads RFQ's output (through market-app's `RfqOutputEvents`), and a
+position is a record number: its start is one pass from the first record, `takeInContextUpTo(R)` taking in the
+records up to the reported position `R` (context, risk, totals) and stopping before the first record past it, which
+the catch-up then delivers first. `liveCopy` is gone (a record is read once recorded, so a group is read whole).
+The venue's QuoteRespIDs to dealers are `R<n>-N<record number>`.
+
+| Class | Responsibility |
+|---|---|
+| `RfqTradeIds` | The ids each side of an RFQ trade knows it by (each leg's OrderID and ClOrdID, each side's CompID), from the context records in an `RfqIds`; shared by the poller and the drop-copy role's reader |
+| `RfqDropCopy` | An RFQ trade as drop copy reports it (one TradeCaptureReport to both firms' sessions, report id `R` and the trade id), split out of `RfqTradeDownstream`, which uses it, as does the drop-copy role's reader |
+| `DropCopyService.alsoOnReset` | Something else a reset lets go of: the drop-copy role's waiting RFQ legs |
+
+**Tests.** `RfqRestartSessionTest` (`theStartIsOnePassSplitAtTheReportedPosition`, `theStartTakesInTheContextThenDeliversFromReported`, `aReportedPositionAtTheOutputsEndDeliversNothing`), `RfqListPollerTest`, `SessionJournalPositionTest`, `DropCopyServiceTest.aResetAlsoRunsWhatWasAdded`.
+

@@ -375,11 +375,21 @@ class ManifestValidatorTest {
             unnamed))).errors()).containsExactly("host host-3: a drop-copy role names its partition and the firms "
                 + "it serves (dropCopy.partition, dropCopy.firms)");
 
-        assertThat(validator.validate(withRfqMembers(with(base, List.of(hosts.get(0), hosts.get(1),
-            new HostSpec("host-3", hosts.get(2).address(), dropCopyRoles(hosts.get(2)), null, null,
-                new HostSpec.DropCopy(0, List.of(5), null)))), 1)).errors()).contains(
-            "drop-copy cannot run with RFQ yet: the drop-copy role reads the matching shards' output, and RFQ's trades "
-                + "are in RFQ's output, which it reads from T-0617");
+    }
+
+    @Test
+    @DisplayName("T-0617 (ADR 067, section 9): drop-copy runs beside rfq-member, reading RFQ's output")
+    void dropCopyRunsBesideRfq() {
+        DeploymentManifest base = canonicalTopologyD();
+        List<HostSpec> hosts = base.hosts();
+        // The only refusal is the spare's beside RFQ (T-0626), which canonical Topology D has.
+        List<RoleSpec> first = new java.util.ArrayList<>(hosts.get(0).roles());
+        first.add(RoleSpec.RFQ_MEMBER);
+        assertThat(validator.validate(with(base, List.of(new HostSpec("host-1", hosts.get(0).address(), first),
+            hosts.get(1), new HostSpec("host-3", hosts.get(2).address(), dropCopyRoles(hosts.get(2)), null, null,
+                new HostSpec.DropCopy(0, List.of(5), null))))).errors()).containsExactly(
+            "rfq-member cannot run beside a session-cold-spare yet: a spare's RFQ gateway opens its epoch "
+                + "at its start and fences its active gateway's (T-0626)");
     }
 
     /// The host without RFQ roles, with a drop-copy role if `spec` is given.
@@ -430,16 +440,16 @@ class ManifestValidatorTest {
     }
 
     @Test
-    @DisplayName("T-0614: rfq-member is refused beside a one-host audit role, which would audit no RFQ trade")
-    void rfqIsRefusedBesideAOneHostAuditRole() {
+    @DisplayName("T-0617 (ADR 067, section 4): rfq-member runs beside a one-host audit role, which audits RFQ")
+    void rfqRunsBesideAOneHostAuditRole() {
         DeploymentManifest base = canonicalTopologyD();
         HostSpec host = new HostSpec("host-1", "10.1.0.10", List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.SEQUENCER_ACTIVE,
-            RoleSpec.MATCHING_PRIMARY, RoleSpec.MARKET_DATA_PRIMARY, RoleSpec.AUDIT, RoleSpec.ADMIN_ACTIVE,
+            RoleSpec.MATCHING_PRIMARY, RoleSpec.MARKET_DATA_PRIMARY, RoleSpec.SEQUENCER_STANDBY,
+            RoleSpec.MATCHING_STANDBY, RoleSpec.MARKET_DATA_STANDBY, RoleSpec.AUDIT, RoleSpec.ADMIN_ACTIVE,
             RoleSpec.RFQ_MEMBER, RoleSpec.ORCHESTRATOR_AGENT, RoleSpec.ORCHESTRATOR_COORDINATOR_ACTIVE, RoleSpec.ETCD));
         DeploymentManifest oneHost = new DeploymentManifest(base.version(), TopologyKind.B, base.region(),
             base.artifact(), List.of(host), base.secrets(), base.observability());
-        assertThat(validator.validate(oneHost).errors()).contains("rfq-member cannot run beside an audit role on one "
-            + "host yet: the audit role records matching's queue and no process would audit RFQ's trades (T-0617)");
+        assertThat(validator.validate(oneHost).errors()).isEmpty();
     }
 
     /// The manifest with an rfq-member on its first `count` hosts.

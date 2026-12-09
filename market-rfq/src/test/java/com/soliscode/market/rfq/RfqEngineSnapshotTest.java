@@ -12,8 +12,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.NotionalBasis;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqInstrumentTerms;
 import com.soliscode.market.api.RfqRunSettings;
 import com.soliscode.market.rfq.RfqEngineTestSupport.TestRfqCommand;
 import com.soliscode.market.rfq.strategy.BestPriceStrategy;
@@ -26,6 +29,7 @@ import static com.soliscode.market.rfq.RiskFixture.QTY;
 import static com.soliscode.market.rfq.RiskFixture.START;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /// ADR 066 (T-0614, sections 1, 2 and 4): the engine as RFQ's clustered service: commands applied under the
 /// cluster's numbers and log times, the start command applying only the run's settings, timers on
@@ -35,6 +39,7 @@ class RfqEngineSnapshotTest {
 
     private static final int REQUESTER = (1 << 16) | 1;
     private static final int DEALER = (2 << 16) | 1;
+    private static final NotionalBasis BASIS = new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 10L);
 
     private final List<String> calls = new ArrayList<>();
     private final ListRfqEventJournal journal = new ListRfqEventJournal();
@@ -69,10 +74,15 @@ class RfqEngineSnapshotTest {
 
     /// Two logons, RFQ 1 and the dealer's quote 1 valid for a minute, and the requester's hit: its check pending.
     private long hitPending() {
+        return hitPending(RiskFixture.terms(false));
+    }
+
+    /// As [#hitPending()], RFQ 1 opened under `terms`.
+    private long hitPending(final RfqInstrumentTerms terms) {
         apply(START, RiskFixture.logon(DEALER, "DLR", true, FIRM_AC));
         apply(START, RiskFixture.logon(REQUESTER, "BUY", false, FIRM_REQUESTER));
         TestRfqCommand request = TestRfqCommand.quoteRequest(0L, REQUESTER, INSTRUMENT, 0, QTY);
-        request.terms = RiskFixture.terms(false);
+        request.terms = terms;
         apply(START, request);
         TestRfqCommand quote = TestRfqCommand.quote(1L, DEALER, 0L, 99_000L, 100_000L, QTY, 1);
         quote.expireTimeMs = START + 60_000L;
@@ -174,6 +184,44 @@ class RfqEngineSnapshotTest {
     }
 
     @Test
+    @DisplayName("ADR 067: the held cuts' ids and the RFQ's notional basis round-trip; the markers and legs carry them")
+    void theHeldCutsIdsAndTheNotionalBasisRoundTrip() {
+        long checkId = hitPending(withBasis(RiskFixture.terms(false), BASIS));
+        apply(START + 30L, RiskFixture.cut(20_261_208L, 11L));
+        apply(START + 31L, RiskFixture.cut(20_261_209L, 12L));
+        assertThat(journal.all()).filteredOn(e -> e.eventType() == RfqEvent.EOD_CUT).as("held").isEmpty();
+        ListRfqEventJournal restoredJournal = new ListRfqEventJournal();
+        RfqEngine restored = engine(restoredJournal, new KeyedRfqTimers(port(new ArrayList<>())));
+
+        restored.restore(engine.snapshot());
+        assertThat(restored.stateDigest()).isEqualTo(engine.stateDigest());
+        restored.applyLogged(seq + 1, START + 40L, TestRfqCommand.riskAnswer(checkId, RfqCommand.RISK_PASS, "", 0, 0));
+
+        assertThat(restoredJournal.all()).filteredOn(e -> e.eventType() == RfqEvent.TRADE_EXECUTED).hasSize(2)
+            .allSatisfy(e -> assertThat(e.notionalBasis()).isEqualTo(BASIS));
+        assertThat(restoredJournal.all()).filteredOn(e -> e.eventType() == RfqEvent.EOD_CUT)
+            .extracting(RfqEvent::price, RfqEvent::tradeId)
+            .containsExactly(tuple(20_261_208L, 11L), tuple(20_261_209L, 12L));
+    }
+
+    @Test
+    @DisplayName("ADR 067: the RFQ's notional basis is in the state's digest")
+    void theNotionalBasisIsInTheStatesDigest() {
+        hitPending(withBasis(RiskFixture.terms(false), BASIS));
+        RfqEngineSnapshotTest other = new RfqEngineSnapshotTest();
+        other.hitPending();
+
+        assertThat(engine.stateDigest()).isNotEqualTo(other.engine.stateDigest());
+    }
+
+    private static RfqInstrumentTerms withBasis(final RfqInstrumentTerms t, final NotionalBasis basis) {
+        return new RfqInstrumentTerms(t.disclosure(), t.dealerFeedback(), t.showsSize(), t.minQuoteSize(),
+            t.quoteLife(), t.maxDealers(), t.minDealers(), t.anonymousMinDealers(), t.singleDealerWindow(),
+            t.sealedPresentation(), t.windowType(), t.windowDurationMs(), t.windowMinDealers(), t.dealerListKind(),
+            t.dealerCompIds(), basis);
+    }
+
+    @Test
     @DisplayName("a cluster's snapshot is refused by an engine on other timers, and so are trailing bytes")
     void aClustersSnapshotIsRefusedByAnEngineOnOtherTimers() {
         hitPending();
@@ -211,10 +259,10 @@ class RfqEngineSnapshotTest {
         hitPending();
         byte[] snapshot = engine.snapshot();
         byte[] other = snapshot.clone();
-        other[4] = 2; // the snapshot version
+        other[4] = 1; // the snapshot version before ADR 067
 
         assertThatThrownBy(() -> engine(new ListRfqEventJournal(), new KeyedRfqTimers(port(new ArrayList<>())))
-            .restore(other)).isInstanceOf(IllegalStateException.class).hasMessageContaining("snapshot version 2");
+            .restore(other)).isInstanceOf(IllegalStateException.class).hasMessageContaining("snapshot version 1");
         assertThatThrownBy(() -> engine.restore(snapshot)).isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("fresh engine");
     }

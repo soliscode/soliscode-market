@@ -15,6 +15,7 @@ import com.soliscode.market.orchestrator.manifest.ArtifactSpec;
 import com.soliscode.market.orchestrator.manifest.DeploymentManifest;
 import com.soliscode.market.orchestrator.manifest.EventFeedSpec;
 import com.soliscode.market.orchestrator.manifest.HostSpec;
+import com.soliscode.market.orchestrator.manifest.MarketDataSpec;
 import com.soliscode.market.orchestrator.manifest.ObservabilitySpec;
 import com.soliscode.market.orchestrator.manifest.RoleSpec;
 import com.soliscode.market.orchestrator.manifest.SecretsSpec;
@@ -30,6 +31,7 @@ class ManifestHostResolverTest {
     private static final String JAR = "/path/to/market-app-boot.jar";
     private static final String OVERLAY = "/path/to/overlay.yml";
     private static final String TRANSPORT_ROOT = "/tmp/test-transport";
+    private static final String RFQ_OUTPUT = "market.rfq.output.";
 
     private static DeploymentManifest manifestForRoles(final RoleSpec... roles) {
         return new DeploymentManifest(
@@ -520,9 +522,12 @@ class ManifestHostResolverTest {
         var gatewayTwo = args(resolver, "host-3:session-active");
         assertThat(gatewayTwo).containsEntry(r + "mode", "REMOTE").containsEntry(r + "producer-id", "2")
             .containsEntry(r + "hosts", "10.0.0.1,10.0.0.2,10.0.0.3").containsEntry(r + "base-port", "41400")
-            .containsEntry(r + "journal-path", TRANSPORT_ROOT + "/rfq-gateway")
-            .containsEntry("spring.profiles.active", "session-active,rfq-active");
+            .containsEntry(r + "gateway-dir", TRANSPORT_ROOT + "/rfq-gateway")
+            .as("T-0617 (ADR 067, section 2): the journal's setting is gone").doesNotContainKey(r + "journal-path")
+            .containsEntry("spring.profiles.active", "session-active,rfq-active")
+            .as("a gateway reads RFQ's output with its cluster settings").doesNotContainKey("market.rfq.output.hosts");
         assertThat(args(resolver, "host-4:session-cold-spare")).containsEntry(r + "producer-id", "2")
+            .containsEntry(r + "gateway-dir", TRANSPORT_ROOT + "/rfq-gateway").doesNotContainKey(r + "journal-path")
             .containsEntry("spring.profiles.active", "session-active,rfq-active");
         assertThat(args(resolver, "host-1:admin-active")).doesNotContainKey(r + "mode");
     }
@@ -708,5 +713,143 @@ class ManifestHostResolverTest {
             .doesNotContainKey("market.migration.etcd-endpoints");
         assertThat(args(resolver, "host-1:matching-member")).containsEntry("market.cluster.shards", "1")
             .doesNotContainKey("market.cluster.shard-1.base-port");
+    }
+
+    // ---- T-0617 (ADR 067): the readers of RFQ's output ----
+
+    /// A matching cluster with every reader of RFQ's output that is not a gateway: market data on host-1, the
+    /// event feed and a drop-copy instance on host-2, an aggregation replica on host-2 and on host-3; RFQ's one
+    /// member on host-1 if `rfq`.
+    private static DeploymentManifest rfqReaders(final boolean rfq) {
+        List<RoleSpec> first = new java.util.ArrayList<>(List.of(RoleSpec.SESSION_ACTIVE, RoleSpec.ADMIN_ACTIVE,
+            RoleSpec.MATCHING_MEMBER, RoleSpec.MARKET_DATA_PRIMARY));
+        if (rfq) {
+            first.add(RoleSpec.RFQ_MEMBER);
+        }
+        return new DeploymentManifest(1, TopologyKind.C, "us-test", new ArtifactSpec(JAR, OVERLAY),
+            List.of(new HostSpec("host-1", "10.0.0.1", first),
+                new HostSpec("host-2", "10.0.0.2", List.of(RoleSpec.MATCHING_MEMBER, RoleSpec.AGGREGATION_REPLICA,
+                    RoleSpec.DROP_COPY, RoleSpec.EVENT_FEED), null, null, new HostSpec.DropCopy(0, List.of(5), null)),
+                new HostSpec("host-3", "10.0.0.3", List.of(RoleSpec.MATCHING_MEMBER, RoleSpec.AGGREGATION_REPLICA))),
+            new SecretsSpec(SecretsSpec.Source.FILE, "/tmp/secrets"), new ObservabilitySpec(15, null),
+            new EventFeedSpec("/path/to/market-event-feed-boot.jar", "kafka-1:9092", "XNAS", 8097, null, List.of()),
+            1, null);
+    }
+
+    @Test
+    @DisplayName("T-0617: with rfq-member, the feed, market data, drop copy and each replica read RFQ's output, each "
+            + "on a replay port of its own")
+    void theReadersOfRfqsOutputAreGivenRfqsCluster() {
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(rfqReaders(true)), TRANSPORT_ROOT,
+            41000);
+        java.util.Map<String, String> replays = new java.util.LinkedHashMap<>();
+        replays.put("host-2:event-feed", "10.0.0.2:41053");
+        replays.put("host-1:market-data-primary", "10.0.0.1:41025");
+        replays.put("host-2:drop-copy", "10.0.0.2:44851");
+        replays.put("host-2:aggregation-replica", "10.0.0.2:44700");
+        replays.put("host-3:aggregation-replica", "10.0.0.3:44701");
+        for (final java.util.Map.Entry<String, String> reader : replays.entrySet()) {
+            String host = reader.getValue().substring(0, reader.getValue().indexOf(':'));
+            assertThat(args(resolver, reader.getKey())).as(reader.getKey())
+                .containsEntry(RFQ_OUTPUT + "hosts", "10.0.0.1")
+                .containsEntry(RFQ_OUTPUT + "base-port", "41400")
+                .containsEntry(RFQ_OUTPUT + "host", host)
+                .containsEntry(RFQ_OUTPUT + "replay-endpoint", reader.getValue())
+                .as("%s: an embedded media driver in a directory of its own, the default", reader.getKey())
+                .doesNotContainKey(RFQ_OUTPUT + "aeron-dir");
+        }
+        var feed = args(resolver, "host-2:event-feed");
+        assertThat(feed.get(RFQ_OUTPUT + "replay-endpoint")).as("not the feed's matching replay port")
+            .isNotEqualTo(feed.get("market.event-feed.cluster.replay-endpoint"));
+        var dropCopy = args(resolver, "host-2:drop-copy");
+        assertThat(dropCopy.get(RFQ_OUTPUT + "replay-endpoint")).as("not drop copy's matching replay port")
+            .isNotEqualTo(dropCopy.get("market.drop-copy.replay-endpoint"));
+        for (final String other : List.of("host-1:session-active", "host-1:admin-active", "host-1:matching-member",
+                "host-1:rfq-member")) {
+            assertThat(args(resolver, other)).as(other).doesNotContainKey(RFQ_OUTPUT + "hosts");
+        }
+    }
+
+    @Test
+    @DisplayName("T-0617: without rfq-member no process is given RFQ's output")
+    void withoutRfqNoProcessReadsRfqsOutput() {
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(rfqReaders(false)), TRANSPORT_ROOT,
+            41000);
+        for (final String reader : List.of("host-2:event-feed", "host-1:market-data-primary", "host-2:drop-copy",
+                "host-2:aggregation-replica", "host-3:aggregation-replica", "host-1:session-active")) {
+            assertThat(args(resolver, reader).keySet()).as(reader).noneMatch(k -> k.startsWith(RFQ_OUTPUT));
+        }
+    }
+
+    @Test
+    @DisplayName("T-0617: a market data process of the layer reads RFQ's output on a port of its block")
+    void aMarketDataLayerProcessReadsRfqsOutput() {
+        DeploymentManifest base = rfqReaders(true);
+        DeploymentManifest layer = new DeploymentManifest(base.version(), base.topology(), base.region(),
+            base.artifact(), List.of(new HostSpec("host-1", "10.0.0.1", List.of(RoleSpec.SESSION_ACTIVE,
+                RoleSpec.MATCHING_MEMBER, RoleSpec.RFQ_MEMBER, RoleSpec.MARKET_DATA))),
+            base.secrets(), base.observability(), null, 1, new MarketDataSpec(2, 0));
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(layer), TRANSPORT_ROOT, 41000);
+
+        assertThat(args(resolver, "host-1:market-data-1")).containsEntry(RFQ_OUTPUT + "hosts", "10.0.0.1")
+            .containsEntry(RFQ_OUTPUT + "base-port", "41400").containsEntry(RFQ_OUTPUT + "host", "10.0.0.1")
+            .as("past its shard outputs (+0..15) and its broadcast (+16)")
+            .containsEntry(RFQ_OUTPUT + "replay-endpoint", "10.0.0.1:43037");
+    }
+
+    @Test
+    @DisplayName("T-0617: in Topology B, off a matching cluster, with rfq-member market-data-primary reads RFQ's "
+            + "output; without it, none")
+    void inTopologyBMarketDataPrimaryReadsRfqsOutput() {
+        ManifestHostResolver resolver = resolverFor(RoleSpec.MARKET_DATA_PRIMARY, RoleSpec.SESSION_ACTIVE,
+            RoleSpec.RFQ_MEMBER);
+
+        var marketData = args(resolver, "host-1:market-data-primary");
+        assertThat(marketData).containsEntry("spring.profiles.active", "market-data-primary")
+            .containsEntry("market.topology", "ROLE_DRIVEN")
+            .doesNotContainEntry("market.transport.matching-channel.type", "CLUSTER")
+            .containsEntry(RFQ_OUTPUT + "hosts", "127.0.0.1")
+            .containsEntry(RFQ_OUTPUT + "base-port", "40400")
+            .containsEntry(RFQ_OUTPUT + "host", "127.0.0.1")
+            .as("+1 in its block of four").containsEntry(RFQ_OUTPUT + "replay-endpoint", "127.0.0.1:40025")
+            .as("an embedded media driver in a directory of its own, the default")
+            .doesNotContainKey(RFQ_OUTPUT + "aeron-dir");
+
+        var noRfq = args(resolverFor(RoleSpec.MARKET_DATA_PRIMARY, RoleSpec.SESSION_ACTIVE),
+            "host-1:market-data-primary");
+        assertThat(noRfq.keySet()).noneMatch(k -> k.startsWith(RFQ_OUTPUT));
+    }
+
+    @Test
+    @DisplayName("T-0617: on one host the audit role records RFQ from RFQ's output; the session process records none")
+    void onOneHostTheAuditRoleRecordsRfq() {
+        ManifestHostResolver resolver = resolverFor(RoleSpec.AUDIT, RoleSpec.SESSION_ACTIVE, RoleSpec.RFQ_MEMBER);
+
+        assertThat(args(resolver, "host-1:audit")).containsEntry("market.audit.record", "true")
+            .containsEntry("market.audit.rfq.record", "true")
+            .containsEntry(RFQ_OUTPUT + "hosts", "127.0.0.1")
+            .containsEntry(RFQ_OUTPUT + "base-port", "40400")
+            .containsEntry(RFQ_OUTPUT + "host", "127.0.0.1")
+            .containsEntry(RFQ_OUTPUT + "replay-endpoint", "127.0.0.1:40041");
+        assertThat(args(resolver, "host-1:session-active")).containsEntry("market.audit.record", "false");
+
+        var noRfq = args(resolverFor(RoleSpec.AUDIT, RoleSpec.SESSION_ACTIVE), "host-1:audit");
+        assertThat(noRfq).containsEntry("market.audit.record", "true").doesNotContainKey("market.audit.rfq.record")
+            .doesNotContainKey(RFQ_OUTPUT + "hosts");
+    }
+
+    @Test
+    @DisplayName("T-0617: an audit role that does not record reads no RFQ")
+    void anAuditRoleThatDoesNotRecordReadsNoRfq() {
+        DeploymentManifest c = topologyC();
+        List<RoleSpec> first = new java.util.ArrayList<>(c.hosts().get(0).roles());
+        first.add(RoleSpec.RFQ_MEMBER);
+        DeploymentManifest m = new DeploymentManifest(c.version(), c.topology(), c.region(), c.artifact(),
+            List.of(new HostSpec("host-1", "10.0.0.1", first), c.hosts().get(1)), c.secrets(), c.observability());
+        ManifestHostResolver resolver = new ManifestHostResolver(() -> Optional.of(m), TRANSPORT_ROOT);
+
+        assertThat(args(resolver, "host-2:audit")).containsEntry("market.audit.record", "false")
+            .doesNotContainKey("market.audit.rfq.record").doesNotContainKey(RFQ_OUTPUT + "hosts");
+        assertThat(args(resolver, "host-1:session-active")).containsEntry("market.audit.record", "true");
     }
 }

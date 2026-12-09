@@ -30,7 +30,8 @@ import com.soliscode.market.api.RfqBestExecutionRecords;
 /// T-0309 (RQ-9): the best-execution records [FileAuditStore] keeps, read back from
 /// `{dir}/best-execution-{date}.log` for the admin API.
 ///
-/// - A line repeated by a crash (the same source and position, not 0) is read once.
+/// - A line repeated by a crash (the same source and position, not 0) is read once; T-0617 (ADR 067, section 4): a
+///   line of RFQ's output is a repeat by its identity (source, log incarnation, command number and count).
 /// - An RFQ's incomplete record is left out of a day where its complete one is kept (a machine crash
 ///   can leave both; partial records exist only with persistence, where RFQ ids are unique).
 /// - A day's records are in the order they were written, which is the order the RFQs ended.
@@ -150,7 +151,8 @@ public final class FileBestExecutionRecords implements RfqBestExecutionRecords {
         }
 
         private boolean isRepeatOrSuperseded(final BestExecutionRecord parsed) {
-            if (parsed.position() != 0L && !seen.add(new Key(parsed.source(), parsed.position()))) {
+            if (parsed.position() != 0L && !seen.add(new Key(parsed.source(), parsed.logIncarnation(),
+                    parsed.position(), parsed.count()))) {
                 return true;
             }
             return parsed.record().incomplete() && complete.contains(parsed.record().rfqId());
@@ -181,7 +183,7 @@ public final class FileBestExecutionRecords implements RfqBestExecutionRecords {
         }
     }
 
-    /// A line's source and position.
-    private record Key(int source, long position) {
+    /// A line's identity: its source and position, and (T-0617) its output record's incarnation and count.
+    private record Key(int source, long incarnation, long position, int count) {
     }
 }

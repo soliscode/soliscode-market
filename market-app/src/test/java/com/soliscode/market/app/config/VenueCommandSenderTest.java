@@ -151,6 +151,65 @@ class VenueCommandSenderTest {
         assertThat(direct.shardCount()).isEqualTo(1);
     }
 
+    /// T-0617 (ADR 067, section 6): each RFQ cut takes a new id from the gateway's one count, sent to RFQ alone.
+    @Test
+    @DisplayName("each RFQ cut carries a new id from the venue commands' count, and reaches no shard")
+    void eachRfqCutCarriesANewId() {
+        ShardDays days = new ShardDays(1);
+        FakeShards transport = new FakeShards(days);
+        VenueCommandSender direct = VenueCommandSender.direct(transport, 1_000L);
+        List<Long> cuts = new java.util.ArrayList<>();
+
+        assertThat(direct.sendRfq(cuts::add)).isTrue();
+        long id = direct.send(kill());
+        assertThat(direct.sendRfq(cuts::add)).isTrue();
+        assertThat(direct.sendRfq(cutId -> false)).as("not taken").isFalse();
+
+        assertThat(cuts).extracting(VenueCommandIds::count).containsExactly(1_001L, 1_003L);
+        assertThat(VenueCommandIds.count(id)).isEqualTo(1_002L);
+        assertThat(transport.commands).as("the shards get the matching command alone").hasSize(1);
+    }
+
+    /// T-0617 (ADR 067, section 6): on RFQ's cluster no RFQ cut goes before both take-ups (the read-back's and RFQ's
+    /// output's); the cuts asked for before go then, in order, above the highest count RFQ took of this producer.
+    @Test
+    @DisplayName("no RFQ cut before both take-ups; then the held ones go in order above RFQ's highest id")
+    void noRfqCutBeforeBothTakeUps() {
+        VenueCommandSender gateway = VenueCommandSender.cluster(PRODUCER, new VenueCommandSender.Shards() {
+            @Override
+            public int count() {
+                return 1;
+            }
+
+            @Override
+            public int offer(final int shard, final MatchingCommand command) {
+                return 0;
+            }
+        });
+        gateway.expectRfqTakeUp();
+        List<Long> cuts = new java.util.ArrayList<>();
+        assertThat(gateway.sendRfq(id -> cuts.add(1L) && cuts.add(id))).as("held").isTrue();
+        gateway.takeUpRfq(40L);
+        assertThat(cuts).as("the read-back's take-up has not run").isEmpty();
+        assertThat(gateway.sendRfq(id -> cuts.add(2L) && cuts.add(id))).isTrue();
+        gateway.takeUp(7L, List.of());
+
+        assertThat(cuts).as("in order, above RFQ's highest").containsExactly(1L, VenueCommandIds.of(PRODUCER, 41L),
+                2L, VenueCommandIds.of(PRODUCER, 42L));
+        assertThat(gateway.sendRfq(id -> cuts.add(id))).isTrue();
+        assertThat(cuts).last().isEqualTo(VenueCommandIds.of(PRODUCER, 43L));
+        gateway.stop();
+
+        // Off a matching cluster only RFQ's take-up is waited for.
+        VenueCommandSender direct = VenueCommandSender.direct(new FakeShards(new ShardDays(1)), 1_000L);
+        direct.expectRfqTakeUp();
+        List<Long> held = new java.util.ArrayList<>();
+        direct.sendRfq(held::add);
+        assertThat(held).isEmpty();
+        direct.takeUpRfq(5_000L);
+        assertThat(held).extracting(VenueCommandIds::count).containsExactly(5_001L);
+    }
+
     private static MutableMatchingCommand kill() {
         return new MutableMatchingCommand().commandType(CommandType.KILL_SWITCH_FIRM.wireValue()).instrumentId(-1)
                 .firmId(4);

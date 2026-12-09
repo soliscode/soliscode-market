@@ -7,6 +7,7 @@ package com.soliscode.market.systemtest;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.ConnectException;
+import java.net.DatagramSocket;
 import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +16,7 @@ import java.sql.DriverManager;
 import java.sql.Statement;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -44,6 +46,8 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import com.soliscode.market.aggregation.OutputFollower;
+import com.soliscode.market.aggregation.RfqOutput;
 import com.soliscode.market.api.EffectiveConfigLookup;
 import com.soliscode.market.api.EventLogTailer;
 import com.soliscode.market.api.EventLogTailerSupplier;
@@ -54,10 +58,11 @@ import com.soliscode.market.api.MatchingEvent;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqCommandType;
 import com.soliscode.market.api.RfqEvent;
-import com.soliscode.market.api.RfqEventReader;
 import com.soliscode.market.api.SessionProtocol;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.MarketApplication;
+import com.soliscode.market.app.config.RfqClusterSettings;
+import com.soliscode.market.cluster.RfqClusterMember;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.ArtioRfqResponsePoller;
@@ -72,7 +77,6 @@ import com.soliscode.market.session.SessionJournalPosition;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.test.SharedPortAllocator;
 import com.soliscode.market.transport.chronicle.ChronicleEventLogTailer;
-import com.soliscode.market.transport.chronicle.ChronicleRfqEventJournal;
 
 import static com.soliscode.market.systemtest.RawFixClient.FIX44;
 import static com.soliscode.market.systemtest.RawFixClient.FIXT;
@@ -659,14 +663,23 @@ class MovedParticipantSystemTest {
     /// check, and that gateway is the response poller the test has stopped, so that the trade is made and
     /// not reported. The test answers in its place, a pass, and waits until the engine has journaled the
     /// trade: an unanswered check is refused "Risk check unavailable" after
-    /// `market.rfq.risk.answer-timeout`.
-    private void passRiskCheck(final ConfigurableApplicationContext venue) {
+    /// `market.rfq.risk.answer-timeout`. T-0617 (ADR 067): the events are read from RFQ's output, the venue's
+    /// one-member RFQ cluster's recording.
+    private static void passRiskCheck(final ConfigurableApplicationContext venue) {
         long deadline = System.nanoTime() + 20_000_000_000L;
-        try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(dir.resolve("events-rfq")
-                .resolve("events")); RfqEventReader events = journal.readerAfter(0L)) {
+        RfqClusterSettings cluster = venue.getBean(RfqClusterSettings.class);
+        String aeronDirectory = venue.getBean(RfqClusterMember.class).spec().aeronDirectory();
+        ArrayDeque<RfqEvent> read = new ArrayDeque<>();
+        try (RfqOutput events = new RfqOutput(RfqOutput.settings(cluster.hosts(), cluster.basePort(), aeronDirectory,
+                cluster.host() + ":" + freeUdpPort(), cluster.host() + ":0", cluster.host() + ":0"),
+                OutputFollower.Rules.FROM_THE_FIRST, (place, event) -> read.add(event), "test-rfq-output")) {
+            events.startPolled();
             long checkId = 0L;
             while (true) {
-                RfqEvent event = events.poll();
+                if (read.isEmpty()) {
+                    events.poll();
+                }
+                RfqEvent event = read.poll();
                 if (event == null) {
                     assertThat(System.nanoTime()).as("the hit's risk check, then its trade").isLessThan(deadline);
                     LockSupport.parkNanos(1_000_000L);
@@ -681,6 +694,15 @@ class MovedParticipantSystemTest {
                     return;
                 }
             }
+        }
+    }
+
+    /// A UDP port free now, for a reader's replays.
+    private static int freeUdpPort() {
+        try (DatagramSocket socket = new DatagramSocket(0)) {
+            return socket.getLocalPort();
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 

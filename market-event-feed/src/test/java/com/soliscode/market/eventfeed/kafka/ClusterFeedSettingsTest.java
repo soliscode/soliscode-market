@@ -87,7 +87,7 @@ class ClusterFeedSettingsTest {
         settings.put("market.event-feed.cluster.replay-endpoint", "127.0.0.1:0");
         settings.put("market.event-feed.cluster.aeron-dir", dir.resolve("aeron").toString());
         settings.put("market.output.resume-after-fork", "0:ab");
-        EventFeedProperties props = new EventFeedProperties("XTST", "market", "127.0.0.1:1", null, null, null, null,
+        EventFeedProperties props = new EventFeedProperties("XTST", "market", "127.0.0.1:1", null, null, null,
                 dir.resolve("feed.checkpoint").toString(), null, null, 2000L, "SBE", 0, (short) 0, 0L, 20L, 100L,
                 10_000L, 1000L, 1000L, null);
 
@@ -97,10 +97,14 @@ class ClusterFeedSettingsTest {
 
         assertThat(feed.healthy()).as("stopped").isFalse();
 
-        // With the admin broadcast's and the RFQ journal's paths (not there yet: those sources wait for them).
+        // With the admin broadcast's path (not there yet: that source waits for it), and T-0617 RFQ's output, read
+        // through the feed's own media driver.
+        settings.put("market.rfq.output.hosts", "127.0.0.1");
+        settings.put("market.rfq.output.base-port", "41700");
+        settings.put("market.rfq.output.replay-endpoint", "127.0.0.1:0");
         EventFeedProperties withQueues = new EventFeedProperties("XTST", "market", "127.0.0.1:1", null, null,
-                dir.resolve("admin").toString(), dir.resolve("rfq").toString(), dir.resolve("feed2.checkpoint")
-                .toString(), null, null, 2000L, "SBE", 0, (short) 0, 0L, 20L, 100L, 10_000L, 1000L, 1000L, null);
+                dir.resolve("admin").toString(), dir.resolve("feed2.checkpoint").toString(), null, null, 2000L,
+                "SBE", 0, (short) 0, 0L, 20L, 100L, 10_000L, 1000L, 1000L, null);
         EventFeedService second = new EventFeedService(withQueues, environment);
         second.start();
         second.close();

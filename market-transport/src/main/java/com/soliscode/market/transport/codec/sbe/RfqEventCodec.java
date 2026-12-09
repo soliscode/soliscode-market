@@ -7,6 +7,8 @@ package com.soliscode.market.transport.codec.sbe;
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 
+import com.soliscode.market.api.NotionalBasis;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.RfqBestExecutionEvent;
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqEvent;
@@ -28,6 +30,11 @@ import com.soliscode.market.transport.codec.sbe.generated.RfqEventEncoder;
 /// venue's rule: never misread old data): an entry without the marker (version 9) or of another
 /// version is refused, naming its version.
 ///
+/// ADR 067 (T-0617, schema version 21): every entry carries a notional basis, a trade leg's the RFQ's and every
+/// other event's the default (per unit, multiplier 1); the price basis travels as [#PRICE_BASIS_PER_UNIT] or
+/// [#PRICE_BASIS_PERCENT_OF_PAR] (the client block's codes), and an entry with another code, or a multiplier below
+/// 1, is refused.
+///
 /// Thread safety: not thread-safe; one instance per thread.
 public final class RfqEventCodec {
 
@@ -37,6 +44,10 @@ public final class RfqEventCodec {
     public static final int MARKER = 0xFF;
     /// The bytes before the block of such an entry: the marker and the schema version.
     public static final int PREFIX_LENGTH = 2;
+    /// ADR 067: the wire code of [PriceBasis#PER_UNIT].
+    public static final int PRICE_BASIS_PER_UNIT = 1;
+    /// ADR 067: the wire code of [PriceBasis#PERCENT_OF_PAR].
+    public static final int PRICE_BASIS_PERCENT_OF_PAR = 2;
     /// The schema version this codec writes, and the only one it reads.
     public static final int SCHEMA_VERSION = RfqEventEncoder.SCHEMA_VERSION;
     /// The longest encoding of an entry without a best-execution body.
@@ -108,7 +119,9 @@ public final class RfqEventCodec {
                 .clientIdKind((short) event.clientIdKind())
                 .counterpartySide((byte) event.counterpartySide())
                 .recordNumber(event.recordNumber())
-                .logIncarnation(event.logIncarnation());
+                .logIncarnation(event.logIncarnation())
+                .priceBasis((short) priceBasisCode(event.priceBasis()))
+                .multiplier(event.multiplier());
         String text = event.text();
         if (text.length() * 3 > MAX_TEXT_BYTES) {
             text = text.substring(0, MAX_TEXT_BYTES / 3);
@@ -176,7 +189,9 @@ public final class RfqEventCodec {
                 .clientIdKind((short) 0)
                 .counterpartySide((byte) 0)
                 .recordNumber(recordNumber)
-                .logIncarnation(logIncarnation);
+                .logIncarnation(logIncarnation)
+                .priceBasis((short) PRICE_BASIS_PER_UNIT)
+                .multiplier(NotionalBasis.DEFAULT.multiplier());
         encoder.putText(buffer, 0, 0);
         int body = encoder.limit();
         return body - offset + bestExecution.encode(record, buffer, body);
@@ -224,7 +239,38 @@ public final class RfqEventCodec {
                 decoder.commandSeqNo(), decoder.venueId(), decoder.clientIdKind(), decoder.firmId(),
                 decoder.counterpartySide(), decoder.counterpartyPrice(), decoder.counterpartyQuantity(),
                 decoder.counterpartyFirmId(), decoder.counterpartyAccountId(), decoder.recordNumber(),
-                decoder.logIncarnation());
+                decoder.logIncarnation(), priceBasisOf(decoder.priceBasis()), multiplierOf(decoder.multiplier()));
+    }
+
+    /// ADR 067: the wire code of a price basis.
+    ///
+    /// @param basis the price basis
+    /// @return its code
+    public static int priceBasisCode(final PriceBasis basis) {
+        return switch (basis) {
+            case PER_UNIT -> PRICE_BASIS_PER_UNIT;
+            case PERCENT_OF_PAR -> PRICE_BASIS_PERCENT_OF_PAR;
+        };
+    }
+
+    /// ADR 067: the price basis of a wire code.
+    ///
+    /// @param code the code
+    /// @return the price basis
+    /// @throws IllegalStateException for a code that names none (never misread)
+    public static PriceBasis priceBasisOf(final int code) {
+        return switch (code) {
+            case PRICE_BASIS_PER_UNIT -> PriceBasis.PER_UNIT;
+            case PRICE_BASIS_PERCENT_OF_PAR -> PriceBasis.PERCENT_OF_PAR;
+            default -> throw new IllegalStateException("RFQ event entry with price basis code " + code);
+        };
+    }
+
+    private static long multiplierOf(final long multiplier) {
+        if (multiplier < 1) {
+            throw new IllegalStateException("RFQ event entry with contract multiplier " + multiplier);
+        }
+        return multiplier;
     }
 
     /// ADR 066 (T-0614): stamps an encoded entry (written by [#encode]) in place with the output record it is
@@ -281,6 +327,8 @@ public final class RfqEventCodec {
     /// @param counterpartyAccountId a risk check's dealer account (ADR 065), 0 when none
     /// @param recordNumber the output record the entry was copied from on a cluster (ADR 066), 0 elsewhere
     /// @param logIncarnation that record's log incarnation (ADR 066), 0 elsewhere
+    /// @param priceBasis a trade leg's price basis (ADR 067), the default's on every other event
+    /// @param multiplier a trade leg's contract multiplier (ADR 067), 1 on every other event
     public record Journaled(int eventType, int targetSessionId, int status, long rfqId, long quoteId,
                             int instrumentId, int side, long price, long quantity, long offerPrice, long bidSize,
                             long offerSize, long expireTimeMs, int quoteType, long requestRef, int participantId,
@@ -288,8 +336,69 @@ public final class RfqEventCodec {
                             int groupIndex, int groupSize, int counterpartyId, long counterPrice, long checkId,
                             long commandSeqNo, long venueId, int clientIdKind, int firmId, int counterpartySide,
                             long counterpartyPrice, long counterpartyQuantity, int counterpartyFirmId,
-                            int counterpartyAccountId, long recordNumber, long logIncarnation)
+                            int counterpartyAccountId, long recordNumber, long logIncarnation,
+                            PriceBasis priceBasis, long multiplier)
             implements RfqEvent {
+
+        /// An event on the default notional basis (before ADR 067).
+        ///
+        /// @param eventTypeArg the event type
+        /// @param targetSessionIdArg the target
+        /// @param statusArg the FIX code
+        /// @param rfqIdArg the RFQ
+        /// @param quoteIdArg the quote
+        /// @param instrumentIdArg the instrument
+        /// @param sideArg the side
+        /// @param priceArg the bid or single price
+        /// @param quantityArg the quantity
+        /// @param offerPriceArg the offer
+        /// @param bidSizeArg the bid size
+        /// @param offerSizeArg the offer size
+        /// @param expireTimeMsArg the expiry
+        /// @param quoteTypeArg the QuoteType, or -1
+        /// @param requestRefArg the reference of the request answered
+        /// @param participantIdArg the target's participant id
+        /// @param tradeIdArg the trade id
+        /// @param textArg the text
+        /// @param accountIdArg a fill leg's account, 0 when none
+        /// @param transactTimeMsArg a fill's venue time, 0 when not known
+        /// @param schemaVersionArg the schema version the entry was written under
+        /// @param groupIndexArg the event's place in its group, 0 when not grouped
+        /// @param groupSizeArg its group's size, 0 when not grouped
+        /// @param counterpartyIdArg the counterparty the message names, 0 when none
+        /// @param counterPriceArg a counter's price on a dealer's status answer, 0 when none
+        /// @param checkIdArg a risk check's id, 0 when none
+        /// @param commandSeqNoArg a context record's command number, 0 when none
+        /// @param venueIdArg the venue id a context record names, 0 when none
+        /// @param clientIdKindArg a context record's client id kind, 0 when none
+        /// @param firmIdArg a risk check's requester firm, 0 when none
+        /// @param counterpartySideArg a risk check's dealer side
+        /// @param counterpartyPriceArg a risk check's dealer price, 0 when none
+        /// @param counterpartyQuantityArg a risk check's dealer quantity, 0 when none
+        /// @param counterpartyFirmIdArg a risk check's dealer firm, 0 when none
+        /// @param counterpartyAccountIdArg a risk check's dealer account, 0 when none
+        /// @param recordNumberArg the output record the entry was copied from, 0 elsewhere
+        /// @param logIncarnationArg that record's log incarnation, 0 elsewhere
+        public Journaled(final int eventTypeArg, final int targetSessionIdArg, final int statusArg, final long
+                rfqIdArg, final long quoteIdArg, final int instrumentIdArg, final int sideArg, final long
+                priceArg, final long quantityArg, final long offerPriceArg, final long bidSizeArg, final long
+                offerSizeArg, final long expireTimeMsArg, final int quoteTypeArg, final long requestRefArg,
+                final int participantIdArg, final long tradeIdArg, final String textArg, final int accountIdArg,
+                final long transactTimeMsArg, final int schemaVersionArg, final int groupIndexArg, final int
+                groupSizeArg, final int counterpartyIdArg, final long counterPriceArg, final long checkIdArg,
+                final long commandSeqNoArg, final long venueIdArg, final int clientIdKindArg, final int
+                firmIdArg, final int counterpartySideArg, final long counterpartyPriceArg, final long
+                counterpartyQuantityArg, final int counterpartyFirmIdArg, final int counterpartyAccountIdArg,
+                final long recordNumberArg, final long logIncarnationArg) {
+            this(eventTypeArg, targetSessionIdArg, statusArg, rfqIdArg, quoteIdArg, instrumentIdArg, sideArg,
+                    priceArg, quantityArg, offerPriceArg, bidSizeArg, offerSizeArg, expireTimeMsArg,
+                    quoteTypeArg, requestRefArg, participantIdArg, tradeIdArg, textArg, accountIdArg,
+                    transactTimeMsArg, schemaVersionArg, groupIndexArg, groupSizeArg, counterpartyIdArg,
+                    counterPriceArg, checkIdArg, commandSeqNoArg, venueIdArg, clientIdKindArg, firmIdArg,
+                    counterpartySideArg, counterpartyPriceArg, counterpartyQuantityArg, counterpartyFirmIdArg,
+                    counterpartyAccountIdArg, recordNumberArg, logIncarnationArg, NotionalBasis.DEFAULT.priceBasis(),
+                    NotionalBasis.DEFAULT.multiplier());
+        }
 
         /// An event from no cluster's record (before ADR 066).
         ///

@@ -15,9 +15,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.market.api.NotionalBasis;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqRunSettings;
+import com.soliscode.market.api.VenueCommandIds;
 import com.soliscode.market.rfq.KeyedRfqTimers;
 import com.soliscode.market.rfq.SessionsCleared;
 
@@ -38,6 +41,7 @@ import static com.soliscode.market.cluster.RfqClusterFixtures.quote;
 import static com.soliscode.market.cluster.RfqClusterFixtures.request;
 import static com.soliscode.market.cluster.RfqClusterFixtures.session;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /// T-0614 (ADR 066, box 1): the RFQ engine as a shard's service, given each entry as the cluster gives it
 /// (no cluster behind it: its timers are fired here as the cluster's timer events). The requester is on
@@ -52,6 +56,7 @@ class RfqClusteredServiceTest {
     private static final int DEALER = session(GATEWAY_2, 1);
     private static final long WINDOW_MS = 30_000L;
     private static final long NANOS_PER_MILLI = 1_000_000L;
+    private static final long DATE = 20_261_209L;
 
     /// The timers of each engine built, in order.
     private final List<KeyedRfqTimers> timers = new ArrayList<>();
@@ -392,6 +397,78 @@ class RfqClusteredServiceTest {
                 1d).runSettings())).isEqualTo(SessionsCleared.REBUILD);
         assertThat(RfqClusteredService.clearMode(RfqClusterFixtures.start(1, RfqRunSettings.RESTART_END, 0L, 0L,
                 1d).runSettings())).isEqualTo(SessionsCleared.END);
+    }
+
+    @Test
+    @DisplayName("T-0617: a day cut is admitted once by its venue command id: VENUE_COMMAND_TAKEN, then its marker, "
+            + "both with the id under its number; a repeat writes nothing, across a snapshot too; id 0 is never "
+            + "passed over")
+    void aDayCutIsAdmittedOnceByItsVenueCommandId() {
+        Log log = started(SessionsCleared.END);
+        RfqClusteredService service = log.service;
+        long first = VenueCommandIds.of(GATEWAY_1, 5L);
+        long before = service.eventNumber();
+
+        log.next(GATEWAY_1, RfqClusterFixtures.cut(DATE, first));
+
+        long command = service.commandNumber();
+        assertThat(events(service, before)).extracting(Rec::type, rec -> rec.event().tradeId(), Rec::command)
+                .containsExactly(tuple(RfqEvent.VENUE_COMMAND_TAKEN, first, command),
+                        tuple(RfqEvent.EOD_CUT, first, command));
+        assertThat(only(events(service, before), RfqEvent.EOD_CUT).event().price()).isEqualTo(DATE);
+        long records = service.eventNumber();
+        byte[] digest = service.engine().stateDigest();
+
+        log.next(GATEWAY_1, RfqClusterFixtures.cut(DATE, first));
+        log.next(GATEWAY_1, RfqClusterFixtures.cut(DATE + 1, VenueCommandIds.of(GATEWAY_1, 4L)));
+        assertThat(log.replies.outcome).isEqualTo(ClusterProtocol.APPLIED);
+        assertThat(service.eventNumber()).as("a repeat, and an id below the mark: nothing written")
+                .isEqualTo(records);
+        assertThat(service.engine().stateDigest()).isEqualTo(digest);
+
+        RfqClusteredService restored = service(SessionsCleared.END);
+        restored.startDetached(service.snapshotState());
+        Log second = log.copyFor(restored);
+        second.next(GATEWAY_1, RfqClusterFixtures.cut(DATE, first));
+        assertThat(restored.eventNumber()).as("the mark kept in the snapshot").isEqualTo(records);
+
+        long other = VenueCommandIds.of(GATEWAY_2, 1L);
+        second.next(GATEWAY_2, RfqClusterFixtures.cut(DATE + 1, other));
+        assertThat(events(restored, records)).extracting(Rec::type)
+                .as("another producer's mark is its own").containsExactly(RfqEvent.VENUE_COMMAND_TAKEN,
+                        RfqEvent.EOD_CUT);
+        long afterOther = restored.eventNumber();
+        second.next(GATEWAY_1, RfqClusterFixtures.cut(DATE + 2, 0L));
+        second.next(GATEWAY_1, RfqClusterFixtures.cut(DATE + 2, 0L));
+        assertThat(events(restored, afterOther)).extracting(Rec::type, rec -> rec.event().tradeId())
+                .as("id 0: applied each time, with no record of its taking")
+                .containsExactly(tuple(RfqEvent.EOD_CUT, 0L), tuple(RfqEvent.EOD_CUT, 0L));
+    }
+
+    @Test
+    @DisplayName("T-0617: both legs of a trade carry the notional basis its request's terms gave, across a snapshot")
+    void bothLegsCarryTheRequestsNotionalBasisAcrossASnapshot() {
+        Log log = started(SessionsCleared.END);
+        RfqClusteredService service = log.service;
+        NotionalBasis basis = new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 100L);
+        log.next(GATEWAY_1, request(REQUESTER, false, WINDOW_MS, basis));
+        log.next(GATEWAY_2, quote(1L, DEALER, OFFER));
+        long after = service.eventNumber();
+        log.next(GATEWAY_1, hit(1L, REQUESTER, 1L));
+        Rec check = only(events(service, after), RfqEvent.RISK_CHECK);
+        RfqClusteredService restored = service(SessionsCleared.END);
+        restored.startDetached(service.snapshotState());
+        assertThat(restored.engine().stateDigest()).isEqualTo(service.engine().stateDigest());
+        Log second = log.copyFor(restored);
+        long records = restored.eventNumber();
+
+        second.next(GATEWAY_1, pass(check.event().checkId()));
+
+        assertThat(events(restored, records)).filteredOn(rec -> rec.type() == RfqEvent.TRADE_EXECUTED).hasSize(2)
+                .allSatisfy(rec -> {
+                    assertThat(rec.event().priceBasis()).isEqualTo(PriceBasis.PERCENT_OF_PAR);
+                    assertThat(rec.event().multiplier()).isEqualTo(100L);
+                });
     }
 
     private static Rec only(final List<Rec> events, final int type) {

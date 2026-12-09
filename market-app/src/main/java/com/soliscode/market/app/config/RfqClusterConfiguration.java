@@ -7,9 +7,6 @@ package com.soliscode.market.app.config;
 import java.io.File;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.LockSupport;
-import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -53,9 +50,9 @@ import com.soliscode.market.session.MutableRfqCommand;
 ///   orchestrated `rfq-member` process): [RfqClusterMember] runs [RfqClusteredService], the engine of ADR 065
 ///   inside it, built here for every service and detached copy ([#engineFactory]).
 /// - **A gateway** (`LOCAL` and `REMOTE`): its RFQ commands go to the cluster through [RfqClusterTransport], as
-///   its producer; once its epoch is open it sends the start command with the run's settings; its copy of RFQ's
-///   output ([RfqOutputCopier]) feeds its journal, which its response poller reads. A request longer than the
-///   cluster takes is refused before it is sent.
+///   its producer; once its epoch is open it sends the start command with the run's settings; its response poller
+///   reads RFQ's output ([RfqOutputEvents], T-0617). A request longer than the cluster takes is refused before it
+///   is sent.
 @Configuration
 @Profile({"rfq-active", "rfq-member"})
 @ConditionalOnProperty(name = "market.rfq.enabled", havingValue = "true")
@@ -64,7 +61,7 @@ public class RfqClusterConfiguration {
     private static final Logger LOG = LoggerFactory.getLogger(RfqClusterConfiguration.class);
     /// The stream of the leader's answers to a gateway's RFQ client, beside matching's (`4260 + shard`).
     private static final int EGRESS_STREAM_ID = 4290;
-    /// How long a gateway waits for the cluster's epoch, and for its copy to catch up, at its start.
+    /// How long a gateway waits for the cluster's epoch, and for RFQ's output to be read, at its start.
     private static final long START_TIMEOUT_NANOS = TimeUnit.MINUTES.toNanos(2);
 
     /// Creates the configuration.
@@ -225,75 +222,64 @@ public class RfqClusterConfiguration {
     public record RfqRequestLimit(int bytes) {
     }
 
-    /// The gateway's copy of RFQ's output, caught up before the response poller starts; gateway 1 prints RFQ's
-    /// trades to market data.
+    /// T-0617 (ADR 067, sections 2 and 3): the gateway's reader of RFQ's output, which its response poller polls, read
+    /// from the output's first record up to its first record (to know RFQ's log) before the poller starts; gateway 1
+    /// prints RFQ's trades to market data from it.
     ///
     /// @param settings RFQ's cluster
     /// @param member this process's member (`LOCAL`): its media driver is used
     /// @param driver an orchestrated gateway's media driver (`REMOTE`)
-    /// @param rfqStores the gateway's journal
+    /// @param persistence the persistence settings: the gateway's RFQ directory beside the event log
+    /// @param environment the settings: `market.rfq.cluster.gateway-dir`
     /// @param tradeReporter the market-data prints
     /// @param transport the gateway's transport, connected first
     /// @param mdEventPump the market-data pump, where market data runs in this process: RFQ's prints go to it
-    /// @return the copier, caught up
+    /// @param venueCommands T-0617: the gateway's venue command sender, which takes up RFQ's ids at the start
+    /// @return the reader, started
     @Bean(destroyMethod = "close")
     @Conditional(RfqClusterSettings.Gateway.class)
-    RfqOutputCopier rfqOutputCopier(final RfqClusterSettings settings, final ObjectProvider<RfqClusterMember> member,
-            final ObjectProvider<RfqClientDriver> driver, final RfqStores rfqStores,
-            final RfqTradeReporter tradeReporter, final RfqClusterTransport transport,
-            final ObjectProvider<MdEventPump> mdEventPump) {
+    RfqOutputEvents rfqOutputEvents(final RfqClusterSettings settings, final ObjectProvider<RfqClusterMember> member,
+            final ObjectProvider<RfqClientDriver> driver, final PersistenceProperties persistence,
+            final Environment environment, final RfqTradeReporter tradeReporter, final RfqClusterTransport transport,
+            final ObjectProvider<MdEventPump> mdEventPump, final ObjectProvider<VenueCommandSender> venueCommands) {
         String aeronDirectory = aeronDirectory(member, driver);
-        RfqOutputCopier copier = new RfqOutputCopier(RfqOutputCopier.followerSettings(settings, aeronDirectory),
-                rfqStores.journal(), printsFor(settings.producerId(), tradeReporter, mdEventPump.getIfAvailable()));
-        copier.start();
-        awaitCopy(copier::caughtUp, copier::failure, copier::close, START_TIMEOUT_NANOS);
-        // A new gateway's poller reports from the copy's end: what came before was the venue's before it.
-        rfqStores.recoveredTail(rfqStores.journal().lastPosition());
-        LOG.info("RFQ gateway: {} event(s) of RFQ's output copied at the start", copier.copied());
-        return copier;
+        RfqGatewayDir dir = RfqGatewayDir.open(RfqGatewayDir.root(environment, RfqClusterSettings.modeOf(environment),
+                persistence.eventLogPath()));
+        RfqOutputEvents events = new RfqOutputEvents(dir,
+                printsFor(settings.producerId(), tradeReporter, mdEventPump.getIfAvailable()), START_TIMEOUT_NANOS);
+        VenueCommandSender sender = venueCommands.getIfAvailable();
+        if (sender != null) {
+            events.takeUpVenueIds(settings.producerId(), sender::takeUpRfq); // ADR 067, section 6
+        }
+        RfqOutputEvents.Source source = RfqOutputEvents.outputOf(RfqOutputEvents.settings(settings, aeronDirectory),
+                events);
+        try {
+            events.start(source);
+        } catch (final RuntimeException e) {
+            events.close();
+            throw e;
+        }
+        return events;
     }
 
-    /// Where a gateway prints RFQ trades: gateway 1, into its market-data pump; nowhere on the others. Gateway 1
-    /// says so where market data runs in another process (T-0617).
+    /// Where a gateway prints RFQ trades (ADR 067, section 3): gateway 1, into the market-data pump in its process;
+    /// nowhere else (where market data runs in a process of its own, that process prints them from RFQ's output).
     ///
     /// @param producerId the gateway's number
     /// @param tradeReporter the trade reporter
     /// @param mdEventPump the market-data pump in this process, or `null`
-    /// @return the reporter the copier prints with
+    /// @return the reporter the reader prints with
     static RfqTradeReporter printsFor(final int producerId, final RfqTradeReporter tradeReporter,
             final @Nullable MdEventPump mdEventPump) {
-        if (producerId != 1) {
-            return RfqTradeReporter.none();
-        }
-        if (mdEventPump == null) {
-            LOG.warn("RFQ trades are not printed to market data: market data runs in another process, which reads no "
-                    + "RFQ output until T-0617");
-        }
-        return tradeReporter;
+        return producerId == 1 && mdEventPump != null ? tradeReporter : RfqTradeReporter.none();
     }
 
-    /// Waits for the copy to catch up, refusing the start if it fails (before or as it catches up) or takes longer
-    /// than the time-out.
+    /// The media driver a gateway reads RFQ's cluster with (T-0617: its readers of RFQ's output too).
     ///
-    /// @param caughtUp whether the copy has caught up
-    /// @param failure why the copy stopped, or `null`
-    /// @param close closes the copy, before the start is refused
-    /// @param timeoutNanos the time-out
-    static void awaitCopy(final BooleanSupplier caughtUp, final Supplier<@Nullable String> failure,
-            final Runnable close, final long timeoutNanos) {
-        long deadline = System.nanoTime() + timeoutNanos;
-        while (!caughtUp.getAsBoolean() && failure.get() == null && System.nanoTime() - deadline < 0) {
-            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
-        }
-        String stopped = failure.get();
-        if (stopped != null || !caughtUp.getAsBoolean()) {
-            close.run();
-            throw new IllegalStateException("RFQ's output was not copied: "
-                    + (stopped != null ? stopped : "not caught up in time"));
-        }
-    }
-
-    private static String aeronDirectory(final ObjectProvider<RfqClusterMember> member,
+    /// @param member this process's member (`LOCAL`)
+    /// @param driver an orchestrated gateway's own driver (`REMOTE`)
+    /// @return the driver's directory
+    static String aeronDirectory(final ObjectProvider<RfqClusterMember> member,
             final ObjectProvider<RfqClientDriver> driver) {
         RfqClusterMember local = member.getIfAvailable();
         if (local != null) {

@@ -352,7 +352,7 @@ public final class RfqIds {
             case RfqEvent.PARTICIPANT -> compIds.put(event.participantId(), event.text());
             case RfqEvent.RFQ_CONTEXT -> onContext(event);
             case RfqEvent.ENDED_RECORD, RfqEvent.EOD_CUT, RfqEvent.BEST_EXECUTION, RfqEvent.WITHDRAWALS_DONE,
-                 RfqEvent.RISK_CHECK, RfqEvent.RISK_RESOLVED -> { }
+                 RfqEvent.RISK_CHECK, RfqEvent.RISK_RESOLVED, RfqEvent.VENUE_COMMAND_TAKEN -> { }
             default -> {
                 expireRefused(event);
                 learnRfq(event);

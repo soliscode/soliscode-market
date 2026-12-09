@@ -113,6 +113,115 @@ class RfqRestartSessionTest {
                 .extracting(com.soliscode.market.api.RfqCommand::checkId).containsExactly(9L);
     }
 
+    /// T-0617 (ADR 067, section 2): on RFQ's cluster the start is one pass over one reader from the first record:
+    /// the records up to the reported position are taken in (the context, the totals, the risk checks), nothing of
+    /// them delivered; the pass stops at the first record past it, which the catch-up delivers first, with those
+    /// after it; no record is delivered twice, and the reported position moves on from the record numbers.
+    @Test
+    @DisplayName("the start is one pass split at the reported position: context up to it, delivery after it")
+    void theStartIsOnePassSplitAtTheReportedPosition() {
+        QueueRfqEventReader output = new QueueRfqEventReader();
+        output.offer(TestRfqEvent.participant(REQUESTER_PARTICIPANT, "REQ1"));
+        output.offer(TestRfqEvent.participant(DEALER_PARTICIPANT, "DLR1"));
+        output.offer(TestRfqEvent.request(REQUESTER_PARTICIPANT, "MY-QR", 4L));
+        output.offer(TestRfqEvent.of(RfqEvent.TRADE_EXECUTED).account(7).instrument(3).side(0).quantity(30L)
+                .trade(1L).participant(REQUESTER_PARTICIPANT).rfq(4L));
+        output.offer(TestRfqEvent.of(RfqEvent.RISK_CHECK).check(9L).rfq(4L).participant(REQUESTER_PARTICIPANT));
+        output.offer(TestRfqEvent.quote(DEALER_PARTICIPANT, "DLR-Q", 1L, 4L));
+        output.offer(new Ev(RfqEvent.RFQ_ENDED, 0, 6, 4L, 0, 0, REQUESTER_PARTICIPANT, 0, "Venue restarted"));
+        output.offer(new Ev(RfqEvent.QUOTE_STATUS, 0, 6, 4L, 1L, 1, DEALER_PARTICIPANT, 0, "Venue restarted"));
+        Session requesterAway = session("REQ1");
+        Session dealerAway = session("DLR1");
+        Map<String, Session> held = Map.of("REQ1", requesterAway, "DLR1", dealerAway);
+        RfqIds ids = new RfqIds(16);
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(output, new HashMap<>(),
+                new SessionRegistry(), new OeOutboundSender(new Fix44OeStandardPlugin()));
+        poller.setRfqIds(ids);
+        poller.setOfflineRoute(held::get, compId -> null);
+        BoundedRfqTransport engine = new BoundedRfqTransport(10);
+        poller.setRiskAnswers(new RfqRiskAnswers(new RfqPreTradeRisk(new KillSwitchRegistry(),
+                mock(com.soliscode.market.api.MembershipService.class), null, new PositionStore(),
+                new DailyVolumeStore(), new RfqTradesInFlight()), new RfqCommandOutbox(engine), ids, compId -> -1));
+        PositionStore positions = new PositionStore();
+        poller.setTotalsRebuild(new RfqTotalsRebuild(
+                new PositionFillHandler(positions, new DailyVolumeStore(), new OrderContextStore()), 6L));
+        List<Long> told = new ArrayList<>();
+        poller.addTradeListener(new RfqTradeListener() {
+            @Override
+            public void onJournaled(final RfqEvent event, final long position) {
+                told.add(position);
+            }
+        });
+        List<Long> reported = new ArrayList<>();
+        poller.setReportedSink(reported::add);
+
+        assertThat(poller.takeInContextUpTo(6L)).as("the records up to the reported position").isEqualTo(6L);
+        verify(requesterAway, never()).trySend(any(Encoder.class));
+        verify(dealerAway, never()).trySend(any(Encoder.class));
+        assertThat(engine.taken()).as("no risk check answered yet").isEmpty();
+        assertThat(positions.getOrCreate(7, 3).longQty()).as("the leg before it, counted at the start")
+                .isEqualTo(30L);
+        assertThat(poller.reported()).isEqualTo(6L);
+
+        assertThat(poller.catchUp()).as("the record past it, and the one after").isEqualTo(2);
+        assertThat(output.isEmpty()).isTrue();
+
+        verify(requesterAway, times(1)).trySend(any(Encoder.class));
+        verify(dealerAway, times(1)).trySend(any(Encoder.class));
+        assertThat(sent(requesterAway)).contains("|35=AI|", "|131=MY-QR|", "|297=6|");
+        assertThat(sent(dealerAway)).contains("|35=AI|", "|117=DLR-Q|");
+        assertThat(told).as("nothing up to the reported position told downstream again").isEmpty();
+        assertThat(engine.taken()).extracting(com.soliscode.market.api.RfqCommand::checkId).containsExactly(9L);
+        assertThat(reported).containsExactly(7L, 8L);
+        poller.drainAll();
+        verify(requesterAway, times(1)).trySend(any(Encoder.class));
+    }
+
+    /// T-0617 (ADR 067, section 2): a reported position at or past the output's end takes every record in and
+    /// delivers none.
+    @Test
+    @DisplayName("a reported position at the output's end delivers nothing")
+    void aReportedPositionAtTheOutputsEndDeliversNothing() {
+        QueueRfqEventReader output = new QueueRfqEventReader();
+        output.offer(TestRfqEvent.participant(REQUESTER_PARTICIPANT, "REQ1"));
+        output.offer(new Ev(RfqEvent.RFQ_ENDED, 0, 6, 4L, 0, 0, REQUESTER_PARTICIPANT, 0, "Venue restarted"));
+        Session requesterAway = session("REQ1");
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(output, new HashMap<>(),
+                new SessionRegistry(), new OeOutboundSender(new Fix44OeStandardPlugin()));
+        poller.setRfqIds(new RfqIds(16));
+        poller.setOfflineRoute(Map.of("REQ1", requesterAway)::get, compId -> null);
+
+        assertThat(poller.takeInContextUpTo(2L)).isEqualTo(2L);
+        assertThat(poller.catchUp()).isZero();
+
+        verify(requesterAway, never()).trySend(any(Encoder.class));
+        assertThat(poller.reported()).isEqualTo(2L);
+    }
+
+    /// T-0617 (ADR 067, section 2, as built): a new gateway's start ([Long#MAX_VALUE]) takes in the whole output as it
+    /// finds it, delivers none of it, and reports its last record, as `master`'s copy reported from its end.
+    @Test
+    @DisplayName("a new gateway takes in the whole output, delivers none of it and reports its last record")
+    void aNewGatewayTakesInTheWholeOutput() {
+        QueueRfqEventReader output = new QueueRfqEventReader();
+        output.offer(TestRfqEvent.participant(REQUESTER_PARTICIPANT, "REQ1"));
+        output.offer(new Ev(RfqEvent.RFQ_ENDED, 0, 6, 4L, 0, 0, REQUESTER_PARTICIPANT, 0, "Venue restarted"));
+        Session requesterAway = session("REQ1");
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(output, new HashMap<>(),
+                new SessionRegistry(), new OeOutboundSender(new Fix44OeStandardPlugin()));
+        poller.setRfqIds(new RfqIds(16));
+        poller.setOfflineRoute(Map.of("REQ1", requesterAway)::get, compId -> null);
+        List<Long> reported = new ArrayList<>();
+        poller.setReportedSink(reported::add);
+
+        assertThat(poller.takeInContextUpTo(Long.MAX_VALUE)).isEqualTo(2L);
+        assertThat(poller.catchUp()).isZero();
+
+        verify(requesterAway, never()).trySend(any(Encoder.class));
+        assertThat(poller.reported()).isEqualTo(2L);
+        assertThat(reported).as("the output's end, kept").containsExactly(2L);
+    }
+
     /// T-0614 (ADR 066, section 5): with several gateways, a gateway delivers only to its own participants, while it
     /// still takes in every record (the participants, the clients' ids).
     @Test
@@ -146,16 +255,15 @@ class RfqRestartSessionTest {
                 .isEqualTo("DLR1");
     }
 
-    /// T-0614 (ADR 066, section 5): on RFQ's cluster the journal is a copy still being written: a group the catch-up
-    /// ends part way through is held, not cut short, and the reported position stays before it.
+    /// T-0617 (ADR 067, section 2): RFQ's output is read as it is recorded: a group the catch-up ends part way
+    /// through is held, not cut short, and the reported position stays before it.
     @Test
-    @DisplayName("a group the catch-up ends part way through a live copy is held, not cut short")
-    void aGroupPartWayThroughALiveCopyIsHeld() {
+    @DisplayName("a group the catch-up ends part way through is held, not cut short")
+    void aGroupPartWayThroughIsHeld() {
         QueueRfqEventReader journal = new QueueRfqEventReader();
         ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(journal, new HashMap<>(), new SessionRegistry(),
                 new OeOutboundSender(new Fix44OeStandardPlugin()));
         poller.setRfqIds(new RfqIds(16));
-        poller.setLiveCopy(true);
         long[] reported = {0L};
         poller.setReportedSink(position -> reported[0] = position);
         journal.offerAt(TestRfqEvent.of(RfqEvent.INVITATION).target(5).participant(DEALER_PARTICIPANT).rfq(4L)

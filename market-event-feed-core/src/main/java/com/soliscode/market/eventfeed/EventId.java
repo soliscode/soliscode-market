@@ -8,20 +8,20 @@ package com.soliscode.market.eventfeed;
 /// reader of an event topic drops repeats by (`eventId`, record version 4 of `trades`).
 ///
 /// - A matching cluster's output record: `<incarnation hex>:<shard>:<command number>:<count>`, with each part.
-/// - A queue's record (off a cluster: matching's event log, the RFQ journal; until step 9): `q:<source>:<index>`,
-///   with incarnation 0, the source as the shard, the index as the command number and count 0.
+/// - A queue's record (off a cluster: matching's event log; until step 9): `q:<source>:<index>`, with incarnation
+///   0, the source as the shard, the index as the command number and count 0.
+///
+/// T-0617 (ADR 067, section 8): RFQ's records, in every topology, are its output's records: the first form, shard 15.
 ///
 /// @param text the identity as one string
 /// @param incarnation the log incarnation; 0 for a queue's record
-/// @param shard the shard; for a queue's record, its source (0 matching, 15 RFQ)
+/// @param shard the shard; for a queue's record, its source (0, matching)
 /// @param commandNumber the command number; for a queue's record, its index
 /// @param count the count within the command, from 1; 0 for a queue's record
 public record EventId(String text, long incarnation, int shard, long commandNumber, int count) {
 
     /// The source of matching's events off a cluster.
     public static final int QUEUE_MATCHING = 0;
-    /// The source of the RFQ journal's events.
-    public static final int QUEUE_RFQ = 15;
 
     /// The identity of a matching cluster's output record.
     ///
@@ -38,7 +38,7 @@ public record EventId(String text, long incarnation, int shard, long commandNumb
 
     /// The identity of a queue's record.
     ///
-    /// @param source the queue: [#QUEUE_MATCHING] or [#QUEUE_RFQ]
+    /// @param source the queue: [#QUEUE_MATCHING]
     /// @param index the record's index
     /// @return the identity
     public static EventId ofQueue(final int source, final long index) {
@@ -51,6 +51,11 @@ public record EventId(String text, long incarnation, int shard, long commandNumb
 
         /// Off a cluster: a record of matching's event log is known by its index.
         Current QUEUE = srcSeq -> ofQueue(QUEUE_MATCHING, srcSeq);
+
+        /// T-0617: no source gives the identity: a projection given a record under it is wired wrongly.
+        Current NONE = srcSeq -> {
+            throw new IllegalStateException("no source gives the identity of record " + srcSeq);
+        };
 
         /// The identity of the record being projected.
         ///

@@ -41,7 +41,7 @@ import com.soliscode.market.transport.codec.sbe.SbeCodec;
 /// @param eventLog projections over the event log
 /// @param bookChanged projections over the book-changed log
 /// @param adminBroadcast projections over the admin broadcast
-/// @param rfqEvents projections over the RFQ event journal (T-0307)
+/// @param rfqEvents projections over RFQ's output (T-0307; T-0617)
 /// @param stateful projections whose state is saved with the checkpoint (T-0197)
 public record VenueProjections(
         List<Projection<? super CommandLogRecord>> commandLog,
@@ -71,7 +71,7 @@ public record VenueProjections(
     /// @param eventLog projections over the event log
     /// @param bookChanged projections over the book-changed log
     /// @param adminBroadcast projections over the admin broadcast
-    /// @param rfqEvents projections over the RFQ event journal
+    /// @param rfqEvents projections over RFQ's output
     /// @param stateful projections whose state is saved with the checkpoint
     public VenueProjections {
         commandLog = List.copyOf(commandLog);
@@ -102,12 +102,26 @@ public record VenueProjections(
     /// @return the production projection set
     public static VenueProjections standard(final @Nullable AdminSnapshotSource adminSnapshots,
             final Codec<MatchingCommand, MatchingEvent> commandCodec, final LongSupplier clock) {
+        return standard(adminSnapshots, commandCodec, clock, EventId.Current.NONE);
+    }
+
+    /// T-0617 (ADR 067, section 8): the production set, with RFQ's records known by the identities its output's
+    /// source gives.
+    ///
+    /// @param adminSnapshots the venue's admin REST API for the reference-data resync, or `null`
+    /// @param commandCodec the venue's command-log codec (`market.codec.type`)
+    /// @param clock epoch-millis clock
+    /// @param rfqEventIds the identity of each RFQ output record as it is projected
+    /// @return the production projection set
+    public static VenueProjections standard(final @Nullable AdminSnapshotSource adminSnapshots,
+            final Codec<MatchingCommand, MatchingEvent> commandCodec, final LongSupplier clock,
+            final EventId.Current rfqEventIds) {
         ReferenceDataProjection referenceData = new ReferenceDataProjection(adminSnapshots, clock);
         InstrumentStatusProjection instrumentStatus = new InstrumentStatusProjection(clock);
         KillSwitchProjection killSwitch = new KillSwitchProjection(commandCodec, clock);
         BookProjection book = new BookProjection(BOOK_DEPTH, CONFLATION_INTERVAL_MILLIS, clock);
         TradeStatsProjection tradeStats = new TradeStatsProjection(commandCodec, CONFLATION_INTERVAL_MILLIS,
-                TRADE_FILL_HISTORY, clock);
+                TRADE_FILL_HISTORY, clock).rfqEventIds(rfqEventIds);
         return builder()
                 .adminBroadcast(referenceData)
                 .adminBroadcast(new AdminAuditProjection())
@@ -136,12 +150,24 @@ public record VenueProjections(
     /// @return the set
     public static VenueProjections standardForOutput(final @Nullable AdminSnapshotSource adminSnapshots,
             final LongSupplier clock, final EventId.Current eventIds) {
+        return standardForOutput(adminSnapshots, clock, eventIds, EventId.Current.NONE);
+    }
+
+    /// T-0617 (ADR 067, section 8): the production set over a matching cluster's output and RFQ's.
+    ///
+    /// @param adminSnapshots the venue's admin REST API for the reference-data resync, or `null`
+    /// @param clock epoch-millis clock
+    /// @param eventIds the identity of each matching output record as it is projected
+    /// @param rfqEventIds the identity of each RFQ output record as it is projected
+    /// @return the set
+    public static VenueProjections standardForOutput(final @Nullable AdminSnapshotSource adminSnapshots,
+            final LongSupplier clock, final EventId.Current eventIds, final EventId.Current rfqEventIds) {
         ReferenceDataProjection referenceData = new ReferenceDataProjection(adminSnapshots, clock);
         InstrumentStatusProjection instrumentStatus = new InstrumentStatusProjection(clock);
         KillSwitchProjection killSwitch = new KillSwitchProjection(new SbeCodec(), clock);
         BookProjection book = new BookProjection(BOOK_DEPTH, CONFLATION_INTERVAL_MILLIS, clock);
         TradeStatsProjection tradeStats = new TradeStatsProjection(new SbeCodec(), CONFLATION_INTERVAL_MILLIS,
-                TRADE_FILL_HISTORY, clock).eventIds(eventIds);
+                TRADE_FILL_HISTORY, clock).eventIds(eventIds).rfqEventIds(rfqEventIds);
         return builder()
                 .adminBroadcast(referenceData)
                 .adminBroadcast(new AdminAuditProjection())

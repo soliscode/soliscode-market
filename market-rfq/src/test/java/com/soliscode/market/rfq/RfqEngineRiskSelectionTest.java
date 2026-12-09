@@ -255,6 +255,27 @@ class RfqEngineRiskSelectionTest {
     }
 
     @Test
+    @DisplayName("ADR 067: each cut's marker carries its own venue command id, at once or when the held cut ends")
+    void eachCutsMarkerCarriesItsOwnVenueCommandId() {
+        explicit();
+        f.logons();
+        f.eodCut(DATE - 1, 10L);
+        assertThat(f.of(RfqEvent.EOD_CUT)).as("no selection under way: written at once").singleElement()
+                .satisfies(e -> assertThat(e.tradeId()).isEqualTo(10L));
+        f.request();
+        f.quote(DEALER_A, 1L, OFFER_A);
+        f.hit(1L, 1L);
+        f.eodCut(DATE, 11L);
+        f.eodCut(DATE + 1, 12L);
+        assertThat(f.of(RfqEvent.EOD_CUT)).hasSize(1);
+
+        f.pass(f.lastCheckId());
+
+        assertThat(f.of(RfqEvent.EOD_CUT)).extracting(RfqEvent::price, RfqEvent::tradeId)
+                .containsExactly(tuple(DATE - 1, 10L), tuple(DATE, 11L), tuple(DATE + 1, 12L));
+    }
+
+    @Test
     @DisplayName("a start under end with the cut held ends the selections and writes the marker")
     void aStartUnderEndWithTheCutHeldEndsTheSelectionsAndWritesTheMarker() {
         explicit();

@@ -10,6 +10,7 @@ import java.util.function.Predicate;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.Quote;
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqCommand;
@@ -147,6 +148,8 @@ public class RfqProcessor {
     long minQuoteSize;
     /// T-0361: whether a quote's ValidUntilTime may fall after quoting closes; kept for the RFQ's life.
     RfqQuoteLife quoteLife = RfqQuoteLife.PAST_CLOSE;
+    /// ADR 067 (T-0617, section 10): the request's notional basis, kept for its life and written into its trade.
+    NotionalBasis notionalBasis = NotionalBasis.DEFAULT;
     /// T-0358: the size the outstanding counter trades, for the dealer's accept.
     long counterQuantity;
     int refusalReason;
@@ -280,8 +283,7 @@ public class RfqProcessor {
     /// Opens a new RFQ session from a QuoteRequest command.
     ///
     /// T-0303: only the eligible dealers that are logged on are invited (api-contracts "RFQ over
-    /// FIX 4.4", 10). The window closes at the request's ExpireTime when it gives one, capped by
-    /// the window manager.
+    /// FIX 4.4", 10). The window closes at the request's ExpireTime when it gives one, capped by the window manager.
     ///
     /// @param command the QuoteRequest command
     /// @param dealerRouter resolves eligible dealers
@@ -377,6 +379,7 @@ public class RfqProcessor {
         this.showSize = policy.showsSize(command.instrumentId());
         this.minQuoteSize = policy.minQuoteSize(command.instrumentId());
         this.quoteLife = policy.quoteLife(command.instrumentId());
+        this.notionalBasis = policy.notionalBasis(command.instrumentId());
         held.window(policy.windowType(command.instrumentId()), policy.windowDurationMs(command.instrumentId()),
             policy.windowMinDealers(command.instrumentId()));
         this.refusalReason = 0;
@@ -977,8 +980,7 @@ public class RfqProcessor {
     /// quote's dealer alone (QuoteResponse 2: its price, the side it trades, and the size unless the RFQ
     /// hides it; T-0312: on a two-way request the side the counter names, required); the RFQ is
     /// `NEGOTIATING` until the dealer answers, the quote goes, or the reply window passes. One counter at a
-    /// time, one per dealer. A refusal is a QuoteStatusReport 5 to the
-    /// requester carrying its counter's QuoteRespID.
+    /// time, one per dealer. A refusal is a QuoteStatusReport 5 to the requester carrying its counter's QuoteRespID.
     ///
     /// @param command the counter: the quote, the price in `askPrice` on a buy and `bidPrice` on a sell,
     ///     the side named ([RfqCommand#responseSide]), the size or 0
@@ -1134,8 +1136,7 @@ public class RfqProcessor {
 
     /// T-0303 (api-contracts "RFQ over FIX 4.4", 7 and 10): the venue ends the RFQ, because the
     /// requester disconnected or the instrument left continuous trading. The requester is told
-    /// (QuoteStatus 6, Removed from Market) and every dealer not done (QuoteResponse 6), with the
-    /// reason.
+    /// (QuoteStatus 6, Removed from Market) and every dealer not done (QuoteResponse 6), with the reason.
     ///
     /// @param reason the reason, in Text
     /// @param publisher outbound event publisher
@@ -1699,6 +1700,7 @@ public class RfqProcessor {
         this.showSize = true;
         this.minQuoteSize = 0L;
         this.quoteLife = RfqQuoteLife.PAST_CLOSE;
+        this.notionalBasis = NotionalBasis.DEFAULT;
         this.counterQuantity = 0L;
         this.refusalReason = 0;
         this.refusalIsTheLists = false;
@@ -1843,8 +1845,7 @@ public class RfqProcessor {
 
     /// T-0303 (Feature 011 Rule RF-LC, eager expiry): while quoting is open, the RFQ ends at once
     /// when every invited dealer has passed, withdrawn or let its quote expire, and no quote is
-    /// live. The requester is told (QuoteStatus 7, "No quotes"); the dealers have each had their
-    /// answer already.
+    /// live. The requester is told (QuoteStatus 7, "No quotes"); the dealers have each had their answer already.
     private void endIfNoDealerLeft(final RfqEventPublisher publisher) {
         if (!quotingOpen || isTerminal() || !quoteCollector.collectAllActiveQuotes().isEmpty()) {
             return;
@@ -1858,8 +1859,7 @@ public class RfqProcessor {
     }
 
     /// T-0309: the RFQ ends with no trade: the state, the requester told (`publishRfqEnded`), and the
-    /// best-execution record's outcome and text, from the QuoteStatus. Every end told to the requester
-    /// passes here.
+    /// best-execution record's outcome and text, from the QuoteStatus. Every end told to the requester passes here.
     private void endRfq(final RfqSessionState endState, final int quoteStatus, final String text,
                         final RfqEventPublisher publisher) {
         this.state = endState;
@@ -1892,10 +1892,10 @@ public class RfqProcessor {
         boolean named = disclosure.namesOnTheFill();
         publisher.publishTradeExecuted(requesterSessionId, rfqId, quote.quoteId(), instrumentId,
             tradeSide, execPrice, execQty, responseRef, tradeId, requesterAccountId,
-            named ? publisher.participantOf(quote.dealerSessionId()) : 0, checkId);
+            named ? publisher.participantOf(quote.dealerSessionId()) : 0, checkId, notionalBasis);
         publisher.publishTradeExecuted(quote.dealerSessionId(), rfqId, quote.quoteId(), instrumentId,
             oppositeSide(tradeSide), execPrice, execQty, dealerRef, tradeId, quote.accountId(),
-            named ? requesterParticipantId : 0, checkId);
+            named ? requesterParticipantId : 0, checkId, notionalBasis);
 
         // T-0307 (Rule MD-1): the trade print, once, after both legs are journaled.
         reporter.reportTrade(instrumentId, tradeId, execPrice, execQty, tradeSide == 0, publisher.commandTimeMs());

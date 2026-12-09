@@ -12,6 +12,7 @@ import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqCommandType;
 import com.soliscode.market.api.RfqDealerFeedback;
@@ -106,6 +107,25 @@ final class RfqClusterFixtures {
         c.quantity = QTY;
         c.firmId = FIRM_REQUESTER;
         c.terms = terms(sealed, windowMs);
+        return c;
+    }
+
+    /// ADR 067 (T-0617): a request whose terms carry the instrument's notional basis.
+    static Cmd request(final int session, final boolean sealed, final long windowMs, final NotionalBasis basis) {
+        Cmd c = request(session, sealed, windowMs);
+        RfqInstrumentTerms t = terms(sealed, windowMs);
+        c.terms = new RfqInstrumentTerms(t.disclosure(), t.dealerFeedback(), t.showsSize(), t.minQuoteSize(),
+                t.quoteLife(), t.maxDealers(), t.minDealers(), t.anonymousMinDealers(), t.singleDealerWindow(),
+                t.sealedPresentation(), t.windowType(), t.windowDurationMs(), t.windowMinDealers(),
+                t.dealerListKind(), t.dealerCompIds(), basis);
+        return c;
+    }
+
+    /// ADR 067 (T-0617, section 6): the end of a business date, its venue command id in `rfqId`.
+    static Cmd cut(final long date, final long venueCommandId) {
+        Cmd c = new Cmd(RfqCommandType.EOD_CUT);
+        c.quantity = date;
+        c.rfqId = venueCommandId;
         return c;
     }
 

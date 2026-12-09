@@ -11,6 +11,7 @@ import java.util.function.IntPredicate;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.GroupableField;
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.RfqInstrumentTerms;
 import com.soliscode.market.api.RfqWindowType;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
@@ -21,7 +22,8 @@ import com.soliscode.market.session.RfqEntryTerms;
 /// group → venue), its quote window (`market.rfq.quote-window`, or the instrument's resolved window type,
 /// duration and minimum quotes), its presentation, its dealer list ([RfqDealerLists], or the lists loaded at
 /// start-up), whether a firm deals, a dealer's firm, and the requester firm's relationships
-/// ([RfqDealerRelationships]). The RFQ engine reads no resolver: it decides from what the entry carries.
+/// ([RfqDealerRelationships]), and (ADR 067, section 10) the instrument's notional basis, which the engine writes
+/// into the RFQ's trade. The RFQ engine reads no resolver: it decides from what the entry carries.
 ///
 /// Thread safety: called on the order-entry library thread.
 public final class RfqGatewayTerms implements RfqEntryTerms {
@@ -66,7 +68,14 @@ public final class RfqGatewayTerms implements RfqEntryTerms {
                 // T-0303 (Rule W-3): the requester closes the window by acting; the engine's cap bounds it.
                 type == RfqWindowType.REQUESTER_CLOSE ? 0L : seconds * 1000L,
                 type == RfqWindowType.MIN_DEALER ? windowMinDealers(instrumentId) : 1,
-                listed.kind(), listed.compIds());
+                listed.kind(), listed.compIds(), notionalBasis(instrumentId));
+    }
+
+    /// ADR 067 (T-0617, section 10): the instrument's notional basis, from the same lookup the gateway counts its
+    /// fills on (the effective-config resolver's `notionalBasis`); the default basis without the resolver.
+    private NotionalBasis notionalBasis(final int instrumentId) {
+        InstrumentEffectiveConfigResolver r = resolver;
+        return r != null ? r.notionalBasis(instrumentId) : NotionalBasis.DEFAULT;
     }
 
     @Override

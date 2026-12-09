@@ -36,8 +36,13 @@ public interface RfqEventComparator {
     /// @param b the other
     /// @return `true` when every field is equal
     static boolean sameFields(final RfqEvent a, final RfqEvent b) {
-        return sameCore(a, b) && sameQuote(a, b) && sameRouting(a, b) && sameReplayFields(a, b)
+        return sameCore(a, b) && sameQuote(a, b) && sameRouting(a, b) && sameReplayFields(a, b) && sameBasis(a, b)
             && Objects.equals(copy(a.bestExecution()), copy(b.bestExecution()));
+    }
+
+    /// ADR 067 (T-0617): a fill's notional basis.
+    private static boolean sameBasis(final RfqEvent a, final RfqEvent b) {
+        return a.priceBasis() == b.priceBasis() && a.multiplier() == b.multiplier();
     }
 
     private static boolean sameCore(final RfqEvent a, final RfqEvent b) {

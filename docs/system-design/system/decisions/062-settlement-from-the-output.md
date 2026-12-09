@@ -8,6 +8,8 @@ the stand-in's approval rather than a third Codex pass ("Build now"). The user s
 take the safest option and report it) and is listed under "The choices". The user chose to build all of #599 in
 one task ("Attempt it all"). Where the build differs from the text, "As built" says so.
 
+> **Changed by [ADR 067](067-rfq-consumers-read-the-output.md)** (T-0617, ADR 054 step 7b-2; built 2026-12-09): RFQ's settlement source (section 4) is RFQ's recorded output, read from its first record (`RfqSettlementRecords`; positions are record numbers), on gateway 1; `RfqSettlementJournal` is gone.
+
 > **Changed by [ADR 066](066-rfq-on-a-cluster.md)** (T-0614, ADR 054 step 7b; built 2026-12-08): RFQ's settlement source is the journal of gateway 1, which copies RFQ's output, with any number of gateways; RFQ's day cut is sent wherever an RFQ venue outbox is made.
 
 ## Context

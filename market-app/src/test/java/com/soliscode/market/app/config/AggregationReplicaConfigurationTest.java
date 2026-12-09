@@ -12,12 +12,15 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.core.convert.support.ConfigurableConversionService;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
+import com.soliscode.market.aggregation.OutputFollower;
 import com.soliscode.market.aggregation.ReplicaSettings;
+import com.soliscode.market.cluster.RfqProtocol;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -137,6 +140,90 @@ class AggregationReplicaConfigurationTest {
             assertThatThrownBy(() -> AggregationReplicaConfiguration.settings(environment(wrong)))
                     .isInstanceOf(IllegalStateException.class).hasMessageContaining("market.aggregation.")
                     .hasMessageContaining(bad[0]);
+        }
+    }
+
+    @Test
+    @DisplayName("T-0617: with no market.rfq.output.hosts the replica reads no RFQ and launches no driver for it")
+    void noRfqOutput() {
+        assertThat(AggregationReplicaConfiguration.rfqOutput(environment(required()), "/dev/shm/rfq")).isNull();
+        assertThat(AggregationReplicaConfiguration.settings(environment(required())).rfqOutput()).isNull();
+        try (AggregationReplicaConfiguration.RfqDriver driver = new AggregationReplicaConfiguration()
+                .aggregationRfqDriver(environment(required()))) {
+            assertThat(driver.directory()).isNull();
+        }
+    }
+
+    @Test
+    @DisplayName("T-0617: RFQ's output as the orchestrator gives it: RFQ's members as one source of RFQ's shape, the "
+            + "replay endpoint, answers on the replica's own host, and the driver's directory")
+    void rfqOutput() {
+        Map<String, Object> all = required();
+        all.put("market.rfq.output.hosts", "10.0.0.4, 10.0.0.5");
+        all.put("market.rfq.output.base-port", "40400");
+        all.put("market.rfq.output.host", "10.0.0.8");
+        all.put("market.rfq.output.replay-endpoint", "10.0.0.8:43700");
+
+        OutputFollower.Settings rfq = AggregationReplicaConfiguration.rfqOutput(environment(all), "/dev/shm/rfq");
+
+        assertThat(rfq).isNotNull();
+        assertThat(rfq.shards()).hasSize(1);
+        assertThat(rfq.shards().get(0).hosts()).containsExactly("10.0.0.4", "10.0.0.5");
+        assertThat(rfq.shards().get(0).basePort()).isEqualTo(40400);
+        assertThat(rfq.shards().get(0).shape()).isEqualTo(RfqProtocol.SHAPE);
+        assertThat(rfq.replayEndpoint()).isEqualTo("10.0.0.8:43700");
+        assertThat(rfq.archiveResponseEndpoint()).isEqualTo("10.0.0.8:0");
+        assertThat(rfq.egressEndpoint()).isEqualTo("10.0.0.8:0");
+        assertThat(rfq.aeronDirectory()).isEqualTo("/dev/shm/rfq");
+        assertThat(AggregationReplicaConfiguration.settings(environment(all)).withRfqOutput(rfq).rfqOutput())
+                .isEqualTo(rfq);
+
+        all.remove("market.rfq.output.host");
+        assertThat(AggregationReplicaConfiguration.rfqOutput(environment(all), "d").archiveResponseEndpoint())
+                .as("by default the replay endpoint's host").isEqualTo("10.0.0.8:0");
+    }
+
+    @Test
+    @DisplayName("T-0617: RFQ's hosts without the base port or the replay endpoint, or a replay endpoint without a "
+            + "port, stop the start and name the key")
+    void rfqOutputIncomplete() {
+        for (final String key : new String[] {"base-port", "replay-endpoint"}) {
+            Map<String, Object> missing = required();
+            missing.put("market.rfq.output.hosts", "10.0.0.4");
+            missing.put("market.rfq.output.base-port", "40400");
+            missing.put("market.rfq.output.replay-endpoint", "10.0.0.8:43700");
+            missing.remove("market.rfq.output." + key);
+            assertThatThrownBy(() -> AggregationReplicaConfiguration.rfqOutput(environment(missing), "d"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("requires market.rfq.output." + key);
+        }
+        Map<String, Object> noPort = required();
+        noPort.put("market.rfq.output.hosts", "10.0.0.4");
+        noPort.put("market.rfq.output.base-port", "40400");
+        noPort.put("market.rfq.output.replay-endpoint", "10.0.0.8");
+        assertThatThrownBy(() -> AggregationReplicaConfiguration.rfqOutput(environment(noPort), "d"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("market.rfq.output.replay-endpoint")
+                .hasMessageContaining("host:port");
+    }
+
+    @Test
+    @DisplayName("T-0617: given RFQ's hosts, the replica's RFQ driver is launched in market.rfq.output.aeron-dir, "
+            + "or by default in one of the process's own under the temporary directory")
+    void rfqDriver(@TempDir final Path dir) {
+        Map<String, Object> all = required();
+        all.put("market.rfq.output.hosts", "10.0.0.4");
+        all.put("market.rfq.output.base-port", "40400");
+        all.put("market.rfq.output.replay-endpoint", "10.0.0.8:43700");
+        assertThat(AggregationReplicaConfiguration.rfqDriverDirectory(environment(all)))
+                .startsWith(System.getProperty("java.io.tmpdir").replaceAll("/$", ""))
+                .endsWith("aeron-rfq-output-" + ProcessHandle.current().pid());
+        String given = dir.resolve("aeron-rfq").toString();
+        all.put("market.rfq.output.aeron-dir", given);
+        assertThat(AggregationReplicaConfiguration.rfqDriverDirectory(environment(all))).isEqualTo(given);
+        try (AggregationReplicaConfiguration.RfqDriver driver = new AggregationReplicaConfiguration()
+                .aggregationRfqDriver(environment(all))) {
+            assertThat(driver.directory()).isEqualTo(given);
+            assertThat(dir.resolve("aeron-rfq")).isDirectory();
         }
     }
 }

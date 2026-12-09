@@ -231,8 +231,8 @@ public final class ManifestValidator {
 
     /// T-0522 (ADR 057, section 5): the gateways named on the session hosts are 1 to N, none missing,
     /// N at most 4093, with exactly one `session-active` each and, in Topology D, one
-    /// `session-cold-spare` each. With more than one, the matching layer is a cluster, and RFQ is
-    /// refused until it has its own cluster (T-0310).
+    /// `session-cold-spare` each. With more than one, the matching layer is a cluster; RFQ runs beside
+    /// any number of gateways on its own cluster (ADR 066).
     private static void validateGateways(final DeploymentManifest m, final List<String> errors) {
         int gateways = m.gateways();
         if (gateways > MAX_GATEWAYS) {
@@ -314,8 +314,8 @@ public final class ManifestValidator {
     }
 
     /// T-0606 (ADR 064, section 6): the drop-copy role reads every shard's output, so it needs a matching cluster,
-    /// and no RFQ role beside it there until RFQ has an output of its own (T-0310). Each instance names its
-    /// partition and the firms it serves; a firm is in one partition, every instance of a partition serves the
+    /// and, T-0617 (ADR 067, section 9), RFQ's output too where the manifest has `rfq-member`s. Each instance names
+    /// its partition and the firms it serves; a firm is in one partition, every instance of a partition serves the
     /// same firms, and firm 0 (sessions with no firm) is in none.
     private static void validateDropCopy(final DeploymentManifest m, final List<String> errors) {
         int instances = countRole(m, RoleSpec.DROP_COPY);
@@ -325,10 +325,6 @@ public final class ManifestValidator {
         if (countRole(m, RoleSpec.MATCHING_MEMBER) == 0) {
             errors.add("drop-copy reads every matching shard's output (ADR 064): it requires matching-member roles");
             return;
-        }
-        if (countRole(m, RoleSpec.RFQ_MEMBER) > 0) {
-            errors.add("drop-copy cannot run with RFQ yet: the drop-copy role reads the matching shards' output, "
-                + "and RFQ's trades are in RFQ's output, which it reads from T-0617");
         }
         Map<Integer, List<Integer>> firmsByPartition = new HashMap<>();
         Map<Integer, Integer> partitionByFirm = new HashMap<>();
@@ -464,15 +460,6 @@ public final class ManifestValidator {
             // it only when it takes over (T-0626).
             errors.add("rfq-member cannot run beside a session-cold-spare yet: a spare's RFQ gateway opens its epoch "
                 + "at its start and fences its active gateway's (T-0626)");
-        }
-        boolean crossesHosts = m.topology() == TopologyKind.C || m.topology() == TopologyKind.D
-            || m.topology() == TopologyKind.E;
-        if (members > 0 && countRole(m, RoleSpec.AUDIT) > 0 && !crossesHosts
-                && countRole(m, RoleSpec.MATCHING_MEMBER) == 0) {
-            // The audit role records matching's queue there, and the session process records nothing: no process
-            // would read RFQ's output for audit until audit reads it itself (T-0617).
-            errors.add("rfq-member cannot run beside an audit role on one host yet: the audit role records "
-                + "matching's queue and no process would audit RFQ's trades (T-0617)");
         }
         if (members != 0 && members != 1 && members != 3) {
             errors.add("RFQ's cluster has one or three rfq-member (got " + members + "; ADR 066: three, so that a "

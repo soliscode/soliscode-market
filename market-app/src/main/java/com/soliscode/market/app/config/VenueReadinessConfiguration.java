@@ -53,6 +53,7 @@ public class VenueReadinessConfiguration {
     /// @param clusterFeed T-0266: a market-data process's feed from the matching cluster, ready once
     ///        every shard's books have arrived
     /// @param dropCopyReader the drop-copy role's reader, where this is one (T-0606)
+    /// @param dropCopyRfqReader the drop-copy role's reader of RFQ's output, where this is one (T-0617)
     /// @param boundPorts the ports bound (T-0270)
     /// @param environment the configured ports, for those not bound
     /// @return the readiness signal
@@ -64,6 +65,7 @@ public class VenueReadinessConfiguration {
             final ObjectProvider<ArtioMarketAcceptor> acceptor,
             final ObjectProvider<MarketDataClusterFeed> clusterFeed,
             final ObjectProvider<DropCopyRoleReader> dropCopyReader,
+            final ObjectProvider<DropCopyRfqReader> dropCopyRfqReader,
             final BoundPorts boundPorts,
             final Environment environment) {
         List<BooleanSupplier> conditions = new ArrayList<>();
@@ -72,6 +74,8 @@ public class VenueReadinessConfiguration {
         clusterFeed.ifAvailable(feed -> conditions.add(feed::ready));
         // T-0606 (ADR 064): the drop-copy role is ready once it has read every shard's output.
         dropCopyReader.ifAvailable(reader -> conditions.add(reader::caughtUp));
+        // T-0617 (ADR 067, section 9): and RFQ's.
+        dropCopyRfqReader.ifAvailable(reader -> conditions.add(reader::caughtUp));
         // ADR 041 (T-0092): a matching cluster member is ready once it has joined the cluster and
         // caught up, which may be long after its start (it needs a majority of the members); it
         // writes the readiness file itself (ClusterMemberConfiguration).

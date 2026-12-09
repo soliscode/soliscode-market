@@ -226,7 +226,7 @@ class TopologyBKafkaFeedSystemTest {
         Files.createDirectories(checkpoint.getParent());
         return new EventFeedProperties(venueId, "market", broker.bootstrapServers(),
                 paths.commandLogDir().toString(), paths.eventLogDir().toString(),
-                paths.adminBroadcastDir().toString(), null, checkpoint.toString(), null, null, 2_000L, "SBE",
+                paths.adminBroadcastDir().toString(), checkpoint.toString(), null, null, 2_000L, "SBE",
                 0, (short) 0, 0L, 5L, 2_000L, maxPending, 100L, 100L, Map.of());
     }
 

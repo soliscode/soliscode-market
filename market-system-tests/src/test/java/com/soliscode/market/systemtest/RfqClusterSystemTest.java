@@ -48,12 +48,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("system")
 class RfqClusterSystemTest {
 
+    static final String REQUESTER = "ARTIORCCLIENT1";
+    static final String DEALER = "ARTIORCCLIENT2";
     private static final Duration DEPLOY_TIMEOUT = Duration.ofSeconds(180);
     private static final Duration LISTEN_TIMEOUT = Duration.ofSeconds(90);
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
     private static final String VENUE = "TESTMARKET";
-    private static final String REQUESTER = "ARTIORCCLIENT1";
-    private static final String DEALER = "ARTIORCCLIENT2";
     private static final long WINDOW_MS = 6_000L;
     /// How late an expiry may be after a leader is lost: the heartbeat timeout (2 s) and an election.
     private static final long ELECTION_SLACK_MS = 8_000L;
@@ -326,7 +326,7 @@ class RfqClusterSystemTest {
     /// The orchestrated overlay with RFQ on: a requester's firm and a dealer's, AAPL traded on the book and by
     /// RFQ, a 6 s quote window, a 10 s risk-answer timeout (T-0629), RFQ's cluster electing a new leader 2 s after
     /// the last heartbeat.
-    private static String overlay(final String base) {
+    static String overlay(final String base) {
         String rfq = String.join("\n",
             "  rfq:",
             "    enabled: true",

@@ -124,29 +124,41 @@ class RfqListPollerTest {
         assertThat(fix(sent.getAllValues().get(1))).contains("|35=AI|");
     }
 
+    /// T-0617 (ADR 067, section 2): a record is read once it is recorded, so a group the start-up's catch-up ends
+    /// part way through is held for the live reading to complete, not cut short; the reported position stays before
+    /// it meanwhile.
     @Test
-    @DisplayName("a group cut short by the journal's end at start up drops invitations")
-    void aGroupCutShortByTheJournalsEndAtStartUpDropsInvitations() {
+    @DisplayName("a group the catch up ends part way through is held and completed by the live reading")
+    void aGroupTheCatchUpEndsPartWayThroughIsHeldAndCompletedByTheLiveReading() {
         RfqIds.RfqList list = list(true, 2);
         queue.offer(line(RfqEvent.INVITATION, DEALER, 0, list.lineRfqId(0), 1, 0, 2, ""));
 
         assertThat(poller.catchUp()).isZero();
-
         verify(dealer, never()).trySend(any(Encoder.class));
-        assertThat(poller.reported()).as("the hold released").isEqualTo(1L);
+        assertThat(poller.reported()).as("held before the group's first event").isZero();
+
+        queue.offer(line(RfqEvent.INVITATION, DEALER, 0, list.lineRfqId(1), 2, 1, 2, ""));
+        poller.drainAll();
+
+        assertThat(sentOnce(dealer)).contains("|35=R|", "|146=2|");
+        assertThat(poller.reported()).isEqualTo(2L);
     }
 
     @Test
-    @DisplayName("a group cut short by the journal's end at start up sends refusals")
-    void aGroupCutShortByTheJournalsEndAtStartUpSendsRefusals() {
+    @DisplayName("refusals the catch up ends part way through are held and sent whole")
+    void refusalsTheCatchUpEndsPartWayThroughAreHeldAndSentWhole() {
         RfqIds.RfqList list = list(false, 3);
         queue.offer(line(RfqEvent.REQUEST_REJECTED, REQUESTER, 8, list.lineRfqId(0), 1, 0, 3, "Line 3: y"));
         queue.offer(line(RfqEvent.REQUEST_REJECTED, REQUESTER, 8, list.lineRfqId(1), 2, 1, 3, "Line 3: y"));
 
         poller.catchUp();
+        verify(requester, never()).trySend(any(Encoder.class));
 
-        assertThat(sentOnce(requester)).contains("|35=AG|", "|131=LIST-QR|", "|146=2|", "|55=1|", "|55=2|");
-        assertThat(poller.reported()).isEqualTo(2L);
+        queue.offer(line(RfqEvent.REQUEST_REJECTED, REQUESTER, 8, list.lineRfqId(2), 3, 2, 3, "Line 3: y"));
+        poller.drainAll();
+
+        assertThat(sentOnce(requester)).contains("|35=AG|", "|131=LIST-QR|", "|146=3|", "|55=1|", "|55=2|", "|55=3|");
+        assertThat(poller.reported()).isEqualTo(3L);
     }
 
     @Test

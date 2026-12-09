@@ -8,6 +8,7 @@ import java.util.List;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
@@ -204,5 +205,10 @@ final class EntryPolicy implements DealerPolicy {
     @Override
     public boolean sealedPresentation(final int instrumentId) {
         return terms.sealedPresentation();
+    }
+
+    @Override
+    public NotionalBasis notionalBasis(final int instrumentId) {
+        return terms.notionalBasis();
     }
 }

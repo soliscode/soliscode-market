@@ -6,6 +6,7 @@ package com.soliscode.market.rfq;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqQuoteLife;
@@ -188,5 +189,14 @@ public interface DealerPolicy {
     /// @return `true` for SEALED
     default boolean sealedPresentation(final int instrumentId) {
         return false;
+    }
+
+    /// ADR 067 (T-0617, section 10): the instrument's notional basis, as the entry's terms give it; the RFQ keeps
+    /// it for its life and writes it into both legs of its trade. The default is [NotionalBasis#DEFAULT].
+    ///
+    /// @param instrumentId the instrument
+    /// @return the notional basis
+    default NotionalBasis notionalBasis(final int instrumentId) {
+        return NotionalBasis.DEFAULT;
     }
 }

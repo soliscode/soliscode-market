@@ -164,9 +164,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0614 (ADR 066, section 5): whether a CompID's session is this gateway's; every one in a venue of one
     /// gateway.
     private Predicate<String> ownCompId = compId -> true;
-    /// T-0614 (ADR 066, section 5): the journal is a copy of RFQ's output still being written: a group the catch-up
-    /// ends part way through is completed by the live reading, not cut short.
-    private boolean liveCopy;
+    /// T-0617 (ADR 067, section 2): the first record past the reported position, read by the start's one pass
+    /// ([#takeInContextUpTo]) and delivered first by [#catchUp]; `null` for none.
+    private @Nullable RfqEvent ahead;
+    private long aheadPosition;
     /// T-0614 (ADR 066, section 9): the trades before the poller's start, counted at its start; `null` for none.
     private @Nullable RfqTotalsRebuild totalsRebuild;
     /// T-0309: audit's feed of best-execution records, where the RFQ journal is not durable.
@@ -241,20 +242,16 @@ public final class ArtioRfqResponsePoller implements Runnable {
     public int catchUp() {
         int sent = 0;
         RfqEvent event;
-        while ((event = journal.poll()) != null) {
+        while ((event = next()) != null) {
             readBefore = lastRead;
-            position = journal.position();
             lastRead = position;
             if (catchUpOne(event)) {
                 sent++;
             }
             advanceReported();
         }
-        if (!heldGroup.isEmpty() && !liveCopy) {
-            // T-0355: the engine stopped part way through writing a group; the rest will never come.
-            cutShort(true);
-            advanceReported();
-        }
+        // T-0617 (ADR 067, section 2): a group the catch-up ends part way through is held for the live reading to
+        // complete: a record is read once it is recorded, so the rest of a group comes or is waited for.
         RfqRiskAnswers risk = riskAnswers;
         if (risk != null) {
             risk.answerWaiting();
@@ -274,20 +271,67 @@ public final class ArtioRfqResponsePoller implements Runnable {
     public long takeInContext(final RfqEventReader fromStart) {
         long read = 0L;
         RfqEvent event;
-        RfqRiskAnswers risk = riskAnswers;
-        RfqTotalsRebuild totals = totalsRebuild;
         while ((event = fromStart.poll()) != null) {
-            rfqIds.onJournaled(event);
-            if (totals != null) {
-                totals.onJournaled(event, fromStart.position());
-            }
-            if (risk != null) {
-                // T-0614 (ADR 066, section 9): every check the journal holds unresolved, wherever it is
-                // against the reported position, is answered at the catch-up's end.
-                risk.read(event, false);
-            }
+            takeIn(event, fromStart.position());
             read++;
         }
+        return contextTaken(read);
+    }
+
+    /// T-0617 (ADR 067, section 2): the start's one pass, over the poller's own reader, which reads from the first
+    /// record: the records up to `upTo` (the reported position) taken in as [#takeInContext(RfqEventReader)] takes
+    /// them, nothing delivered; the pass stops before the first record past `upTo`, which [#catchUp] delivers first,
+    /// with the records after it. So the output is read once at a start, and no record is delivered twice.
+    ///
+    /// @param upTo the reported position: a record number, 0 to deliver from the first record, [Long#MAX_VALUE] to
+    ///        take in the whole output as the reader finds it and deliver none of it (a new gateway), the reported
+    ///        position then being the last record taken in
+    /// @return the number of records taken in
+    public long takeInContextUpTo(final long upTo) {
+        reported = upTo;
+        position = upTo;
+        lastRead = upTo;
+        long read = 0L;
+        long last = 0L;
+        RfqEvent event;
+        while ((event = journal.poll()) != null) {
+            long at = journal.position();
+            if (at > upTo) {
+                ahead = event;
+                aheadPosition = at;
+                break;
+            }
+            takeIn(event, at);
+            last = at;
+            read++;
+        }
+        if (upTo == Long.MAX_VALUE) {
+            reported = last;
+            position = last;
+            lastRead = last;
+            reportedSink.accept(last);
+        }
+        return contextTaken(read);
+    }
+
+    /// One record of the start's context: its ids, its trade legs' totals, its risk check.
+    private void takeIn(final RfqEvent event, final long at) {
+        rfqIds.onJournaled(event);
+        RfqTotalsRebuild totals = totalsRebuild;
+        if (totals != null) {
+            totals.onJournaled(event, at);
+        }
+        RfqRiskAnswers risk = riskAnswers;
+        if (risk != null) {
+            // T-0614 (ADR 066, section 9): every check the journal holds unresolved, wherever it is
+            // against the reported position, is answered at the catch-up's end.
+            risk.read(event, false);
+        }
+    }
+
+    /// The end of the start's context: what was read, logged.
+    private long contextTaken(final long read) {
+        RfqTotalsRebuild totals = totalsRebuild;
         rfqIds.clearRefused();
         if (totals != null) {
             LOG.info("RFQ start-up: {} trade leg(s) before the reported position counted in positions and volumes",
@@ -314,12 +358,20 @@ public final class ArtioRfqResponsePoller implements Runnable {
         this.totalsRebuild = rebuild;
     }
 
-    /// T-0614 (ADR 066, section 5): the journal is a copy of RFQ's output, written as the copy reads it: a group the
-    /// start-up's catch-up ends part way through is held for the live reading to complete.
-    ///
-    /// @param liveCopyArg whether the journal is a live copy
-    public void setLiveCopy(final boolean liveCopyArg) {
-        this.liveCopy = liveCopyArg;
+    /// The next event to handle, with [#position] set to its position: the one the start's one pass read ahead,
+    /// then the reader's.
+    private @Nullable RfqEvent next() {
+        RfqEvent event = ahead;
+        if (event != null) {
+            ahead = null;
+            position = aheadPosition;
+            return event;
+        }
+        event = journal.poll();
+        if (event != null) {
+            position = journal.position();
+        }
+        return event;
     }
 
     /// T-0614: whether an event is this gateway's to deliver: one with no participant known (a record) is
@@ -333,7 +385,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     private static boolean isRecord(final int type) {
         return type == RfqEvent.ENDED_RECORD || type == RfqEvent.EOD_CUT || type == RfqEvent.BEST_EXECUTION
                 || type == RfqEvent.PARTICIPANT || type == RfqEvent.RFQ_CONTEXT || type == RfqEvent.RISK_CHECK
-                || type == RfqEvent.RISK_RESOLVED;
+                || type == RfqEvent.RISK_RESOLVED || type == RfqEvent.VENUE_COMMAND_TAKEN;
     }
 
     /// ADR 065 (section 6): sets who answers the engine's risk checks; its outbox is offered again at each
@@ -485,9 +537,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
             firstLegReadBefore = readBefore;
             return;
         }
-        RfqTradeListener.RfqTrade trade = new RfqTradeListener.RfqTrade(first, event,
-                orderIdOf(first, true), clOrdIdOf(first, true), orderIdOf(event, false), clOrdIdOf(event, false),
-                compIdOf(first), compIdOf(event));
+        RfqTradeListener.RfqTrade trade = RfqTradeIds.trade(rfqIds, first, event);
         for (final RfqTradeListener listener : tradeListeners) {
             listener.onTrade(trade);
         }
@@ -552,29 +602,9 @@ public final class ArtioRfqResponsePoller implements Runnable {
         }
     }
 
-    /// T-0307: a leg's OrderID, as its ExecutionReport states it.
-    private static String orderIdOf(final RfqEvent leg, final boolean requester) {
-        return RfqIds.venueRfqId(leg.rfqId()) + (requester ? "-1" : "-2");
-    }
-
-    /// T-0307: a leg's ClOrdID, as its ExecutionReport states it: the requester's QuoteRespID (or,
-    /// under AUTO_BEST, its QuoteReqID), the dealer's own QuoteID.
-    private @Nullable String clOrdIdOf(final RfqEvent leg, final boolean requester) {
-        if (requester) {
-            String hit = rfqIds.response(leg.requestRef());
-            if (hit != null) {
-                return hit;
-            }
-            RfqIds.Rfq rfq = rfqIds.rfq(leg.rfqId());
-            return rfq != null ? rfq.quoteReqId() : null;
-        }
-        return quoteIdFor(leg);
-    }
-
     /// T-0307: the CompID of the participant an event is for, or `null` when not known.
     @Nullable String compIdOf(final RfqEvent event) {
-        String compId = rfqIds.compIdOf(event.participantId());
-        return compId == null || compId.isEmpty() ? null : compId;
+        return RfqTradeIds.compIdOf(rfqIds, event);
     }
 
     /// The reported position; for tests.
@@ -772,11 +802,10 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// @return whether an event was read
     private boolean pollOne() {
         long before = lastRead;
-        RfqEvent event = journal.poll();
+        RfqEvent event = next();
         if (event == null) {
             return false;
         }
-        position = journal.position();
         lastRead = position;
         readBefore = before;
         rfqIds.onJournaled(event);
@@ -979,16 +1008,7 @@ public final class ArtioRfqResponsePoller implements Runnable {
     /// T-0301: the QuoteID the target knows the quote by: for the requester the venue's QuoteID
     /// (`Q` and digits), for the dealer its own; `null` when the event names no quote.
     @Nullable String quoteIdFor(final RfqEvent event) {
-        if (event.quoteId() <= 0) {
-            // ADR 065: a quote the engine refused before giving it an id (its QuoteID used again).
-            return rfqIds.refusedClientId(event.participantId(), RfqEvent.CLIENT_ID_QUOTE_ID);
-        }
-        RfqIds.Rfq rfq = rfqIds.rfq(event.rfqId());
-        if (rfq != null && rfq.isRequester(event.participantId())) {
-            return RfqIds.venueQuoteId(event.quoteId());
-        }
-        RfqIds.Quote quote = rfqIds.quote(event.quoteId());
-        return quote != null ? quote.dealerQuoteId() : RfqIds.venueQuoteId(event.quoteId());
+        return RfqTradeIds.quoteIdFor(rfqIds, event);
     }
 
     private void dispatch(final RfqEvent event, final Session fixSession) {

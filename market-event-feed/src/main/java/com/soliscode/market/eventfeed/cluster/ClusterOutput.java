@@ -42,6 +42,9 @@ import com.soliscode.market.transport.codec.sbe.SbeCodec;
 ///   so the checkpoint never covers a record that a projection has not seen.
 /// - **Stops.** A shard whose followers all start after its place (R8), or whose place is past a fork the operator
 ///   has not listed (R4), stops being read, and the error is logged; the other shards are read on.
+/// - **RFQ's place** (T-0617, ADR 067 section 8): where the feed also reads RFQ's output ([RfqFeedSource], given by
+///   [#rfq]), its place is saved in this state too, under `15:<first incarnation hex>`; it is RFQ's own, and a
+///   cold start of the shards leaves it as it is.
 ///
 /// Thread safety: the feed thread only.
 public final class ClusterOutput implements StatefulProjection, EventId.Current {
@@ -73,6 +76,7 @@ public final class ClusterOutput implements StatefulProjection, EventId.Current 
     private OpenResult decision = OpenResult.COLD_START;
     private boolean cold;
     private EventId current = EventId.ofQueue(EventId.QUEUE_MATCHING, 0L);
+    private @Nullable RfqFeedSource rfq;
 
     /// Creates the output; nothing is read until a source opens.
     ///
@@ -83,6 +87,16 @@ public final class ClusterOutput implements StatefulProjection, EventId.Current 
         this.resumeAfterFork = resumeAfterForkArg;
         this.events = new View<>(EVENTS);
         this.books = new View<>(BOOKS);
+    }
+
+    /// T-0617 (ADR 067, section 8): the feed's reader of RFQ's output, whose place this state holds beside the
+    /// shards'. Set before the feed's runtime is built, so that the checkpoint's place reaches it.
+    ///
+    /// @param source the RFQ source
+    /// @return this output
+    public ClusterOutput rfq(final RfqFeedSource source) {
+        this.rfq = source;
+        return this;
     }
 
     /// The shards' events.
@@ -262,13 +276,13 @@ public final class ClusterOutput implements StatefulProjection, EventId.Current 
 
     @Override
     public byte[] saveState() {
-        StateCodec out = StateCodec.writer().putInt(STATE_FORMAT).putInt(saved.size());
-        for (final Map.Entry<String, Place> entry : saved.entrySet()) {
-            Place p = entry.getValue();
-            out.putString(entry.getKey()).putLong(p.firstIncarnation()).putLong(p.incarnation()).putInt(p.shard())
-                    .putLong(p.commandNumber())
-                    .putInt(p.count()).putLong(p.recordNumber()).putLong(p.logPosition());
+        Map<String, Place> places = new HashMap<>(saved);
+        RfqFeedSource rfqSource = rfq;
+        if (rfqSource != null) {
+            rfqSource.placeInto(places);
         }
+        StateCodec out = StateCodec.writer();
+        putPlaces(out, places);
         depths.save(out);
         return out.toByteArray();
     }
@@ -277,18 +291,49 @@ public final class ClusterOutput implements StatefulProjection, EventId.Current 
     public void restoreState(final byte[] state) {
         StateCodec in = StateCodec.reader(state);
         saved.clear();
+        Map<String, Place> places = getPlaces(in);
+        RfqFeedSource rfqSource = rfq;
+        if (rfqSource != null) {
+            rfqSource.restorePlace(places);
+        }
+        places.keySet().removeIf(RfqFeedSource::isRfqKey);
+        saved.putAll(places);
+        depths.restore(in);
+    }
+
+    /// Writes the places part of this state: its format, then each place by its key.
+    ///
+    /// @param out the state
+    /// @param places the places, by `<shard>:<first incarnation hex>`
+    static void putPlaces(final StateCodec out, final Map<String, Place> places) {
+        out.putInt(STATE_FORMAT).putInt(places.size());
+        for (final Map.Entry<String, Place> entry : places.entrySet()) {
+            Place p = entry.getValue();
+            out.putString(entry.getKey()).putLong(p.firstIncarnation()).putLong(p.incarnation()).putInt(p.shard())
+                    .putLong(p.commandNumber())
+                    .putInt(p.count()).putLong(p.recordNumber()).putLong(p.logPosition());
+        }
+    }
+
+    /// Reads the places part of this state.
+    ///
+    /// @param in the state
+    /// @return the places, by key
+    /// @throws IllegalStateException if the state is of another format
+    static Map<String, Place> getPlaces(final StateCodec in) {
         if (in.getInt() != STATE_FORMAT) {
             throw new IllegalStateException("the checkpoint's output places are of another format");
         }
+        Map<String, Place> places = new HashMap<>();
         int count = in.getInt();
         for (int i = 0; i < count; i++) {
             // The key is the reader's shard and the log; a record's own shard is its header's.
             String key = in.getString();
             Place place = new Place(in.getLong(), in.getLong(), in.getInt(), in.getLong(), in.getInt(), in.getLong(),
                     in.getLong());
-            saved.put(key, place);
+            places.put(key, place);
         }
-        depths.restore(in);
+        return places;
     }
 
     /// One output record that a source may still have to give.

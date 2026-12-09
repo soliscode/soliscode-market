@@ -93,13 +93,15 @@ class RfqSettingsValidatorTest {
                 "market.rfq.quote-window.min-dealer-count", "market.rfq.id-retention",
                 "market.rfq.recovery-timeout-seconds", "market.rfq.done-away-notification",
                 "market.rfq.lease.etcd.lease-key",
-                "market.rfq.window-timeout-max-seconds")) {
+                "market.rfq.window-timeout-max-seconds", "market.rfq.cluster.journal-path")) {
             keys.put(key, "1");
         }
         enabled = false;
         run();
 
-        assertThat(errors).hasSize(8);
+        assertThat(errors).hasSize(9);
+        assertThat(errors).as("T-0617 (ADR 067, section 7)").anySatisfy(e -> assertThat(e)
+                .startsWith("market.rfq.cluster.journal-path was replaced by market.rfq.cluster.gateway-dir"));
         assertThat(errors).anySatisfy(e -> assertThat(e).startsWith("market.rfq.fix-port was retired by ADR 047")
                 .contains("market.artio.session.order-entry-port"));
         assertThat(errors).anySatisfy(e -> assertThat(e)
@@ -212,7 +214,7 @@ class RfqSettingsValidatorTest {
         keys.put("market.rfq.restart.open-rfqs", "REBUILD");
         run();
         assertThat(errors).singleElement().asString()
-                .startsWith("market.rfq.restart.open-rfqs=REBUILD needs the RFQ command log");
+                .startsWith("market.rfq.restart.open-rfqs=REBUILD needs persistence");
 
         errors.clear();
         keys.put("market.persistence.enabled", "true");

@@ -33,6 +33,7 @@ import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.TradingCalendar;
 import com.soliscode.market.api.VenueClock;
 import com.soliscode.market.app.config.InstrumentsProperties.InstrumentConfig;
+import com.soliscode.market.cluster.RfqClusterMember;
 import com.soliscode.market.eod.BusinessCalendar;
 import com.soliscode.market.eod.CsvSettlementFormat;
 import com.soliscode.market.eod.DayEnds;
@@ -61,8 +62,8 @@ import com.soliscode.market.session.RfqTradeListener;
 /// - **Off a cluster:** the matching event log where persistence is enabled ([SettlementEventLog], joined with the
 ///   session layer's order context), else the events the session layer receives, kept in memory
 ///   ([InProcessSettlementCapture]).
-/// - **The RFQ trades,** where the RFQ engine runs here: the RFQ event journal, or the legs the RFQ response
-///   poller reads, kept in memory.
+/// - **The RFQ trades:** on RFQ's cluster, RFQ's recorded output, read from its first record ([RfqSettlementRecords],
+///   T-0617); in Topology A, the legs the RFQ response poller reads, kept in memory.
 @Configuration
 @Profile("session-active")
 @ConditionalOnProperty(name = "market.eod.output-dir")
@@ -181,45 +182,43 @@ public class EodConfiguration {
         return matching;
     }
 
-    /// T-0307 (ADR 049): the RFQ trades' settlement source, where the RFQ engine runs here: the RFQ event journal
-    /// where it is on disk, else the legs and markers the RFQ response poller reads, kept in memory; its dates found
-    /// from its markers (T-0599).
+    /// T-0307 (ADR 049): the RFQ trades' settlement source, where the RFQ response poller runs here. T-0617 (ADR 067,
+    /// section 5): a gateway of RFQ's cluster reads RFQ's output from its first record, on a thread of its own
+    /// started with the matching shards' sources (only where the end of day runs: gateway 1); Topology A keeps the
+    /// legs and markers its poller reads, in memory. Its dates are found from its markers (T-0599).
     ///
-    /// @param rfqStores the RFQ stores, where RFQ runs
     /// @param beans the bean definitions (whether the RFQ response poller runs here)
     /// @param orderContextStore the order contexts (the in-memory capture's, unused for RFQ)
     /// @param calendar the venue's business days
     /// @param testReset the test reset, where it is enabled
+    /// @param environment the settings: RFQ's mode
+    /// @param rfqCluster RFQ's cluster as a gateway sees it
+    /// @param rfqMember this process's member of RFQ's cluster (`LOCAL`): its media driver
+    /// @param rfqDriver an orchestrated gateway's media driver for RFQ's cluster (`REMOTE`)
     /// @return the source; `null` parts where RFQ does not run
     @Bean
-    RfqSettlementSource rfqSettlementSource(final ObjectProvider<RfqStores> rfqStores,
-            final ListableBeanFactory beans, final OrderContextStore orderContextStore,
-            final BusinessCalendar calendar, final ObjectProvider<TestResetService> testReset) {
+    RfqSettlementSource rfqSettlementSource(final ListableBeanFactory beans, final OrderContextStore orderContextStore,
+            final BusinessCalendar calendar, final ObjectProvider<TestResetService> testReset,
+            final Environment environment, final ObjectProvider<RfqClusterSettings> rfqCluster,
+            final ObjectProvider<RfqClusterMember> rfqMember, final ObjectProvider<RfqClientDriver> rfqDriver) {
         // Whether the RFQ engine runs here, from the bean definitions: creating its poller now would
         // bring its beans forward, before the configuration database is migrated.
-        RfqStores stores = rfqStores.getIfAvailable();
-        if (stores == null || beans.getBeanNamesForType(ArtioRfqResponsePoller.class, false, false).length == 0) {
+        if (beans.getBeanNamesForType(ArtioRfqResponsePoller.class, false, false).length == 0) {
             return new RfqSettlementSource(null);
         }
-        SettlementRecords records = rfqSettlementRecords(stores, orderContextStore);
+        if (RfqClusterSettings.modeOf(environment).clustered()) {
+            RfqSettlementRecords records = RfqSettlementRecords.ofOutput(() -> RfqOutputEvents.settings(
+                    rfqCluster.getObject(), RfqClusterConfiguration.aeronDirectory(rfqMember, rfqDriver)), calendar);
+            LOG.info("Settlement reads the RFQ trades from RFQ's output once the end of day starts");
+            Source source = new Source(records, records.dayEnds());
+            testReset.ifAvailable(reset -> reset.addSettlementReset(() -> startAfresh(source)));
+            return new RfqSettlementSource(source);
+        }
+        LOG.info("Settlement keeps the RFQ trades in memory, from the RFQ response poller");
+        SettlementRecords records = new InProcessSettlementCapture(orderContextStore);
         Source source = new Source(records, new RecordDayEnds(records, calendar));
         testReset.ifAvailable(reset -> reset.addSettlementReset(() -> startAfresh(source)));
         return new RfqSettlementSource(source);
-    }
-
-    /// T-0307: the RFQ trades' settlement records: the RFQ event journal where it is on disk, else the
-    /// legs and cuts the RFQ response poller gives an in-memory capture ([#rfqSettlementCaptureWiring]).
-    ///
-    /// @param stores the RFQ stores
-    /// @param orderContextStore the order contexts (the in-memory capture's)
-    /// @return the records
-    static SettlementRecords rfqSettlementRecords(final RfqStores stores, final OrderContextStore orderContextStore) {
-        if (stores.isDurable()) {
-            LOG.info("Settlement reads the RFQ event journal");
-            return new RfqSettlementJournal(stores.journal());
-        }
-        LOG.info("Settlement keeps the RFQ trades in memory (no persistence)");
-        return new InProcessSettlementCapture(orderContextStore);
     }
 
     /// T-0307: once every bean is made, the in-memory RFQ settlement capture (no persistence) listens
@@ -253,8 +252,11 @@ public class EodConfiguration {
     record RfqSettlementSource(@Nullable Source source) {
 
         /// T-0523 (ADR 061, section 3): the latest date of any RFQ marker, which keeps the RFQ cuts in date order.
+        /// T-0617 (ADR 067, section 6): on RFQ's cluster only once the source has read RFQ's output to its end;
+        /// Topology A's in-memory capture is always caught up.
         ///
-        /// @return the date, `yyyymmdd`, or 0 if there is none (or RFQ does not run)
+        /// @return the date, `yyyymmdd`, 0 if there is none (or RFQ does not run), or
+        ///         [RfqSettlementRecords#NOT_CAUGHT_UP]
         long latestMarkerDate() {
             Source held = source;
             if (held == null) {
@@ -262,6 +264,9 @@ public class EodConfiguration {
             }
             if (held.records() instanceof InProcessSettlementCapture capture) {
                 return capture.highestCut(); // it lets go of the records a settled date read
+            }
+            if (held.records() instanceof RfqSettlementRecords output) {
+                return output.latestMarkerDate();
             }
             long latest = 0L;
             try (SettlementRecordReader reader = held.records().openAfter(0L)) {
@@ -273,15 +278,28 @@ public class EodConfiguration {
             }
             return latest;
         }
+
+        /// T-0617 (ADR 067, section 5): RFQ's output's records, where settlement reads them.
+        ///
+        /// @return the records, or `null`
+        @Nullable RfqSettlementRecords output() {
+            Source held = source;
+            return held != null && held.records() instanceof RfqSettlementRecords output ? output : null;
+        }
     }
 
     /// Closes what settlement reads, when the venue stops.
     ///
     /// @param matching matching's settlement sources
+    /// @param rfq the RFQ trades' settlement source (T-0617: its reader of RFQ's output)
     /// @return the hook
     @Bean
-    DisposableBean settlementRecordsCloser(final MatchingSources matching) {
+    DisposableBean settlementRecordsCloser(final MatchingSources matching, final RfqSettlementSource rfq) {
         return () -> {
+            RfqSettlementRecords output = rfq.output();
+            if (output != null) {
+                output.close();
+            }
             ClusterSettlementSources cluster = matching.cluster();
             if (cluster != null) {
                 cluster.close();
@@ -360,6 +378,7 @@ public class EodConfiguration {
             int index = processor.addSource(newEventSource(rfq, tradingCalendar, tradingSessions, venueClock),
                     rfq.dayEnds());
             processor.onRelease(index, position -> release(rfq.records(), position));
+            letGoAsRead(processor, index, rfq, shardDays); // T-0617: RFQ's output's records, as dates are settled
         }
         // T-0599 (review of the branch): with the records, the processor forgets what it released.
         testReset.ifAvailable(reset -> reset.addSettlementReset(processor::startAfresh));
@@ -368,13 +387,17 @@ public class EodConfiguration {
 
     /// T-0599 (ADR 062, section 2): a shard's source on a cluster lets go, at each day-end record it reads, of what
     /// no settlement reads again.
-    private static void letGoAsRead(final EodProcessor processor, final int index, final Source source,
+    /// T-0617 (ADR 067, section 5): RFQ's source on RFQ's cluster too, at each marker it reads.
+    static void letGoAsRead(final EodProcessor processor, final int index, final Source source,
             final ShardDays shardDays) {
+        java.util.function.Function<LocalDate, Long> rule = firstDate -> {
+            LocalDate firstSettled = shardDays.firstSettled();
+            return firstSettled == null ? 0L : processor.letGoBefore(index, firstDate, firstSettled);
+        };
         if (source.records() instanceof ShardSettlementRecords shard) {
-            shard.letGoWith(firstDate -> {
-                LocalDate firstSettled = shardDays.firstSettled();
-                return firstSettled == null ? 0L : processor.letGoBefore(index, firstDate, firstSettled);
-            });
+            shard.letGoWith(rule);
+        } else if (source.records() instanceof RfqSettlementRecords output) {
+            output.letGoWith(rule);
         }
     }
 
@@ -404,6 +427,8 @@ public class EodConfiguration {
             capture.release(position);
         } else if (records instanceof ShardSettlementRecords shard) {
             shard.release(position);
+        } else if (records instanceof RfqSettlementRecords output) {
+            output.release(position);
         }
     }
 

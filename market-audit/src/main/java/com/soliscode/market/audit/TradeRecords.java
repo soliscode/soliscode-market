@@ -127,4 +127,26 @@ public final class TradeRecords {
                 // T-0614 (ADR 066): on RFQ's cluster, the output record the leg was copied from; 0 off it.
                 event.logIncarnation(), 0, event.recordNumber(), 0L);
     }
+
+    /// T-0617 (ADR 067, section 4): the record of one leg of an RFQ trade read from RFQ's output, keyed by the
+    /// output record's identity as a matching cluster's record is ([#ofOutput]): RFQ's shard, the log incarnation,
+    /// the command number and the record's count, with its record number and log position; `null` for any other
+    /// RFQ event.
+    ///
+    /// @param event the event
+    /// @param place where the output record is
+    /// @param tradeDates the trading dates
+    /// @return the record, or `null`
+    public static @Nullable TradeRecord ofRfqOutput(final RfqEvent event, final OutputPlace place,
+                                                    final TradeDateFunction tradeDates) {
+        TradeRecord record = ofRfq(event, place.shard(), place.commandNumber(), tradeDates);
+        if (record == null) {
+            return null;
+        }
+        return new TradeRecord(record.mechanism(), record.execType(), record.tradeId(), record.refTradeId(),
+                record.orderId(), record.accountId(), record.instrumentId(), record.side(), record.price(),
+                record.quantity(), record.cumulativeQuantity(), record.leavesQuantity(), record.transactTimeMs(),
+                record.tradeDate(), place.shard(), place.commandNumber(), place.incarnation(), place.count(),
+                place.recordNumber(), place.logPosition());
+    }
 }

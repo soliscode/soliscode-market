@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import javax.sql.DataSource;
 
@@ -41,8 +42,8 @@ import com.soliscode.market.audit.AuditStore;
 import com.soliscode.market.audit.AuditTradeRecorder;
 import com.soliscode.market.audit.BestExecutionFeed;
 import com.soliscode.market.audit.MatchingJournalSource;
-import com.soliscode.market.audit.RfqJournalSource;
 import com.soliscode.market.audit.TradeDateFunction;
+import com.soliscode.market.cluster.RfqClusterMember;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.ArtioRfqResponsePoller;
 import com.soliscode.market.session.RfqIds;
@@ -52,6 +53,8 @@ import com.soliscode.market.transport.chronicle.ChronicleTransportEventReader;
 import com.soliscode.market.transport.codec.sbe.SbeCodec;
 import com.soliscode.market.transport.codec.text.TextCodec;
 
+import io.aeron.driver.MediaDriver;
+
 /// T-0307 (ADR 049 §4): the audit trade recorder, which writes one record per side of every trade,
 /// order book and RFQ, in every topology. One process of a venue records (`market.audit.record`,
 /// default `true`; the orchestrator sets it so that one does).
@@ -60,11 +63,13 @@ import com.soliscode.market.transport.codec.text.TextCodec;
 ///
 ///   - **a queue on disk** this process can tail, with a durable position: matching's event log
 ///     (persistence, a process that is not orchestrated), or, in an orchestrated process with no
-///     session layer, the matching transport's Chronicle events queue; the RFQ event journal on
-///     disk (persistence);
+///     session layer, the matching transport's Chronicle events queue;
+///   - **a cluster's recorded output,** keyed by each record's identity: every shard's on a matching cluster
+///     ([ClusterAuditSource], T-0524), and RFQ's on RFQ's cluster ([RfqAuditSource], T-0617: gateway 1, or the
+///     one-host `audit` role with `market.audit.rfq.record`);
 ///   - else **the pollers' feed** ([AuditFeed]), where this process runs the session layer: the
-///     outbound poller's executions, the RFQ response poller's trade legs. It never makes them
-///     wait; a crash loses what it still holds (Topology A, and Topology C until #367);
+///     outbound poller's executions, the RFQ response poller's trade legs (Topology A only for RFQ). It never
+///     makes them wait; a crash loses what it still holds;
 ///   - else none, with a WARN: audit then records nothing of that mechanism here.
 ///
 /// Records go to the `market_trade_records` table where persistence is on and a DataSource exists,
@@ -87,7 +92,6 @@ public class AuditConfiguration {
     /// @param eod end-of-day properties (the audit directory)
     /// @param dataSource the venue's database, where there is one
     /// @param tailers matching's event log readers, where persistence is on (not orchestrated)
-    /// @param rfqStores the RFQ stores, where RFQ runs here
     /// @param beans the bean definitions: whether the pollers run here, read without creating them (they
     ///        would bring beans forward, before the configuration database is migrated)
     /// @param tradingSessions the trading dates
@@ -101,14 +105,16 @@ public class AuditConfiguration {
     /// @param bestExecutionFeedCapacity `market.audit.best-execution-feed-capacity`
     /// @param environment the settings (T-0524: a matching cluster's replay endpoint and shards)
     /// @param matchingCluster the matching cluster's channel, on a cluster
+    /// @param rfqCluster T-0617: RFQ's cluster as a gateway sees it, where this process is one
+    /// @param rfqMember T-0617: this process's member of RFQ's cluster (`LOCAL`): its media driver
+    /// @param rfqDriver T-0617: an orchestrated gateway's media driver for RFQ's cluster (`REMOTE`)
     /// @return the recorder and its feeds
-    @Bean(destroyMethod = "")
+    @Bean(destroyMethod = "close")
     public AuditRecording auditTradeRecorder(
             final ObjectProvider<PersistenceProperties> persistence,
             final EodProperties eod,
             final ObjectProvider<DataSource> dataSource,
             final ObjectProvider<EventLogTailerSupplier> tailers,
-            final ObjectProvider<RfqStores> rfqStores,
             final ListableBeanFactory beans,
             final ObjectProvider<TradingSessions> tradingSessions,
             final @Value("${market.topology:SINGLE_PROCESS}") String topology,
@@ -119,7 +125,10 @@ public class AuditConfiguration {
             final ObjectProvider<RfqIds> rfqIds,
             final @Value("${market.audit.best-execution-feed-capacity:4096}") int bestExecutionFeedCapacity,
             final Environment environment,
-            final ObjectProvider<MatchingChannelCluster> matchingCluster) {
+            final ObjectProvider<MatchingChannelCluster> matchingCluster,
+            final ObjectProvider<RfqClusterSettings> rfqCluster,
+            final ObjectProvider<RfqClusterMember> rfqMember,
+            final ObjectProvider<RfqClientDriver> rfqDriver) {
         // T-0309: the recorder and the admin API's reader choose the store the same way (AuditStores).
         AuditStore store = AuditStores.store(persistence.getIfAvailable(), dataSource.getIfAvailable(), eod);
         TradeDateFunction dates = tradeDates(tradingSessions.getIfAvailable());
@@ -144,40 +153,145 @@ public class AuditConfiguration {
                     new MatchingRoute(eventLog, roleDriven, outbound, channelType, chroniclePath, codecType));
         }
 
-        // RFQ trade legs. T-0614 (ADR 066, section 7): on RFQ's cluster every gateway copies RFQ's output, and gateway
-        // 1 alone records it, until T-0617.
-        RfqRoute rfq = rfqRoute(environment, rfqStores, beans);
-        // T-0309: and each RFQ's best-execution record, by the same route.
-        BestExecutionFeed bestExecutionFeed = sources.addRfq(rfq.stores(), rfq.responses(), new LazyClientIds(rfqIds),
+        // RFQ trade legs, and (T-0309) each RFQ's best-execution record. T-0617 (ADR 067, section 4): on RFQ's
+        // cluster from RFQ's output, by gateway 1 or the audit role; Topology A's from its response poller's feed.
+        RfqRoute rfq = rfqRoute(environment, beans);
+        BestExecutionFeed bestExecutionFeed = sources.addRfq(rfq == RfqRoute.FEED, new LazyClientIds(rfqIds),
                 bestExecutionFeedCapacity);
+        RfqOutputReading rfqOutput = null;
+        if (rfq == RfqRoute.GATEWAY || rfq == RfqRoute.ROLE) {
+            OutputFollower.ForkList forks = OutputFollower.ForkList.parse(
+                    environment.getProperty("market.output.resume-after-fork", ""));
+            RfqOutputReading reading = rfq == RfqRoute.GATEWAY
+                    ? new RfqOutputReading(() -> RfqOutputEvents.settings(rfqCluster.getObject(),
+                            RfqClusterConfiguration.aeronDirectory(rfqMember, rfqDriver)))
+                    : new RfqOutputReading(environment);
+            RfqAuditSource source = new RfqAuditSource(RfqAuditSource.readersOf(reading::settings), forks, dates);
+            sources.sources().add(source);
+            rfqOutput = reading.withSource(source);
+            if (cluster == null) {
+                source.release(); // on a matching cluster, once gateway 1 has read its state back
+            }
+            LOG.info("Audit: RFQ's trades and best-execution records from RFQ's output ({})",
+                    rfq == RfqRoute.GATEWAY ? "gateway 1" : "the audit role");
+        } else if (rfq == RfqRoute.NONE) {
+            LOG.info("Audit: this process records no RFQ trade");
+        }
         return new AuditRecording(new AuditTradeRecorder(sources.sources(), store, new AuditMetrics(), BATCH_SIZE,
                 BACKOFF_NANOS), sources.feed(), feedMatching, bestExecutionFeed != null, bestExecutionFeed,
-                clusterSource);
+                clusterSource, rfqOutput);
     }
 
-    /// T-0614 (ADR 066, section 7): where audit reads RFQ's trades in this process: its journal and whether its
-    /// response poller feeds them; neither in a gateway of RFQ's cluster other than gateway 1, which records them all.
+    /// T-0617 (ADR 067, section 4): where audit reads RFQ's trades in this process: the one-host `audit` role given
+    /// `market.audit.rfq.record`, from RFQ's output; gateway 1 of RFQ's cluster, from RFQ's output; Topology A's
+    /// session process, from its response poller; nowhere else (another gateway of RFQ's cluster: gateway 1 records
+    /// them all).
     ///
     /// @param environment the settings
-    /// @param rfqStores the RFQ stores, where RFQ runs
     /// @param beans the beans, for the response poller
     /// @return the route
-    static RfqRoute rfqRoute(final Environment environment, final ObjectProvider<RfqStores> rfqStores,
-            final ListableBeanFactory beans) {
-        boolean here = !RfqClusterSettings.modeOf(environment).clustered()
-                || environment.getProperty(RfqClusterSettings.PREFIX + "producer-id", Integer.class, 1) == 1;
-        if (!here) {
-            return new RfqRoute(null, false);
+    static RfqRoute rfqRoute(final Environment environment, final ListableBeanFactory beans) {
+        if (environment.getProperty("market.audit.rfq.record", Boolean.class, Boolean.FALSE)) {
+            return RfqRoute.ROLE;
         }
-        return new RfqRoute(rfqStores.getIfAvailable(),
-                beans.getBeanNamesForType(ArtioRfqResponsePoller.class, false, false).length > 0);
+        if (beans.getBeanNamesForType(ArtioRfqResponsePoller.class, false, false).length == 0) {
+            return RfqRoute.NONE;
+        }
+        RfqClusterSettings.Mode mode = RfqClusterSettings.modeOf(environment);
+        if (!mode.clustered()) {
+            return RfqRoute.FEED;
+        }
+        boolean gateway = mode == RfqClusterSettings.Mode.LOCAL || mode == RfqClusterSettings.Mode.REMOTE;
+        return gateway && environment.getProperty(RfqClusterSettings.PREFIX + "producer-id", Integer.class, 1) == 1
+                ? RfqRoute.GATEWAY : RfqRoute.NONE;
     }
 
-    /// T-0614: where audit reads RFQ's trades.
-    ///
-    /// @param stores the RFQ stores, or `null` for none
-    /// @param responses whether the response poller feeds them
-    record RfqRoute(@Nullable RfqStores stores, boolean responses) {
+    /// T-0614, T-0617: where audit reads RFQ's trades.
+    enum RfqRoute {
+        /// The response poller's feed (Topology A).
+        FEED,
+        /// RFQ's output, with the gateway's cluster settings and media driver (gateway 1 of RFQ's cluster).
+        GATEWAY,
+        /// RFQ's output, with `market.rfq.output.*` and a media driver of its own (the one-host `audit` role).
+        ROLE,
+        /// Not here.
+        NONE
+    }
+
+    /// T-0617: audit's reader of RFQ's output: its settings, read when it first reads, and the media driver of its
+    /// own, launched then, where it has one (the `audit` role).
+    static final class RfqOutputReading implements AutoCloseable {
+        private static final String ROLE = "The audit role (market.audit.rfq.record)";
+
+        private final Supplier<OutputFollower.Settings> settings;
+        /// The settings of the `audit` role, whose reader has a media driver of its own; `null` in a gateway.
+        private final @Nullable Environment ownDriver;
+        private @Nullable RfqAuditSource source;
+        private @Nullable MediaDriver driver;
+        private OutputFollower.@Nullable Settings read;
+
+        /// A gateway's reading, with its cluster settings and media driver.
+        ///
+        /// @param settingsArg the reader's settings, read when it first reads
+        RfqOutputReading(final Supplier<OutputFollower.Settings> settingsArg) {
+            this.settings = settingsArg;
+            this.ownDriver = null;
+        }
+
+        /// The `audit` role's reading: `market.rfq.output.*`, and a media driver of its own launched when it first
+        /// reads.
+        ///
+        /// @param environment the settings
+        /// @throws IllegalStateException if a required `market.rfq.output.*` setting is missing
+        RfqOutputReading(final Environment environment) {
+            RfqOutputReaderSettings.follower(environment, "unchecked", ROLE); // refused at the start
+            this.ownDriver = environment;
+            this.settings = () -> {
+                MediaDriver launched = RfqOutputReaderSettings.launchDriver(environment, "audit");
+                driver = launched;
+                return RfqOutputReaderSettings.follower(environment, launched.aeronDirectoryName(), ROLE);
+            };
+        }
+
+        RfqOutputReading withSource(final RfqAuditSource sourceArg) {
+            this.source = sourceArg;
+            return this;
+        }
+
+        /// The source of RFQ's trades.
+        ///
+        /// @return the source
+        @Nullable RfqAuditSource source() {
+            return source;
+        }
+
+        /// Whether the reader has a media driver of its own.
+        ///
+        /// @return whether it has
+        boolean ownDriver() {
+            return ownDriver != null;
+        }
+
+        /// The reader's settings, read (and the media driver of its own launched) the first time.
+        ///
+        /// @return the settings
+        synchronized OutputFollower.Settings settings() {
+            OutputFollower.Settings known = read;
+            if (known == null) {
+                known = settings.get();
+                read = known;
+            }
+            return known;
+        }
+
+        @Override
+        public synchronized void close() {
+            MediaDriver launched = driver;
+            driver = null;
+            if (launched != null) {
+                launched.close();
+            }
+        }
     }
 
     /// T-0524 (ADR 063, section 2): audit's source of every shard's output, in gateway 1; `null` in another
@@ -273,21 +387,14 @@ public class AuditConfiguration {
             return false;
         }
 
-        /// The RFQ trade legs and best-execution records: from the RFQ event journal where it is on
-        /// disk; else fed by the RFQ response poller where it runs here.
+        /// The RFQ trade legs and best-execution records: fed by the RFQ response poller where it runs here.
         ///
-        /// @param rfq the RFQ stores, where RFQ runs
         /// @param rfqResponses whether the RFQ response poller runs here
         /// @param clientIds the session layer's RFQ ids
         /// @param bestExecutionFeedCapacity `market.audit.best-execution-feed-capacity`
         /// @return the best-execution feed the poller feeds, or `null` where the poller feeds nothing
-        @Nullable BestExecutionFeed addRfq(final @Nullable RfqStores rfq, final boolean rfqResponses,
-                final RfqClientIds clientIds, final int bestExecutionFeedCapacity) {
-            if (rfq != null && rfq.isDurable()) {
-                sources.add(new RfqJournalSource(rfq.journal(), dates, clientIds));
-                LOG.info("Audit: RFQ trades and best-execution records from the RFQ event journal");
-                return null;
-            }
+        @Nullable BestExecutionFeed addRfq(final boolean rfqResponses, final RfqClientIds clientIds,
+                final int bestExecutionFeedCapacity) {
             if (!rfqResponses) {
                 return null;
             }
@@ -365,9 +472,26 @@ public class AuditConfiguration {
     ///        `null` where audit reads the RFQ journal itself (or no RFQ runs here)
     /// @param clusterSource T-0524: on a matching cluster, gateway 1's source of every shard's output, released once
     ///        the gateway has read its state back; `null` elsewhere
+    /// @param rfqOutput T-0617: audit's reader of RFQ's output, where it records RFQ from it; `null` elsewhere
     public record AuditRecording(AuditTradeRecorder recorder, @Nullable AuditFeed feed, boolean feedMatching,
                                  boolean feedRfq, @Nullable BestExecutionFeed bestExecutionFeed,
-                                 @Nullable ClusterAuditSource clusterSource) {
+                                 @Nullable ClusterAuditSource clusterSource, @Nullable RfqOutputReading rfqOutput) {
+
+        /// T-0617: audit's source of RFQ's output, released with the matching cluster's.
+        ///
+        /// @return the source, or `null`
+        @Nullable RfqAuditSource rfqSource() {
+            RfqOutputReading reading = rfqOutput;
+            return reading == null ? null : reading.source();
+        }
+
+        /// Closes the media driver of audit's own, if it has one (the recorder's sources close with its run).
+        public void close() {
+            RfqOutputReading reading = rfqOutput;
+            if (reading != null) {
+                reading.close();
+            }
+        }
     }
 
     /// Once every bean is made, the pollers feed the recorder (where it takes their feed), before

@@ -100,7 +100,8 @@ public interface RfqCommand {
     /// @return the quote type
     int quoteType();
 
-    /// RFQ session identity.
+    /// RFQ session identity. ADR 067 (T-0617, section 6): on [RfqCommandType#EOD_CUT], the cut's venue command
+    /// id ([VenueCommandIds]), 0 for none.
     ///
     /// @return the RFQ ID
     long rfqId();

@@ -48,7 +48,7 @@ public record RfqClusterSettings(Mode mode, List<String> hosts, int basePort, in
     public static final String PREFIX = "market.rfq.cluster.";
     /// The application's one-member cluster's first port, unless set.
     public static final int DEFAULT_LOCAL_BASE_PORT = 40_400;
-    /// The ports a one-member cluster takes: its member's `+ 1..5`, and its gateway's copy's replays at `+ 9`.
+    /// The ports a one-member cluster takes: its member's `+ 1..5`, and the replays to its gateway's reader at `+ 9`.
     private static final int LOCAL_BLOCK = 10;
 
     /// Where RFQ runs.

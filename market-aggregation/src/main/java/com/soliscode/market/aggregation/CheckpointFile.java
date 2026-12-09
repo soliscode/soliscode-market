@@ -47,8 +47,9 @@ import com.soliscode.market.cluster.OutputRecordingScan.Place;
 /// totals (each table a count, then each row's key and two longs, in key order); then T-0587's
 /// blocks and breach states (each table a count, then each row's key and values, in key order); then
 /// T-0588's pending breach releases of shard 0; then T-0523's venue commands (each shard's day, the
-/// venue marks of each producer and the outstanding venue commands, [VenueCommands]); and last a
-/// CRC-32C of every byte before it.
+/// venue marks of each producer and the outstanding venue commands, [VenueCommands]); then T-0617's place in
+/// RFQ's output (whether there is one, a byte, and the place as a shard's); and last a CRC-32C of every byte
+/// before it.
 ///
 /// A state has one file, byte for byte: nothing in it depends on when, by which replica or from
 /// which member it was made. The format version also covers the client block's version, the
@@ -63,8 +64,9 @@ public final class CheckpointFile {
     /// (ADR 058): 4, with the totals after the read-back state, and client blocks of version 3.
     /// T-0587 (ADR 059): 5, with the blocks and breach states after the totals. T-0588 (ADR 060): 6,
     /// with shard 0's pending breach releases after them. T-0523 (ADR 061): 7, with each shard's day,
-    /// the venue marks and the outstanding venue commands after them.
-    public static final int FORMAT_VERSION = 7;
+    /// the venue marks and the outstanding venue commands after them. T-0617 (ADR 067, section 10): 8, with
+    /// RFQ's place after them, and RFQ's trade legs in the totals under [Totals#RFQ_PRODUCER].
+    public static final int FORMAT_VERSION = 8;
 
     private static final long MARK = 0x4D4B_5441_4747_5243L; // "MKTAGGRC"
     private static final int PREFIX_LENGTH = Long.BYTES + Integer.BYTES + Long.BYTES;
@@ -140,6 +142,7 @@ public final class CheckpointFile {
         records.blockStates().write(out); // T-0587
         records.blockStates().writePendingReleases(out); // T-0588
         records.venueCommands().write(out); // T-0523
+        writePlace(records.rfqPlace(), out); // T-0617
         out.flush();
     }
 
@@ -218,7 +221,10 @@ public final class CheckpointFile {
         out.writeLong(values.second());
     }
 
-    private static void readTotals(final DataInputStream in, final Totals totals) throws IOException {
+    /// Reads the totals. T-0617: RFQ's daily volumes go to RFQ's slot of the replica as it is set, the one after
+    /// its matching shards: a replica set to read more shards than the checkpoint has moves them there.
+    private static void readTotals(final DataInputStream in, final Totals totals, final int rfqSlot)
+            throws IOException {
         int firms = in.readInt();
         for (int i = 0; i < firms; i++) {
             Totals.FirmKey key = new Totals.FirmKey(in.readInt(), in.readInt());
@@ -231,7 +237,12 @@ public final class CheckpointFile {
         }
         int volumes = in.readInt();
         for (int i = 0; i < volumes; i++) {
-            Totals.VolumeKey key = new Totals.VolumeKey(in.readInt(), in.readInt(), in.readInt(), in.readInt());
+            int account = in.readInt();
+            int instrument = in.readInt();
+            int producer = in.readInt();
+            int shard = in.readInt();
+            Totals.VolumeKey key = new Totals.VolumeKey(account, instrument, producer,
+                    producer == Totals.RFQ_PRODUCER ? rfqSlot : shard);
             totals.restoreVolume(key, readValues(in));
         }
     }
@@ -312,23 +323,42 @@ public final class CheckpointFile {
     private static void writeHeading(final OrderRecords records, final DataOutputStream out) throws IOException {
         out.writeInt(records.shardCount());
         for (int shard = 0; shard < records.shardCount(); shard++) {
-            Place place = records.place(shard);
-            out.writeByte(place == null ? 0 : 1);
-            if (place != null) {
-                out.writeLong(place.firstIncarnation());
-                out.writeLong(place.incarnation());
-                out.writeInt(place.shard());
-                out.writeLong(place.commandNumber());
-                out.writeInt(place.count());
-                out.writeLong(place.recordNumber());
-                out.writeLong(place.logPosition());
-            }
+            writePlace(records.place(shard), out);
         }
         out.writeInt(records.incomplete().size());
         for (final Map.Entry<Integer, Long> from : records.incomplete().entrySet()) {
             out.writeInt(from.getKey());
             out.writeLong(from.getValue());
         }
+    }
+
+    /// A place: whether there is one (a byte), then its fields.
+    private static void writePlace(final @Nullable Place place, final DataOutputStream out) throws IOException {
+        out.writeByte(place == null ? 0 : 1);
+        if (place != null) {
+            out.writeLong(place.firstIncarnation());
+            out.writeLong(place.incarnation());
+            out.writeInt(place.shard());
+            out.writeLong(place.commandNumber());
+            out.writeInt(place.count());
+            out.writeLong(place.recordNumber());
+            out.writeLong(place.logPosition());
+        }
+    }
+
+    /// A place as [#writePlace] writes it.
+    private static @Nullable Place readPlace(final DataInputStream in) throws IOException {
+        if (in.readByte() == 0) {
+            return null;
+        }
+        long firstIncarnation = in.readLong();
+        long incarnation = in.readLong();
+        int recordShard = in.readInt();
+        long commandNumber = in.readLong();
+        int count = in.readInt();
+        long recordNumber = in.readLong();
+        return new Place(firstIncarnation, incarnation, recordShard, commandNumber, count, recordNumber,
+                in.readLong());
     }
 
     private static void writeRecord(final OrderRecord record, final DataOutputStream out) throws IOException {
@@ -451,18 +481,7 @@ public final class CheckpointFile {
         int shards = in.readInt();
         List<@Nullable Place> places = new ArrayList<>(shards);
         for (int shard = 0; shard < shards; shard++) {
-            if (in.readByte() == 0) {
-                places.add(null);
-                continue;
-            }
-            long firstIncarnation = in.readLong();
-            long incarnation = in.readLong();
-            int recordShard = in.readInt();
-            long commandNumber = in.readLong();
-            int count = in.readInt();
-            long recordNumber = in.readLong();
-            places.add(new Place(firstIncarnation, incarnation, recordShard, commandNumber, count, recordNumber,
-                    in.readLong()));
+            places.add(readPlace(in));
         }
         Map<Integer, Long> incomplete = new TreeMap<>();
         int marks = in.readInt();
@@ -585,10 +604,14 @@ public final class CheckpointFile {
         instruments.forEach(records::restoreMoved);
         kept.forEach(records::restore);
         readReadBack(in, records.readBack(), heading.places().size());
-        readTotals(in, records.totals());
+        readTotals(in, records.totals(), records.rfqSlot());
         readBlockStates(in, records.blockStates());
         readPendingReleases(in, records.blockStates());
         records.venueCommands().read(in, heading.places().size()); // T-0523
+        Place rfq = readPlace(in); // T-0617
+        if (rfq != null) {
+            records.restoreRfqPlace(rfq);
+        }
         return records;
     }
 

@@ -37,7 +37,9 @@ public enum RfqCommandType {
     VENUE_RESTARTED(12),
     /// T-0307 (ADR 049): the end of a business date, sent by the end-of-day run after matching's
     /// `EOD_CUT`; the date as `yyyymmdd` in [RfqCommand#quantity]. The engine writes
-    /// [RfqEvent#EOD_CUT] to its journal and changes no RFQ.
+    /// [RfqEvent#EOD_CUT] to its journal and changes no RFQ. ADR 067 (T-0617, section 6): the sending gateway's
+    /// venue command id ([VenueCommandIds]) in [RfqCommand#rfqId], 0 for none (Topology A, the admin process);
+    /// RFQ's cluster admits it by its producer's mark (a repeat writes nothing) and the marker carries it.
     EOD_CUT(13),
     /// ADR 065 (T-0310): the requester's gateway answers the engine's risk check
     /// ([RfqEvent#RISK_CHECK]): [RfqCommand#checkId], [RfqCommand#riskVerdict], [RfqCommand#riskText]

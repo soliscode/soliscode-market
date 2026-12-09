@@ -26,10 +26,13 @@ import org.jspecify.annotations.Nullable;
 /// @param peers the other replicas' checkpoint endpoints
 /// @param readinessFile the file written while the replica is ready, or `null`
 /// @param readBack what the replica keeps and answers for gateways (T-0543)
+/// @param rfqOutput T-0617 (ADR 067, section 10): RFQ's cluster and the replica's reader of its output
+///        ([RfqOutput#settings]), or `null`: the replica reads no RFQ
 public record ReplicaSettings(Path directory, List<ShardSource> shards, Duration checkpointInterval,
         Duration logReadInterval, Duration checkpointHistory, String aeronDirectory, String replayEndpoint,
         String archiveResponseEndpoint, String egressEndpoint, @Nullable String checkpointEndpoint,
-        List<String> peers, @Nullable Path readinessFile, ReadBack readBack) {
+        List<String> peers, @Nullable Path readinessFile, ReadBack readBack,
+        OutputFollower.@Nullable Settings rfqOutput) {
 
     /// T-0543 (ADR 056, "Settings") — what a replica keeps for gateways, and where it answers them.
     /// The retention and the hold are part of a replica's state: every replica is given the same,
@@ -77,6 +80,32 @@ public record ReplicaSettings(Path directory, List<ShardSource> shards, Duration
         }
     }
 
+    /// Settings that read no RFQ.
+    ///
+    /// @param directoryArg the replica's directory
+    /// @param shardsArg the shards that it reads
+    /// @param checkpointIntervalArg how often a checkpoint is written
+    /// @param logReadIntervalArg the least time between two reads of a shard's log
+    /// @param checkpointHistoryArg how long one checkpoint an hour is kept
+    /// @param aeronDirectoryArg the replica's media driver
+    /// @param replayEndpointArg where the members' archives send replays
+    /// @param archiveResponseEndpointArg where the members' archives answer
+    /// @param egressEndpointArg where the shards' clusters answer
+    /// @param checkpointEndpointArg where this replica answers requests for its checkpoint, or `null`
+    /// @param peersArg the other replicas' checkpoint endpoints
+    /// @param readinessFileArg the file written while the replica is ready, or `null`
+    /// @param readBackArg what the replica keeps and answers for gateways
+    public ReplicaSettings(final Path directoryArg, final List<ShardSource> shardsArg,
+            final Duration checkpointIntervalArg, final Duration logReadIntervalArg,
+            final Duration checkpointHistoryArg, final String aeronDirectoryArg, final String replayEndpointArg,
+            final String archiveResponseEndpointArg, final String egressEndpointArg,
+            final @Nullable String checkpointEndpointArg, final List<String> peersArg,
+            final @Nullable Path readinessFileArg, final ReadBack readBackArg) {
+        this(directoryArg, shardsArg, checkpointIntervalArg, logReadIntervalArg, checkpointHistoryArg,
+                aeronDirectoryArg, replayEndpointArg, archiveResponseEndpointArg, egressEndpointArg,
+                checkpointEndpointArg, peersArg, readinessFileArg, readBackArg, null);
+    }
+
     /// Settings with the defaults of what a replica keeps for gateways, and no gateway endpoint.
     ///
     /// @param directoryArg the replica's directory
@@ -107,6 +136,16 @@ public record ReplicaSettings(Path directory, List<ShardSource> shards, Duration
         shards = List.copyOf(shards);
         peers = List.copyOf(peers);
         hostOf(replayEndpoint);
+    }
+
+    /// T-0617: these settings, reading RFQ's output with the given reader's settings.
+    ///
+    /// @param rfqOutputArg RFQ's cluster and the reader's endpoints, or `null` to read no RFQ
+    /// @return the settings
+    public ReplicaSettings withRfqOutput(final OutputFollower.@Nullable Settings rfqOutputArg) {
+        return new ReplicaSettings(directory, shards, checkpointInterval, logReadInterval, checkpointHistory,
+                aeronDirectory, replayEndpoint, archiveResponseEndpoint, egressEndpoint, checkpointEndpoint, peers,
+                readinessFile, readBack, rfqOutputArg);
     }
 
     /// The host of an endpoint.

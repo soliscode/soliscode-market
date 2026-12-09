@@ -8,6 +8,8 @@ T-0611 (section 4); the output carries what a report needs, in the narrower vers
 role with RFQ on a matching cluster is refused until T-0310 (section 6). Everything else was decided without asking
 (the user's rule: take the safest option and report it) and is listed under "The choices".
 
+> **Changed by [ADR 067](067-rfq-consumers-read-the-output.md)** (T-0617, ADR 054 step 7b-2; built 2026-12-09): the refusal of the `drop-copy` role beside `rfq-member` (section 6) is lifted: the role reads RFQ's trades from RFQ's recorded output with a reader of its own (one pass from the first record, no place kept), and accepts Logons once both readers have caught up. Each side's firm comes from its CompID.
+
 ## Context
 
 - **Drop copy today** (Feature 017; read on 2026-12-07). In each gateway, `TradePairingCoordinator` pairs a trade's

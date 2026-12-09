@@ -2082,11 +2082,23 @@ persistence, and orchestrated deployments); Topology A is as 10.10 says.
 | `RfqTimers` | What the engine arms (window, quote expiry by dealer, selection, negotiation, risk) and `rfqEnded`. `RfqTimerCommandPublisher` (Topology A) and `KeyedRfqTimers` (a cluster) implement it |
 | `KeyedRfqTimers` | Timers keyed by `(RFQ, kind)` and `(RFQ, dealer)`, a fresh correlation id per arming (the previous cancelled), an RFQ's keys cancelled at its end; `timerFired(id)` gives the `TIMER_EXPIRY` of a key's current id, else `null`. Its counter and keys are engine state. A `TimerPort` schedules and cancels the cluster's timers, and is not called while a snapshot is restored |
 | `SessionsCleared`, `RfqSessionsClearing` | `SESSIONS_CLEARED` (type 15, made by the service at a producer's new epoch): `REBUILD` clears that producer's sessions; `END` ends its requesters' RFQs (DC-1, every invited dealer told), withdraws its dealers' quotes (DC-2), refuses a pending check holding such a quote as the dealer's (`DEALER_BLOCKED`, scope the participant), then clears. A session with no producer bits (off a matching cluster) is producer 1's (`RfqParticipants.producerOf`) |
-| `RfqSnapshots`, `SnapshotOut`, `SnapshotIn` | The engine's state, every collection in id order: counters, run settings, participants, sessions and dealers, closed instruments, client ids, remembered RFQs, every open processor (quotes, deadlines, selection, pending check and waiting effects, best-execution log), held cuts, deferred withdrawals, `KeyedRfqTimers`. `RFQ_SNAPSHOT_VERSION` 1 with the RFQ schema version (20); another refuses the restore |
+| `RfqSnapshots`, `SnapshotOut`, `SnapshotIn` | The engine's state, every collection in id order: counters, run settings, participants, sessions and dealers, closed instruments, client ids, remembered RFQs, every open processor (quotes, deadlines, selection, pending check and waiting effects, best-execution log), held cuts, deferred withdrawals, `KeyedRfqTimers`. `RFQ_SNAPSHOT_VERSION` 1 with the RFQ schema version (20); another refuses the restore. T-0617: version 2, schema 21 (each held cut's venue command id, each RFQ's notional basis) |
 
 **Risk per leg.** `RISK_ANSWER` names the legs it answers (`riskLegs`); the engine holds the trade until every leg is answered, the requester's leg deciding first (a dealer's refusal is acted on only once the requester's has passed).
 
 **Tests.** `RfqReplayCheck` runs `RfqSnapshotCheck` after every engine test: snapshot, restore into a twin, compare bytes, digest and canonical state, then the same next commands to both, events compared byte for byte. `KeyedRfqTimersTest`, `RfqEngineClusterTest`, `RfqEngineSnapshotTest`.
+
+### 10.12 Its Consumers on Its Output (T-0617)
+
+ADR 067. Outside Topology A the engine writes no Chronicle log: `ChronicleRfqCommandLog`, `RfqCommandLog`, `ChronicleRfqEventJournal` and the engine start's replay from a command log on disk are gone (the replay machinery stays, run by the tests, which record commands with `RfqCommandRecorder`, test code). The engine's changes:
+
+| Class | Change |
+|---|---|
+| `RfqInstrumentTerms` (market-api) | Carries the instrument's notional basis (price basis and multiplier), set by the gateway that sends the request (`RfqGatewayTerms`); a list's lines carry their own |
+| `RfqEngine`, `RfqProcessor` | Keep each RFQ's basis (in the snapshot) and write it into both `TRADE_EXECUTED` legs; an `EOD_CUT`'s venue command id (in `rfqId`) goes into its marker's `tradeId` |
+| `RfqDayCut` | Keeps each held cut's id with its date (snapshot version 2) |
+
+A repeated cut is passed over by RFQ's cluster service, which never hands it to the engine (market-cluster). **Tests.** `RfqEngineSnapshotTest.theHeldCutsIdsAndTheNotionalBasisRoundTrip`, `.theNotionalBasisIsInTheStatesDigest`; the replay tests' golden data recorded again with a `PERCENT_OF_PAR` RFQ of multiplier 25 and a held cut with an id.
 
 ## Change Log
 

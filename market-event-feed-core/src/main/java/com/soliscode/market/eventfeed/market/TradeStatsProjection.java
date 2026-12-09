@@ -67,10 +67,10 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 /// after its order has left the join (filled), so its instrument and side come from the fill
 /// history; one of a fill older than the history is still recorded, with instrument and side 0.
 ///
-/// **RFQ trades (T-0307, ADR 049 §7).** [#rfqEvents] reads the RFQ event journal: each
-/// `TRADE_EXECUTED` leg is a `trades` record (`mechanism` `RFQ`, keyed by instrumentId, deduplicated
-/// on `rfqEventSeqNo`, its RFQ journal index, which is also its `srcSeq`), and each RFQ trade counts
-/// once in the statistics: its first leg read (the requester's; the two legs are journaled one after
+/// **RFQ trades (T-0307, ADR 049 §7).** [#rfqEvents] reads RFQ's events (T-0617, ADR 067 section 8: RFQ's
+/// recorded output): each `TRADE_EXECUTED` leg is a `trades` record (`mechanism` `RFQ`, keyed by instrumentId,
+/// its `eventId` the output record's identity, from [#rfqEventIds]; `srcSeq` its record number), and each RFQ
+/// trade counts once in the statistics: its first leg read (the requester's; the two legs are journaled one after
 /// the other with the same trade id). The last trade counted is kept with the checkpointed state, so
 /// a feed resumed between the two legs does not count the second as a new trade. Order-book records
 /// carry `mechanism` `ORDER_BOOK`; every record is version 3. `srcSeq` is per source (ADR 037
@@ -78,8 +78,8 @@ import com.soliscode.market.eventfeed.source.OpenResult;
 ///
 /// **Per mechanism.** The feed resets and replays one source at a time, so each instrument's figures
 /// are kept per mechanism (count, volume, notional, last price and quantity with the trade's time)
-/// and checkpointed apart: a reset of the event log clears only the order-book part, one of the RFQ
-/// journal only the RFQ part. The row combines them: counts, volumes and notionals summed (VWAP from
+/// and checkpointed apart: a reset of the event log clears only the order-book part, one of RFQ's
+/// source only the RFQ part. The row combines them: counts, volumes and notionals summed (VWAP from
 /// the sums), "last" the later of the two by trade time — an order-book fill's execution time
 /// (`executionTimestampNs`; when the event carries none, the feed clock when the fill was read), an
 /// RFQ trade's `transactTimeMs` (likewise the feed clock for an entry without one); on a tie the
@@ -149,6 +149,7 @@ public final class TradeStatsProjection implements StatefulProjection {
     private long lastRfqQuoteId = MISSING;
     /// T-0524: the identity of the record being projected, from its source.
     private EventId.Current eventIds = EventId.Current.QUEUE;
+    private EventId.Current rfqEventIds = EventId.Current.NONE;
 
     /// Creates the projection.
     ///
@@ -181,6 +182,16 @@ public final class TradeStatsProjection implements StatefulProjection {
     /// @return this projection
     public TradeStatsProjection eventIds(final EventId.Current ids) {
         this.eventIds = ids;
+        return this;
+    }
+
+    /// T-0617 (ADR 067, section 8): where the identity of each RFQ record comes from: RFQ's output source says
+    /// which record it is delivering.
+    ///
+    /// @param ids the RFQ source's identities
+    /// @return this projection
+    public TradeStatsProjection rfqEventIds(final EventId.Current ids) {
+        this.rfqEventIds = ids;
         return this;
     }
 
@@ -263,7 +274,7 @@ public final class TradeStatsProjection implements StatefulProjection {
         };
     }
 
-    /// T-0307: returns the RFQ half: each `TRADE_EXECUTED` leg of the RFQ event journal.
+    /// T-0307: returns the RFQ half: each `TRADE_EXECUTED` leg of RFQ's output (T-0617).
     ///
     /// @return a projection over RFQ events
     public Projection<RfqEvent> rfqEvents() {
@@ -525,14 +536,15 @@ public final class TradeStatsProjection implements StatefulProjection {
     /// One leg of an RFQ trade: a `trades` record, and the trade counted on its first leg read.
     private void onRfqLeg(final RfqEvent event, final long srcSeq, final FeedSink sink) {
         int instrumentId = event.instrumentId();
+        EventId id = rfqEventIds.of(srcSeq);
         sink.append(TRADES, Integer.toString(instrumentId),
                 FeedRow.builder(TRADE_VERSION, srcSeq, clock.getAsLong())
                         .string("mechanism", RFQ)
-                        .string("eventId", EventId.ofQueue(EventId.QUEUE_RFQ, srcSeq).text())
-                        .string("incarnation", "0")
-                        .int64("shard", EventId.QUEUE_RFQ)
-                        .int64("commandNo", srcSeq)
-                        .int64("n", 0)
+                        .string("eventId", id.text())
+                        .string("incarnation", Long.toHexString(id.incarnation()))
+                        .int64("shard", id.shard())
+                        .int64("commandNo", id.commandNumber())
+                        .int64("n", id.count())
                         .int64("instrumentId", instrumentId)
                         .string("side", event.side() == Side.SELL.wireValue() ? "SELL" : "BUY")
                         .string("execType", ExecType.FILL.name())

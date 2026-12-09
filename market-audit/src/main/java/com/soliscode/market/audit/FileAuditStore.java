@@ -36,6 +36,8 @@ import org.jspecify.annotations.Nullable;
 /// each line with its record's identity, and the places reached in each shard are kept in one state file
 /// ([OutputPlacesFile]) with the lengths of the files a batch appends to: a start or a retry cuts back what an
 /// unfinished batch appended, so a crash between the lines and the places loses none and writes none twice.
+/// T-0617 (ADR 067, section 4): RFQ's output's best-execution records go the same way to the daily best-execution
+/// files, each line with its record's identity.
 ///
 /// Thread safety: the recorder's thread only.
 public final class FileAuditStore implements AuditStore {
@@ -71,11 +73,14 @@ public final class FileAuditStore implements AuditStore {
     public void writeOutput(final List<? extends AuditRecord> records, final List<OutputPlace> places) {
         Map<String, StringBuilder> lines = new LinkedHashMap<>();
         for (final AuditRecord record : records) {
-            if (!(record instanceof TradeRecord trade)) {
-                throw new IllegalArgumentException("a matching cluster's output gives trade records only: " + record);
+            // T-0617 (ADR 067, section 4): RFQ's output gives best-execution records too, each line with its identity.
+            switch (record) {
+                case TradeRecord trade -> lines.computeIfAbsent(tradeFileName(trade.tradeDate()),
+                        name -> new StringBuilder()).append(formatter.format(trade)).append(System.lineSeparator());
+                case BestExecutionRecord bestExecution -> lines.computeIfAbsent(
+                        bestExecutionFileName(bestExecution.tradeDate()), name -> new StringBuilder())
+                        .append(BestExecutionJson.format(bestExecution)).append(System.lineSeparator());
             }
-            lines.computeIfAbsent(tradeFileName(trade.tradeDate()), name -> new StringBuilder())
-                    .append(formatter.format(trade)).append(System.lineSeparator());
         }
         try {
             Files.createDirectories(dir);

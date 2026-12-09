@@ -154,7 +154,7 @@ class TestRfqEngine extends RfqEngine {
     // --- ADR 065 (box 1): what the replay check must know ---------------------------------------------------
 
     @Override
-    public void setCommandLog(final com.soliscode.market.api.RfqCommandLog logArg) {
+    void setCommandLog(final RfqCommandRecorder logArg) {
         super.setCommandLog(logArg);
         RfqReplayCheck.Run run = replayRun;
         if (run != null) {

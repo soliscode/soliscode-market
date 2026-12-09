@@ -38,6 +38,12 @@ import io.aeron.Aeron;
 /// kept. With none anywhere, the recordings' first records, and the replica is then marked
 /// incomplete from a shard whose recording does not start at the log's first record.
 ///
+/// **RFQ** (T-0617, ADR 067 section 10): given RFQ's output ([ReplicaSettings#rfqOutput]), the replica reads it
+/// beside the shards, on the same thread, from its place in the checkpoint (from the first record with none for
+/// RFQ's log), and counts each trade leg into the totals under RFQ's producer slot ([OrderRecords#rfqApplied]). RFQ
+/// is not part of the readiness, and its reader's error stops that reader only ([#rfqFailure]): the gateways'
+/// totals and read-backs do not carry RFQ's rows.
+///
 /// **Stop:** a reader's error stops the reading of every shard and the checkpoints; the process
 /// stays up with the reason ([#stoppedBecause]). A replica that went on with one shard missing
 /// would hold records that no set of positions describes.
@@ -52,6 +58,8 @@ public final class Replica implements AutoCloseable {
     private final ReplicaSettings settings;
     private final CheckpointStore store;
     private final List<ShardReader> readers = new ArrayList<>();
+    /// T-0617: the reader of RFQ's output, or `null` while there is none.
+    private volatile @Nullable RfqOutput rfq;
     private final Thread thread;
     private volatile @Nullable OrderRecords records;
     private volatile @Nullable Aeron aeron;
@@ -169,6 +177,7 @@ public final class Replica implements AutoCloseable {
             ready = false;
             removeReadiness();
             readers.forEach(CloseHelper::quietClose);
+            CloseHelper.quietClose(rfq);
         }
     }
 
@@ -222,6 +231,7 @@ public final class Replica implements AutoCloseable {
                     }
                 }));
         }
+        rfq = rfqReader(state);
         long checkpointInterval = settings.checkpointInterval().toNanos();
         long nextCheckpoint = System.nanoTime() + checkpointInterval;
         while (!stopping) {
@@ -239,6 +249,35 @@ public final class Replica implements AutoCloseable {
         checkpoint(state, false); // a clean stop
     }
 
+    /// T-0617 (ADR 067, section 10): the reader of RFQ's output, polled by the applying thread; `null` when the
+    /// replica reads no RFQ. It starts after RFQ's place in the state when that place is of the log it finds, and
+    /// at the log's first record otherwise; it waits when behind, and takes up at no fork (the replica's rules).
+    private @Nullable RfqOutput rfqReader(final OrderRecords state) {
+        OutputFollower.Settings output = settings.rfqOutput();
+        if (output == null) {
+            return null;
+        }
+        RfqOutput reader = new RfqOutput(output, new OutputFollower.Rules(
+                (shard, firstIncarnation) -> ofLog(state.rfqPlace(), firstIncarnation), false,
+                (shard, incarnation) -> false), (place, event) -> {
+                    state.rfqApplied(place, event);
+                    dirty = true;
+                }, "aggregation-rfq");
+        reader.startPolled();
+        LOG.info("The replica reads RFQ's output after {}", state.rfqPlace() == null ? "nothing (its first record)"
+                : "record " + state.rfqPlace().recordNumber() + ", if that is of RFQ's log");
+        return reader;
+    }
+
+    /// T-0617: a saved place, if it is of the log with the given first incarnation.
+    ///
+    /// @param place the saved place, or `null`
+    /// @param firstIncarnation the log's first incarnation
+    /// @return the place, or `null` to start at the log's first record
+    static @Nullable Place ofLog(final @Nullable Place place, final long firstIncarnation) {
+        return place != null && place.firstIncarnation() == firstIncarnation ? place : null;
+    }
+
     /// One turn of the applying thread: every shard's reader, the readiness, the figures for the
     /// gauges, and a reader of the records that was asked for.
     private int turn(final OrderRecords state, final long now) {
@@ -249,6 +288,10 @@ public final class Replica implements AutoCloseable {
             members.lazySet(shard, reader.member());
             moves.lazySet(shard, reader.moves());
             held.lazySet(shard, reader.held());
+        }
+        RfqOutput reading = rfq;
+        if (reading != null) {
+            work += reading.poll(); // T-0617: an error stops this reader alone, and says so in its failure
         }
         readiness();
         // Every turn: a record that waited for its entry is applied on a poll that reads nothing new.
@@ -567,6 +610,22 @@ public final class Replica implements AutoCloseable {
     /// @return the entry's timestamp as the matching service saw it, 0 before any
     public long lastEntryTime(final int shard) {
         return entryTimes.get(shard);
+    }
+
+    /// T-0617 (ADR 067, section 10): the place of the last record of RFQ's output applied: for gauges.
+    ///
+    /// @return the place, or `null` before any (or when the replica reads no RFQ)
+    public @Nullable Place rfqPlace() {
+        OrderRecords state = records;
+        return state == null ? null : state.rfqPlace();
+    }
+
+    /// T-0617: why the reader of RFQ's output stopped.
+    ///
+    /// @return the reason, or `null` while it reads (or the replica reads no RFQ)
+    public @Nullable String rfqFailure() {
+        RfqOutput reading = rfq;
+        return reading == null ? null : reading.failure();
     }
 
     /// The replica's checkpoints.

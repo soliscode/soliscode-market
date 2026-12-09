@@ -54,7 +54,8 @@ import com.soliscode.market.cluster.OutputRecordingScan.Place;
 /// number, longs; 0 and 0 for none); then the firms' rows (a count, then firm, producer, exposure,
 /// resting), the positions' (account, instrument, producer, bought, sold) and the daily volumes'
 /// (account, instrument, producer, shard, quantity, notional), each in key order. Rows of the
-/// subscriber's own producer are left out. A changes publication holds the rows changed since the
+/// subscriber's own producer are left out, and so are RFQ's ([Totals#RFQ_PRODUCER], T-0617, ADR 067 section 10):
+/// every gateway counts RFQ's legs itself. A changes publication holds the rows changed since the
 /// one before, a row that left its table with values at 0.
 ///
 /// Thread safety: static methods and immutable values.
@@ -138,7 +139,7 @@ public final class TotalsProtocol {
             volumes = List.copyOf(volumes);
         }
 
-        /// The body for a subscriber: without its own producer's rows.
+        /// The body for a subscriber: without its own producer's rows, and without RFQ's (T-0617).
         ///
         /// @param producerId the subscriber's producer id
         /// @return the body
@@ -151,14 +152,16 @@ public final class TotalsProtocol {
                     out.writeLong(incarnations[shard]);
                     out.writeLong(records[shard]);
                 }
-                List<FirmRow> f = firms.stream().filter(row -> row.key().producer() != producerId).toList();
+                List<FirmRow> f = firms.stream().filter(row -> published(row.key().producer(), producerId))
+                        .toList();
                 out.writeInt(f.size());
                 for (final FirmRow row : f) {
                     out.writeInt(row.key().firm());
                     out.writeInt(row.key().producer());
                     writeValues(out, row.values());
                 }
-                List<PositionRow> p = positions.stream().filter(row -> row.key().producer() != producerId).toList();
+                List<PositionRow> p = positions.stream().filter(row -> published(row.key().producer(), producerId))
+                        .toList();
                 out.writeInt(p.size());
                 for (final PositionRow row : p) {
                     out.writeInt(row.key().account());
@@ -166,7 +169,8 @@ public final class TotalsProtocol {
                     out.writeInt(row.key().producer());
                     writeValues(out, row.values());
                 }
-                List<VolumeRow> v = volumes.stream().filter(row -> row.key().producer() != producerId).toList();
+                List<VolumeRow> v = volumes.stream().filter(row -> published(row.key().producer(), producerId))
+                        .toList();
                 out.writeInt(v.size());
                 for (final VolumeRow row : v) {
                     out.writeInt(row.key().account());
@@ -180,6 +184,15 @@ public final class TotalsProtocol {
             }
             return bytes.toByteArray();
         }
+    }
+
+    /// Whether a producer's rows go to a subscriber: not its own, and not RFQ's.
+    ///
+    /// @param producer the rows' producer
+    /// @param subscriber the subscriber's producer id
+    /// @return whether they go
+    static boolean published(final int producer, final int subscriber) {
+        return producer != subscriber && producer != Totals.RFQ_PRODUCER;
     }
 
     /// A publication's body, read.

@@ -20,6 +20,7 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 
 import com.soliscode.market.api.DayClose;
 import com.soliscode.market.api.MatchingCommand;
@@ -57,11 +58,24 @@ public class EndOfDayConfiguration {
     /// @param matchingTransport the session-side matching transport
     /// @param matchingCluster the matching cluster's channel, where the matching channel is one
     /// @param venueClock the venue clock
+    /// @param environment the settings: T-0617, whether RFQ runs on a cluster, whose take-up RFQ's cuts wait for
     /// @return the sender
     @Bean(destroyMethod = "stop")
     public VenueCommandSender venueCommandSender(final Transport<MatchingCommand, MatchingEvent> matchingTransport,
-            final ObjectProvider<MatchingChannelCluster> matchingCluster, final VenueClock venueClock) {
-        MatchingChannelCluster cluster = matchingCluster.getIfAvailable();
+            final ObjectProvider<MatchingChannelCluster> matchingCluster, final VenueClock venueClock,
+            final Environment environment) {
+        VenueCommandSender sender = sender(matchingTransport, matchingCluster.getIfAvailable(), venueClock);
+        // T-0617 (ADR 067, section 6): a gateway of RFQ's cluster sends no RFQ cut before RFQ's output is taken up
+        RfqClusterSettings.Mode mode = RfqClusterSettings.modeOf(environment);
+        if (environment.getProperty("market.rfq.enabled", Boolean.class, Boolean.FALSE)
+                && (mode == RfqClusterSettings.Mode.LOCAL || mode == RfqClusterSettings.Mode.REMOTE)) {
+            sender.expectRfqTakeUp();
+        }
+        return sender;
+    }
+
+    private static VenueCommandSender sender(final Transport<MatchingCommand, MatchingEvent> matchingTransport,
+            final @Nullable MatchingChannelCluster cluster, final VenueClock venueClock) {
         if (cluster == null) {
             return VenueCommandSender.direct(matchingTransport, venueClock.instant().toEpochMilli());
         }
@@ -128,7 +142,8 @@ public class EndOfDayConfiguration {
             final ObjectProvider<EodConfiguration.MatchingSources> matchingSources) {
         List<Integer> instrumentIds = instrumentIds(instrumentsProps);
         EodController controller = eodController.getIfAvailable();
-        EndOfDayRun.Settlement settlement = controller == null ? null : settlement(controller, matchingSources);
+        EndOfDayRun.Settlement settlement = controller == null ? null
+                : settlement(controller, matchingSources, rfqLatest);
         EodProperties properties = eod.getIfAvailable();
         EndOfDayRun.Trigger trigger = trigger(properties);
         EndOfDayRun run = new EndOfDayRun(matchingTransport, venueCommandSender, shardDays, instrumentIds,
@@ -160,7 +175,9 @@ public class EndOfDayConfiguration {
         // (creating them now would bring their beans forward, before the configuration database is migrated); its
         // transport when the cut is sent.
         if (beans.getBeanNamesForType(RfqCommandOutbox.class, false, false).length > 0) {
-            run.setRfqCut(date -> sendRfqCut(rfqVenueCommands.getIfAvailable(), date));
+            // T-0617 (ADR 067, section 6): each cut with a new venue command id, held until the take-ups have run
+            run.setRfqCut(date -> venueCommandSender.sendRfq(id -> sendRfqCut(rfqVenueCommands.getIfAvailable(), date,
+                    id)));
             run.setRfqLatestMarker(() -> {
                 EodConfiguration.RfqSettlementSource latest = rfqLatest.getIfAvailable();
                 return latest == null ? 0L : latest.latestMarkerDate();
@@ -173,9 +190,10 @@ public class EndOfDayConfiguration {
     }
 
     /// Settlement as the run uses it (T-0599: with the first settled date, and on a matching cluster the shards'
-    /// recordings started at the run's start-up).
+    /// recordings started at the run's start-up; T-0617: and RFQ's output on RFQ's cluster).
     private static EndOfDayRun.Settlement settlement(final EodController controller,
-            final ObjectProvider<EodConfiguration.MatchingSources> matchingSources) {
+            final ObjectProvider<EodConfiguration.MatchingSources> matchingSources,
+            final ObjectProvider<EodConfiguration.RfqSettlementSource> rfqSource) {
         return new EndOfDayRun.Settlement() {
             @Override
             public void settle(final LocalDate businessDate, final LocalDate firstSettled) {
@@ -189,14 +207,45 @@ public class EndOfDayConfiguration {
 
             @Override
             public void start(final Runnable caughtUp) {
-                // T-0599 (ADR 062, section 2): on a matching cluster, settlement reads every shard's recording
-                EodConfiguration.MatchingSources sources = matchingSources.getIfAvailable();
-                ClusterSettlementSources cluster = sources == null ? null : sources.cluster();
-                if (cluster != null) {
-                    cluster.start(caughtUp);
-                }
+                startSources(matchingSources.getIfAvailable(), rfqSource.getIfAvailable(), caughtUp);
             }
         };
+    }
+
+    /// T-0599 (ADR 062, section 2): on a matching cluster, settlement reads every shard's recording; T-0617 (ADR 067,
+    /// section 5): on RFQ's cluster, RFQ's output, started with them.
+    ///
+    /// @param sources matching's sources, where settlement is configured
+    /// @param rfq RFQ's source
+    /// @param caughtUp called once every source started has caught up
+    static void startSources(final EodConfiguration.@Nullable MatchingSources sources,
+            final EodConfiguration.@Nullable RfqSettlementSource rfq, final Runnable caughtUp) {
+        ClusterSettlementSources cluster = sources == null ? null : sources.cluster();
+        RfqSettlementRecords output = rfq == null ? null : rfq.output();
+        startEach(cluster == null ? null : cluster::start, output == null ? null : output::start, caughtUp);
+    }
+
+    /// T-0617: starts the matching shards' sources and RFQ's, either absent; `caughtUp` once every one started has
+    /// caught up.
+    ///
+    /// @param shards starts the shards' sources, or `null`
+    /// @param rfq starts RFQ's, or `null`
+    /// @param caughtUp called once
+    static void startEach(final java.util.function.@Nullable Consumer<Runnable> shards,
+            final java.util.function.@Nullable Consumer<Runnable> rfq, final Runnable caughtUp) {
+        java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(
+                (shards == null ? 0 : 1) + (rfq == null ? 0 : 1));
+        Runnable each = () -> {
+            if (left.decrementAndGet() == 0) {
+                caughtUp.run();
+            }
+        };
+        if (shards != null) {
+            shards.accept(each);
+        }
+        if (rfq != null) {
+            rfq.accept(each);
+        }
     }
 
     /// The venue's instrument ids.
@@ -209,14 +258,16 @@ public class EndOfDayConfiguration {
     }
 
     /// T-0307 (ADR 049): sends the RFQ engine the end of a business date. ADR 065 (section 2): a full queue
-    /// keeps it, to be offered again, so it is taken.
+    /// keeps it, to be offered again, so it is taken. T-0617 (ADR 067, section 6): with its venue command id, in
+    /// `rfqId`, which RFQ's cluster admits once.
     ///
     /// @param rfq the venue's outbox to the RFQ engine, or `null` where it is not made
     /// @param date the business date, as the cut's quantity
+    /// @param id the cut's venue command id
     /// @return whether it was sent (or kept)
-    static boolean sendRfqCut(final @Nullable RfqCommandOutbox rfq, final long date) {
+    static boolean sendRfqCut(final @Nullable RfqCommandOutbox rfq, final long date, final long id) {
         return rfq != null && rfq.send(new MutableRfqCommand()
-                .commandType(RfqCommandType.EOD_CUT.wireValue()).quantity(date));
+                .commandType(RfqCommandType.EOD_CUT.wireValue()).quantity(date).rfqId(id));
     }
 
     /// The administrative cut's time, as the start-up line names it: empty with another trigger.

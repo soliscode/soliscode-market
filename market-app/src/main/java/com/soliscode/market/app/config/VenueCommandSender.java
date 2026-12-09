@@ -11,6 +11,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongConsumer;
+import java.util.function.LongPredicate;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -40,7 +41,13 @@ import com.soliscode.market.transport.inprocess.MutableMatchingCommand;
 /// with an id from a count that starts at the venue clock's milliseconds (so that a record can be matched
 /// to its command, and a restarted process does not take an old record for its own); no shard checks it.
 ///
-/// Thread safety: [#send] and [#takeUp] may be called from any thread.
+/// **RFQ's cuts** (T-0617, ADR 067 section 6): each `EOD_CUT` takes a new id from the same count ([#sendRfq]),
+/// sent to RFQ's engine, not to the shards. On RFQ's cluster ([#expectRfqTakeUp]) the count is also continued above
+/// the highest id of the producer that RFQ's output reports ([#takeUpRfq], at the RFQ poller's start), and no RFQ cut
+/// is sent until both take-ups have run (the read-back's on a matching cluster, and RFQ's): a cut asked for before
+/// is held, and sent once they have, in order.
+///
+/// Thread safety: [#send], [#sendRfq], [#takeUp] and [#takeUpRfq] may be called from any thread.
 public final class VenueCommandSender {
 
     private static final Logger LOG = LoggerFactory.getLogger(VenueCommandSender.class);
@@ -75,6 +82,11 @@ public final class VenueCommandSender {
     /// On a cluster, whether the take-up has run: the gateway has read its state back and holds its epochs
     /// (a spare that waits for the binding sends nothing, and opens no epoch that would fence the gateway).
     private volatile boolean ready;
+    /// T-0617: whether RFQ's take-up is awaited before an RFQ cut is sent (RFQ on a cluster), and whether it ran.
+    private boolean rfqTakeUpExpected;
+    private boolean rfqTakenUp;
+    /// T-0617: RFQ cuts asked for before both take-ups, in order; each sends its cut with the id it is given.
+    private final ArrayDeque<LongPredicate> heldRfqCuts = new ArrayDeque<>();
     private @Nullable ScheduledExecutorService drainer;
     /// The next try, cancelled at [#stop].
     private @Nullable ScheduledFuture<?> pending;
@@ -197,8 +209,66 @@ public final class VenueCommandSender {
                 }
                 LOG.info("Venue command {} taken up for shards {}", each.command().orderId(), each.missingShards());
             }
+            sendHeldRfqCuts(); // T-0617: their ids above the read-back's
         }
         drain();
+    }
+
+    /// T-0617 (ADR 067, section 6): RFQ runs on a cluster: an RFQ cut waits for RFQ's take-up ([#takeUpRfq]). Set
+    /// before the first cut.
+    public void expectRfqTakeUp() {
+        synchronized (lock) {
+            rfqTakeUpExpected = true;
+        }
+    }
+
+    /// T-0617 (ADR 067, section 6): at the RFQ poller's start, continues the count above the highest count of the
+    /// producer that RFQ's output reports, then sends the RFQ cuts held until now, in order, if the read-back's
+    /// take-up has run too.
+    ///
+    /// @param highestCount the highest count of this producer's ids in RFQ's output, 0 if none
+    public void takeUpRfq(final long highestCount) {
+        synchronized (lock) {
+            count = Math.max(count, highestCount);
+            rfqTakenUp = true;
+            LOG.info("Venue commands: RFQ's output taken up (producer {}'s highest count there {})", producer,
+                    highestCount);
+            sendHeldRfqCuts();
+        }
+    }
+
+    /// T-0617 (ADR 067, section 6): an RFQ cut with the next id, which it carries to RFQ's engine; held until both
+    /// take-ups have run.
+    ///
+    /// @param cut sends the cut with the id given; `false` if it was not taken
+    /// @return whether it was sent or held; `false` if it was not taken
+    public boolean sendRfq(final LongPredicate cut) {
+        synchronized (lock) {
+            if (!rfqReady()) {
+                heldRfqCuts.add(cut);
+                LOG.info("Venue commands: an RFQ cut is held until the gateway's take-ups have run");
+                return true;
+            }
+            return cut.test(VenueCommandIds.of(producer, ++count));
+        }
+    }
+
+    /// Whether an RFQ cut may be sent now. Under the lock.
+    private boolean rfqReady() {
+        return ready && (!rfqTakeUpExpected || rfqTakenUp);
+    }
+
+    /// The RFQ cuts held, sent in order once both take-ups have run. Under the lock.
+    private void sendHeldRfqCuts() {
+        if (!rfqReady()) {
+            return;
+        }
+        LongPredicate held;
+        while ((held = heldRfqCuts.poll()) != null) {
+            if (!held.test(VenueCommandIds.of(producer, ++count))) {
+                LOG.error("Venue commands: a held RFQ cut was not taken; the end of day's next run sends it");
+            }
+        }
     }
 
     /// The commands still waiting to be offered to each shard.

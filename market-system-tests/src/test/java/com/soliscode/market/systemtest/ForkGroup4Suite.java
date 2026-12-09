@@ -51,6 +51,7 @@ import org.junit.platform.suite.api.Suite;
         GatewayReadBackSystemTest.class,
         SeveralGatewaysSystemTest.class,
         DropCopyRoleSystemTest.class,
+        RfqOutputConsumersSystemTest.class,
         FailoverRtoSystemTest.class,
         RfqClusterSystemTest.class,
         AggregationReplicaSystemTest.class,

@@ -86,7 +86,9 @@ public final class RfqSettingsValidator {
             Map.entry("market.rfq.lease.etcd.lease-key", "is not built: the RFQ engine holds no etcd lease "
                     + "until RQ-10 (T-0310); remove it"),
             Map.entry("market.rfq.window-timeout-max-seconds", "is not a setting: the cap on an RFQ's window "
-                    + "is market.rfq.quote-window.max-timer-seconds"));
+                    + "is market.rfq.quote-window.max-timer-seconds"),
+            Map.entry("market.rfq.cluster.journal-path", "was replaced by market.rfq.cluster.gateway-dir (T-0617, ADR "
+                    + "067): a gateway keeps no copy of RFQ's output; set market.rfq.cluster.gateway-dir instead"));
 
     private final RfqProperties rfq;
     private final InstrumentsProperties instruments;
@@ -553,8 +555,8 @@ public final class RfqSettingsValidator {
     }
 
     /// ADR 048 (T-0306), ADR 065 (T-0310): what a restart does with an open RFQ. `END` and `REBUILD` are
-    /// built; `REBUILD` needs the RFQ command log, so it is refused without persistence (Topology A, where
-    /// nothing of RFQ survives a restart).
+    /// built; `REBUILD` needs what RFQ's cluster keeps across a restart, so it is refused without persistence
+    /// (Topology A, where nothing of RFQ survives a restart).
     private void checkRestartOpenRfqs(final List<String> errors) {
         String value = environment != null
                 ? environment.getProperty(RESTART_OPEN_RFQS, "END").trim() : "END";
@@ -562,8 +564,8 @@ public final class RfqSettingsValidator {
             boolean persistence = environment != null
                     && Boolean.parseBoolean(environment.getProperty("market.persistence.enabled", "false"));
             if (!persistence) {
-                errors.add(RESTART_OPEN_RFQS + "=REBUILD needs the RFQ command log: without persistence "
-                        + "(Topology A) nothing of RFQ survives a restart; use END");
+                errors.add(RESTART_OPEN_RFQS + "=REBUILD needs persistence: without it (Topology A) nothing of RFQ "
+                        + "survives a restart; use END");
             }
             int gateways = environment == null ? 1
                     : Integer.parseInt(environment.getProperty("market.session.gateways", "1").trim());

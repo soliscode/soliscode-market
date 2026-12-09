@@ -467,6 +467,18 @@ class DropCopyServiceTest {
     }
 
     @Test
+    @DisplayName("a reset also runs what was added to it (T-0617: the drop-copy role's RFQ pairing)")
+    void aResetAlsoRunsWhatWasAdded() {
+        java.util.concurrent.atomic.AtomicInteger resets = new java.util.concurrent.atomic.AtomicInteger();
+        service.alsoOnReset(resets::incrementAndGet);
+
+        service.reset();
+        service.reset();
+
+        assertThat(resets).hasValue(2);
+    }
+
+    @Test
     @DisplayName("a test venue's reset lets the reports go without logging a session out")
     void aResetKeepsTheSessions() {
         trade(5, 6, 1, now.get());

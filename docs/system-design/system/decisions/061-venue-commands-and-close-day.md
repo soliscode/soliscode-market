@@ -7,6 +7,8 @@ the removal of the settlement cuts and the lifting of ADR 057's refusal of settl
 gateways are T-0599. The user's decisions are marked *(user)*. Everything else was decided without
 asking (the user's rule: take the safest option and report it), and is listed under "The choices".
 
+> **Changed by [ADR 067](067-rfq-consumers-read-the-output.md)** (T-0617, ADR 054 step 7b-2; built 2026-12-09): RFQ's cut (`EOD_CUT`) carries a venue command id of the sending gateway, applied once by RFQ's service and reported by `VENUE_COMMAND_TAKEN`; a gateway's take-up also reads RFQ's output. The owed RFQ cuts of section 3 wait for RFQ's settlement source to read RFQ's output to its end (up to `market.eod.close-timeout`; past it the run is `FAILED`).
+
 ## Context
 
 - **ADR 054, decision 7 and the review's R1:** a command for several shards carries an id, and a repeat

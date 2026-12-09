@@ -668,9 +668,15 @@ public final class ReadBackProtocol {
         return breaches;
     }
 
-    /// T-0584: the producer's own rows of the positions and the daily volumes.
+    /// T-0584: the producer's own rows of the positions and the daily volumes. T-0617 (ADR 067, section 10):
+    /// never RFQ's ([Totals#RFQ_PRODUCER]), which no gateway has.
     private static void writeOwnTotals(final DataOutputStream out, final Totals totals, final int producerId)
             throws IOException {
+        if (producerId == Totals.RFQ_PRODUCER) {
+            out.writeInt(0);
+            out.writeInt(0);
+            return;
+        }
         List<Map.Entry<Totals.PositionKey, Totals.Values>> positions = new ArrayList<>();
         for (final Map.Entry<Totals.PositionKey, Totals.Values> row : totals.positions().entrySet()) {
             if (row.getKey().producer() == producerId) {

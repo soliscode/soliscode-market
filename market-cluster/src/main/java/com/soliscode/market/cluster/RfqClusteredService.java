@@ -140,8 +140,30 @@ public final class RfqClusteredService extends ShardService {
         if (command.commandType() == RfqCommandType.VENUE_RESTARTED.wireValue()) {
             return start(command);
         }
+        if (command.commandType() == RfqCommandType.EOD_CUT.wireValue() && !takeVenueCommand(command.rfqId())) {
+            return ClusterProtocol.APPLIED;
+        }
         engine().applyLogged(commandNumber(), venueMs(logTime()), command);
         return ClusterProtocol.APPLIED;
+    }
+
+    /// ADR 067 (T-0617, section 6): a day cut is a venue command with an id (its `rfqId`), admitted by its
+    /// producer's mark (ADR 061): a repeat, at or below the mark, is passed over and writes nothing; one admitted
+    /// is reported by a journal-only [RfqEvent#VENUE_COMMAND_TAKEN] record under the command's number, before the
+    /// engine applies it. Id 0 (none: Topology A, the admin process) is never passed over, and reports nothing.
+    ///
+    /// @param venueCommandId the command's venue id, 0 for none
+    /// @return `false` if the command is passed over
+    private boolean takeVenueCommand(final long venueCommandId) {
+        if (!admitVenueCommand(venueCommandId)) {
+            LOG.debug("RFQ venue command {} passed over at command {}: at or below its producer's mark",
+                    venueCommandId, commandNumber());
+            return false;
+        }
+        if (venueCommandId != 0L) {
+            output().send(new VenueCommandTaken(venueCommandId));
+        }
+        return true;
     }
 
     /// A gateway's start command (ADR 066, sections 1 and 5): it carries the venue clock's mapping (the venue time at
@@ -357,6 +379,22 @@ public final class RfqClusteredService extends ShardService {
             throw new IllegalStateException("The RFQ service has not started");
         }
         return built;
+    }
+
+    /// ADR 067 (T-0617, section 6): the journal-only record of a venue command admitted, its id in [#tradeId];
+    /// never sent to a client (target and participant 0).
+    ///
+    /// @param tradeId the venue command's id
+    record VenueCommandTaken(long tradeId) implements RfqEvent {
+        @Override public int eventType() { return RfqEvent.VENUE_COMMAND_TAKEN; }
+        @Override public int targetSessionId() { return 0; }
+        @Override public int status() { return 0; }
+        @Override public long rfqId() { return 0L; }
+        @Override public long quoteId() { return 0L; }
+        @Override public int instrumentId() { return 0; }
+        @Override public int side() { return 0; }
+        @Override public long price() { return 0L; }
+        @Override public long quantity() { return 0L; }
     }
 
     /// The engine's journal on a cluster: its events are the output's records. Nothing reads it back here:

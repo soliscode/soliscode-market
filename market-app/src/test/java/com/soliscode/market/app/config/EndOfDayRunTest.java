@@ -236,6 +236,28 @@ class EndOfDayRunTest {
         assertThat(settlement.settled).containsExactly(MONDAY);
     }
 
+    /// T-0617 (Codex's branch review, pass 2): a close completed by a late answer keeps its RFQ cut not sent: the
+    /// run fails, so that a trigger sends it.
+    @Test
+    @DisplayName("a late answer keeps an RFQ cut not sent: the run fails")
+    void aLateAnswerKeepsAnRfqCutNotSent() {
+        days = new ShardDays(2);
+        shards = new FakeShards(days);
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        run.setRfqCut(date -> rfqCuts.add(date));
+        run.setRfqLatestMarker(() -> RfqSettlementRecords.NOT_CAUGHT_UP);
+        shards.down(1);
+
+        Result result = run.run(MONDAY, "operator", "test");
+        assertThat(result.outcome()).isEqualTo(Outcome.WAITING);
+        assertThat(result.detail()).contains("has not read RFQ's output to its end");
+
+        shards.up(1);
+        awaitOutcome(run, Outcome.FAILED);
+        assertThat(rfqCuts).isEmpty();
+        assertThat(settlement.settled).as("the close itself completes").containsExactly(MONDAY);
+    }
+
     @Test
     @DisplayName("after a starting point the first close settles the trading days after it")
     void afterAStartingPointTheFirstCloseSettlesTheDaysAfterIt() {
@@ -434,6 +456,54 @@ class EndOfDayRunTest {
         assertThat(result.detail()).contains("the RFQ cut for 2026-01-05 was not taken");
     }
 
+    /// T-0617 (ADR 067, section 6): the RFQ cuts wait for RFQ's settlement source to read RFQ's output to its end;
+    /// once it has, the owed ones go, oldest first, and none of the dates it has a marker for.
+    @Test
+    @DisplayName("the RFQ cuts wait for RFQ's settlement source to catch up, then the owed ones go")
+    void theRfqCutsWaitForTheSourceToCatchUp() {
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        run.setRfqCut(date -> rfqCuts.add(date));
+        java.util.concurrent.atomic.AtomicLong latest = new java.util.concurrent.atomic.AtomicLong(
+                RfqSettlementRecords.NOT_CAUGHT_UP);
+        run.setRfqLatestMarker(latest::get);
+        now.set(instant(WEDNESDAY, 18, 0));
+        // The source reads on, and has read Monday's marker once it has caught up.
+        Thread caughtUp = new Thread(() -> {
+            LockSupport.parkNanos(50_000_000L);
+            latest.set(20260105L);
+        });
+        caughtUp.start();
+
+        Result result = run.run(WEDNESDAY, "operator", "test");
+
+        assertThat(rfqCuts).as("Monday's marker was read: Tuesday's and Wednesday's").containsExactly(20260106L,
+                20260107L);
+        assertThat(result.outcome()).isNotEqualTo(Outcome.FAILED);
+    }
+
+    /// T-0617 (ADR 067, section 6): past `market.eod.close-timeout` with the source behind, the run sends no RFQ cut
+    /// and fails; the next trigger sends them once the source has caught up.
+    @Test
+    @DisplayName("past the time-out with RFQ's source behind no RFQ cut goes and the run fails until the next")
+    void pastTheTimeoutNoRfqCutGoesAndTheRunFails() {
+        EndOfDayRun run = endOfDay(Trigger.ADMIN_CUT, LocalTime.of(17, 30));
+        run.setRfqCut(date -> rfqCuts.add(date));
+        java.util.concurrent.atomic.AtomicLong latest = new java.util.concurrent.atomic.AtomicLong(
+                RfqSettlementRecords.NOT_CAUGHT_UP);
+        run.setRfqLatestMarker(latest::get);
+
+        Result result = run.run(MONDAY, "operator", "monday");
+
+        assertThat(result.outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(result.detail()).contains("has not read RFQ's output to its end");
+        assertThat(rfqCuts).isEmpty();
+        assertThat(shards.closedDate(0)).as("the close itself stands").isEqualTo(20260105L);
+
+        latest.set(0L);
+        run.onAdminCutCheck();
+        assertThat(rfqCuts).as("the next trigger sends it").containsExactly(20260105L);
+    }
+
     // ---- the schedule's trigger ----
 
     @Test
@@ -560,6 +630,26 @@ class EndOfDayRunTest {
         assertThat(shards.ofType(CommandType.CLOSE_DAY)).singleElement()
                 .satisfies(c -> assertThat(c.quantity()).as("a start").isEqualTo(1L));
         assertThat(settlement.settled).as("a starting point settles nothing").isEmpty();
+    }
+
+    /// T-0617 (Codex's branch review): a start-up run whose RFQ cut is not sent (RFQ's settlement source behind past
+    /// the time-out) keeps the shards' starting point but fails, so that a trigger sends the cut.
+    @Test
+    @DisplayName("a starting point whose RFQ cut was not sent fails, and the start stands")
+    void aStartingPointWhoseRfqCutWasNotSentFails() {
+        now.set(instant(TUESDAY, 12, 0));
+        EndOfDayRun run = endOfDay(Trigger.SCHEDULE);
+        run.setRfqCut(date -> rfqCuts.add(date));
+        run.setRfqLatestMarker(() -> RfqSettlementRecords.NOT_CAUGHT_UP);
+
+        Result result = run.catchUp();
+
+        assertThat(result).isNotNull();
+        assertThat(result.outcome()).isEqualTo(Outcome.FAILED);
+        assertThat(result.detail()).startsWith("starting point").contains("has not read RFQ's output to its end");
+        assertThat(rfqCuts).isEmpty();
+        assertThat(shards.ofType(CommandType.CLOSE_DAY)).singleElement()
+                .satisfies(c -> assertThat(c.quantity()).as("the start stands").isEqualTo(1L));
     }
 
     @Test

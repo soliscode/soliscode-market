@@ -68,6 +68,8 @@ public final class EndOfDayRun {
     private static final int MAX_DAYS_TO_A_TRADING_DAY = 400;
     /// `quantity` of a `CANCEL_ALL_DAY` for one instrument (`MatchingInstruments.ONE_INSTRUMENT`).
     private static final long ONE_INSTRUMENT = 1L;
+    /// T-0617: how often a run looks whether RFQ's settlement source has caught up.
+    private static final long RFQ_SOURCE_POLL_NANOS = 20_000_000L;
 
     /// Settlement as the run uses it.
     public interface Settlement {
@@ -129,6 +131,10 @@ public final class EndOfDayRun {
     /// The closes a run waits on, by venue id: each one's date (review of T-0523: a later date's close does
     /// not replace an earlier one's, whose late answers then complete its own run).
     private final java.util.concurrent.ConcurrentHashMap<Long, LocalDate> waiting =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /// T-0617 (Codex's branch review): the RFQ note of each close waited on, so that a close completed by a late answer
+    /// keeps an RFQ cut not sent (the run then fails until a trigger sends it).
+    private final java.util.concurrent.ConcurrentHashMap<Long, String> waitingRfq =
             new java.util.concurrent.ConcurrentHashMap<>();
 
     /// Creates the end-of-day run.
@@ -226,6 +232,7 @@ public final class EndOfDayRun {
         String rfq = sendRfqCuts(businessDate);
         // What the run waits on is set before it waits: an answer that completes the close as the wait times
         // out finds it, and its completion task runs once this run has let go of the monitor.
+        waitingRfq.put(id, rfq);
         waiting.put(id, businessDate);
         int[] answers = days.await(id, closeTimeout);
         if (answers == null) {
@@ -235,6 +242,7 @@ public final class EndOfDayRun {
                     + " to report the close; the rest follows when they do" + rfq);
         }
         waiting.remove(id);
+        waitingRfq.remove(id);
         days.forget(id);
         return afterClose(businessDate, answers, startUp, rfq, now);
     }
@@ -248,8 +256,11 @@ public final class EndOfDayRun {
             started &= outcome == DayClose.STARTED || outcome == DayClose.ALREADY_AT_START;
         }
         if (started && !closed) {
-            LOG.info("END_OF_DAY: businessDate={}: a starting point; nothing to settle", businessDate);
-            return new Result(Outcome.STARTED, businessDate, "starting point " + businessDate + rfq);
+            // T-0617 (Codex's branch review): the starting point stands in the shards, but an RFQ cut not sent leaves
+            // the run failed until a trigger sends it.
+            Outcome atStart = rfq.isEmpty() ? Outcome.STARTED : Outcome.FAILED;
+            LOG.info("END_OF_DAY: businessDate={}: a starting point; nothing to settle ({})", businessDate, atStart);
+            return new Result(atStart, businessDate, "starting point " + businessDate + rfq);
         }
         int preOpened = closed || startUp ? preOpen(now) : 0;
         String settled = settleClosedDates();
@@ -270,12 +281,13 @@ public final class EndOfDayRun {
         submitTask(() -> {
             synchronized (this) {
                 LocalDate date = waiting.remove(id);
+                String rfq = waitingRfq.remove(id);
                 if (date == null) {
                     return;
                 }
                 int[] answers = days.forget(id);
                 if (answers != null) {
-                    Result result = afterClose(date, answers, false, "", venueClock.instant());
+                    Result result = afterClose(date, answers, false, rfq == null ? "" : rfq, venueClock.instant());
                     lastResult = result;
                     lastRunAt = venueClock.instant();
                 }
@@ -304,7 +316,15 @@ public final class EndOfDayRun {
         if (cut == null || rfqCutThrough >= wanted) {
             return ""; // taken in this process already: no scan of the RFQ source (the triggers poll)
         }
-        long latest = rfqLatestMarker.getAsLong();
+        long latest = awaitRfqLatestMarker();
+        if (latest < 0L) {
+            // T-0617 (ADR 067, section 6): RFQ's settlement source has not read RFQ's output to its end, so the cuts
+            // it has not read yet would be sent again: none is sent; the run fails until a later one sends them.
+            LOG.error("END_OF_DAY: RFQ's settlement source has not read RFQ's output to its end in {}: no RFQ cut is "
+                    + "sent for {}", closeTimeout, businessDate);
+            return "; RFQ's settlement source has not read RFQ's output to its end: the RFQ cut for " + businessDate
+                    + " was not sent (it is sent by the next run)";
+        }
         // With no marker yet, from the shards' first settled date, so a refused first cut is sent again before a
         // later date's (Codex's branch review).
         LocalDate firstOwed = firstSettled(businessDate);
@@ -321,6 +341,23 @@ public final class EndOfDayRun {
         }
         rfqCutThrough = wanted;
         return "";
+    }
+
+    /// T-0617 (ADR 067, section 6): the RFQ source's latest marker date, once it has read RFQ's output to its end,
+    /// waited for up to `market.eod.close-timeout`.
+    ///
+    /// @return the date (`yyyymmdd`, 0 if none), or a negative value if the source has not caught up in time
+    private long awaitRfqLatestMarker() {
+        long deadline = System.nanoTime() + closeTimeout.toNanos();
+        long latest = rfqLatestMarker.getAsLong();
+        while (latest < 0L && System.nanoTime() - deadline < 0) {
+            java.util.concurrent.locks.LockSupport.parkNanos(RFQ_SOURCE_POLL_NANOS);
+            if (Thread.currentThread().isInterrupted()) {
+                return latest;
+            }
+            latest = rfqLatestMarker.getAsLong();
+        }
+        return latest;
     }
 
     /// T-0523 (ADR 061, section 3): settles every trading date with no settlement file from the shards'
@@ -687,6 +724,7 @@ public final class EndOfDayRun {
         days.reset();
         waiting.keySet().forEach(days::forget);
         waiting.clear();
+        waitingRfq.clear();
         rfqCutThrough = 0L;
         lastResult = null;
         lastRunAt = null;

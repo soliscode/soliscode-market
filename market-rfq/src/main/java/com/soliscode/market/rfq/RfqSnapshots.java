@@ -15,6 +15,8 @@ import java.util.TreeSet;
 
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.NotionalBasis;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
@@ -31,7 +33,8 @@ import com.soliscode.market.rfq.strategy.WeightedStrategy;
 /// with their scopes, the dealers online and reported, the instruments closed, the ended records, the deferred
 /// withdrawals, every open RFQ with its processor's state (its terms and kept settings, its quotes, its
 /// deadlines, its selection and pending check with its waiting effects, its list membership, its best-execution
-/// record), the day's cut held, and [KeyedRfqTimers]' counter and keys. Every collection is written in a fixed
+/// record, its notional basis), the day's cut held (with its venue command id, ADR 067), and [KeyedRfqTimers]'
+/// counter and keys. Every collection is written in a fixed
 /// order (by id), so two members write the same bytes; its size is bounded by the capacities, never by the run
 /// time (ADR 044).
 ///
@@ -41,10 +44,11 @@ import com.soliscode.market.rfq.strategy.WeightedStrategy;
 /// Thread safety: the RFQ consumer thread only.
 public final class RfqSnapshots {
 
-    /// The snapshot's own version.
-    public static final int RFQ_SNAPSHOT_VERSION = 1;
+    /// The snapshot's own version: 2 since ADR 067 (T-0617), with the held day cuts' venue command ids and each
+    /// open RFQ's notional basis.
+    public static final int RFQ_SNAPSHOT_VERSION = 2;
     /// The RFQ schema version the snapshot was written under: the RFQ codecs' (`market-messages.xml`).
-    public static final int RFQ_SCHEMA_VERSION = 20;
+    public static final int RFQ_SCHEMA_VERSION = 21;
 
     private static final int MAGIC = 0x52465153; // "RFQS"
     private static final int SELECTOR_NONE = 0;
@@ -304,6 +308,8 @@ public final class RfqSnapshots {
         out.putBoolean(p.showSize);
         out.putLong(p.minQuoteSize);
         out.putEnum(p.quoteLife);
+        out.putEnum(p.notionalBasis.priceBasis());
+        out.putLong(p.notionalBasis.multiplier());
         out.putInt(p.refusalReason);
         out.putString(p.refusalText);
         out.putBoolean(p.refusalIsTheLists);
@@ -369,6 +375,8 @@ public final class RfqSnapshots {
         p.showSize = in.getBoolean();
         p.minQuoteSize = in.getLong();
         p.quoteLife = Objects.requireNonNullElse(in.getEnum(RfqQuoteLife.class), RfqQuoteLife.PAST_CLOSE);
+        PriceBasis priceBasis = Objects.requireNonNull(in.getEnum(PriceBasis.class), "the RFQ's price basis");
+        p.notionalBasis = new NotionalBasis(priceBasis, in.getLong());
         p.refusalReason = in.getInt();
         p.refusalText = in.getString();
         p.refusalIsTheLists = in.getBoolean();
@@ -466,7 +474,8 @@ public final class RfqSnapshots {
             .append(p.requesterDealerId).append(" side=").append(p.side).append(" qty=").append(p.requestedQuantity)
             .append(" list=").append(p.listId).append(" type=").append(p.requestedQuoteType).append(" disclosure=")
             .append(p.disclosure).append('/').append(p.feedback).append('/').append(p.quoteLife).append(" size=")
-            .append(p.showSize).append('/').append(p.minQuoteSize).append(" close=").append(p.windowCloseTimeEpochMs)
+            .append(p.showSize).append('/').append(p.minQuoteSize).append(" basis=").append(p.notionalBasis)
+            .append(" close=").append(p.windowCloseTimeEpochMs)
             .append('/').append(p.requestedExpireTimeMs).append(" open=").append(p.quotingOpen).append(" generation=")
             .append(p.selectionGeneration).append('/').append(p.selectionDue).append('/').append(p.replyWindowDue)
             .append(" counter=").append(p.counterDealer).append('/').append(p.counterQuoteId).append('/')

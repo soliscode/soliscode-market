@@ -16,8 +16,8 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.RfqCommand;
-import com.soliscode.market.api.RfqCommandLog;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqInstrumentTerms;
 import com.soliscode.market.api.RfqQuoteLife;
@@ -473,11 +473,11 @@ final class RfqEngineTestSupport {
         public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
                 final int instrumentId, final int side, final long price, final long quantity,
                 final long responseRef, final long tradeId, final int accountId, final int counterparty,
-                final long checkId) {
+                final long checkId, final NotionalBasis basis) {
             capture(new CapturedEvent("TradeExecuted", t(targetSessionId), r(rfqId), q(quoteId),
                     instrumentId, side, price, quantity, 0, null, cp(counterparty)));
             journal(() -> super.publishTradeExecuted(targetSessionId, rfqId, quoteId, instrumentId, side, price,
-                    quantity, responseRef, tradeId, accountId, counterparty, checkId));
+                    quantity, responseRef, tradeId, accountId, counterparty, checkId, basis));
         }
 
         @Override
@@ -638,7 +638,7 @@ final class RfqEngineTestSupport {
     /// kept as the venue's log keeps it: encoded with the log's codec and decoded again, so a test that changes
     /// a command after sending it does not change what was logged, and a field the codec drops shows in the
     /// replay.
-    static final class RecordingCommandLog implements RfqCommandLog, RfqCommandSource {
+    static final class RecordingCommandLog implements RfqCommandRecorder, RfqCommandSource {
         final List<LoggedCommand> entries = new ArrayList<>();
         long last;
         private final RfqCommandCodec codec = new RfqCommandCodec();

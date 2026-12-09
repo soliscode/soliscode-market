@@ -17,6 +17,8 @@ import org.springframework.context.annotation.Bean;
 
 import com.soliscode.market.eventfeed.FeedStatus;
 import com.soliscode.market.eventfeed.SourceStatus;
+import com.soliscode.market.eventfeed.cluster.ClusterOutput;
+import com.soliscode.market.eventfeed.cluster.RfqFeedSource;
 import com.soliscode.market.eventfeed.source.VenueSources;
 
 import io.micrometer.core.instrument.Gauge;
@@ -35,9 +37,8 @@ import io.micrometer.core.instrument.binder.MeterBinder;
 public class EventFeedApplication {
 
     private static final List<String> SOURCES = List.of(VenueSources.COMMAND_LOG, VenueSources.ADMIN_BROADCAST,
-            VenueSources.EVENT_LOG, VenueSources.RFQ_EVENTS, VenueSources.BOOK_CHANGED,
-            com.soliscode.market.eventfeed.cluster.ClusterOutput.EVENTS,
-            com.soliscode.market.eventfeed.cluster.ClusterOutput.BOOKS);
+            VenueSources.EVENT_LOG, RfqFeedSource.NAME, VenueSources.BOOK_CHANGED, ClusterOutput.EVENTS,
+            ClusterOutput.BOOKS);
 
     /// Creates the application's bean definitions holder.
     public EventFeedApplication() {

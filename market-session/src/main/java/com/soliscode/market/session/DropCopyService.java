@@ -18,6 +18,7 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
@@ -169,6 +170,8 @@ public final class DropCopyService {
     /// Logon or request must not change places), on their way to the sender thread, which alone keeps the window.
     private final Queue<Runnable> posted = new ConcurrentLinkedQueue<>();
     private final @Nullable Set<Integer> firms;
+    /// T-0617: what else a reset lets go of (the drop-copy role's RFQ pairing).
+    private final List<Runnable> onReset = new CopyOnWriteArrayList<>();
     private final Map<String, Sub> sessions = new HashMap<>();
     private final TradeCaptureReportRequestDecoder requestDecoder = new TradeCaptureReportRequestDecoder();
     private volatile boolean running = true;
@@ -355,10 +358,20 @@ public final class DropCopyService {
         return false;
     }
 
+    /// T-0617 (ADR 067, section 9): something else a [#reset] lets go of: the drop-copy role's waiting RFQ legs.
+    ///
+    /// @param also run at each reset, on the resetting thread
+    public void alsoOnReset(final Runnable also) {
+        onReset.add(also);
+    }
+
     /// A test venue's reset (`market.testing.reset-enabled`): the kept reports and the waiting legs are let go of,
     /// so that one test's trades do not reach the next one's sessions.
     public void reset() {
         pairer.clear();
+        for (final Runnable also : onReset) {
+            also.run();
+        }
         posted.add(() -> {
             window.clear();
             for (final Sub sub : sessions.values()) {

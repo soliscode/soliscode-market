@@ -309,6 +309,8 @@ scopes:
     applies: "Every topology's rfq-active and rfq-standby roles; read only when market.rfq.enabled=true."
   - prefix: market.rfq.cluster
     applies: "T-0614: a process on RFQ's cluster: the session process of the application's Topologies B and C (LOCAL, with persistence), an orchestrated gateway (REMOTE) or rfq-member process (MEMBER); unread in Topology A."
+  - prefix: market.rfq.output
+    applies: "T-0617 (ADR 067): a process that reads RFQ's output and is not a gateway: the event feed, the recording one-host audit role, market-data-primary, drop-copy and aggregation-replica (orchestrated, when the manifest has rfq-member; a Topology B event feed when its venue's RFQ port is given); unset elsewhere."
   - prefix: market.rfq.enabled
     applies: "Every topology's rfq-active and rfq-standby roles, and the RFQ transport and lease beans of the Topology A, B and C bundles."
   - prefix: market.rfq.quote-window
@@ -318,7 +320,7 @@ scopes:
   - prefix: market.rfq.quote-window.min-timer-seconds
     applies: "Every topology's rfq-active and rfq-standby roles; read only when market.rfq.enabled=true."
   - prefix: market.rfq.restart
-    applies: "Every topology's rfq-active role; has an effect only with market.persistence.enabled=true (Topology B and C), where RFQ's command log and event journal survive a restart (ADR 048)."
+    applies: "Every topology's rfq-active role on RFQ's cluster (Topology B and C, orchestrated gateways): it says what a gateway's restart does to its sessions (ADR 066); in Topology A nothing of RFQ survives a restart."
   - prefix: market.rfq.allow-negotiation
     applies: "Every topology's session-active role (the order-entry translator, which refuses a counter while it is off, Rule NEG-0) and its rfq-active and rfq-standby roles (the RFQ engine), where market.rfq.enabled=true (T-0357)."
   - prefix: market.rfq.list

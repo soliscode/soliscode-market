@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
+import com.soliscode.market.api.NotionalBasis;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
@@ -41,12 +43,13 @@ import com.soliscode.market.transport.codec.sbe.RfqCommandCodec;
 import com.soliscode.market.transport.codec.sbe.RfqEventCodec;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 /// ADR 065 (T-0310, section 5), box 2: the version guard. A command log and its event journal, recorded from
-/// a representative run ([#scenario]: requests, quotes, a trade with its risk check, a list, timer expiries,
-/// a logoff) and kept as test data in the formats the venue writes (`src/test/resources/rfq-replay/`: each
-/// entry its length, then its bytes as [RfqCommandCodec] and [RfqEventCodec] encode it), replay to the same
-/// events, byte for byte.
+/// a representative run ([#scenario]: requests, quotes, a trade with its risk check and a notional basis of its
+/// own, a day cut held behind the check, a list, timer expiries, a logoff) and kept as test data in the formats the
+/// venue writes (`src/test/resources/rfq-replay/`: each entry its length, then its bytes as [RfqCommandCodec] and
+/// [RfqEventCodec] encode it), replay to the same events, byte for byte.
 ///
 /// **When this test fails** the engine decides or journals something differently from the release that
 /// recorded the data, or the RFQ formats changed. A venue's RFQ directories from that release would no longer
@@ -68,6 +71,11 @@ class RfqRecordedReplayTest {
     private static final int DEALER_A = 2;
     private static final int DEALER_B = 3;
     private static final long WINDOW_MS = 30_000L;
+    /// ADR 067: RFQ 1's notional basis, which both its legs carry.
+    private static final NotionalBasis BASIS = new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 25L);
+    /// ADR 067: the day cut held behind RFQ 1's check, and its venue command id.
+    private static final long CUT_DATE = 20_270_115L;
+    private static final long CUT_ID = (7L << 51) | 3L;
 
     // --- the guard --------------------------------------------------------------------------------------
 
@@ -103,7 +111,7 @@ class RfqRecordedReplayTest {
         }
         List<Integer> eventTypes = journal(read(EVENTS)).all().stream().map(RfqEvent::eventType).toList();
 
-        assertThat(commandTypes).contains(12, 8, 1, 2, 4, 14, 5, 7);
+        assertThat(commandTypes).contains(12, 8, 1, 2, 4, 13, 14, 5, 7);
         assertThat(eventTypes).contains(RfqEvent.PARTICIPANT, RfqEvent.RFQ_CONTEXT, RfqEvent.INVITATION,
                 RfqEvent.QUOTE_PRESENTED, RfqEvent.RISK_CHECK, RfqEvent.TRADE_EXECUTED, RfqEvent.RISK_RESOLVED,
                 RfqEvent.BEST_EXECUTION, RfqEvent.RFQ_ENDED);
@@ -112,6 +120,14 @@ class RfqRecordedReplayTest {
                 .as("RFQ 1, the list's lines 3 and 4, RFQ 5").containsExactly(1L, 3L, 4L, 5L);
         assertThat(events).filteredOn(e -> e.eventType() == RfqEvent.TRADE_EXECUTED).extracting(RfqEvent::rfqId)
                 .containsExactly(1L, 1L);
+        assertThat(events).filteredOn(e -> e.eventType() == RfqEvent.TRADE_EXECUTED)
+                .as("ADR 067: both legs carry the RFQ's notional basis")
+                .allSatisfy(e -> assertThat(e.notionalBasis()).isEqualTo(BASIS));
+        assertThat(events).filteredOn(e -> e.eventType() == RfqEvent.EOD_CUT)
+                .as("ADR 067: the held cut's marker, after the trade, carries its id")
+                .extracting(RfqEvent::price, RfqEvent::tradeId).containsExactly(tuple(CUT_DATE, CUT_ID));
+        List<Integer> types = events.stream().map(RfqEvent::eventType).toList();
+        assertThat(types.indexOf(RfqEvent.EOD_CUT)).isGreaterThan(types.lastIndexOf(RfqEvent.TRADE_EXECUTED));
         assertThat(events).filteredOn(e -> e.eventType() == RfqEvent.RFQ_ENDED).extracting(RfqEvent::rfqId)
                 .as("RFQ 5 on its selection deadline, the list's lines at the dealer's logoff or deadline")
                 .contains(5L);
@@ -163,8 +179,11 @@ class RfqRecordedReplayTest {
         engine.onCommand(RiskFixture.logon(DEALER_B, "DLR-B", true, 20));
         engine.onCommand(RiskFixture.logon(REQUESTER, "BUY-SIDE", false, 30));
 
-        // RFQ 1: two quotes, a hit, the check asked of the gateway and passed, the trade.
-        engine.onCommand(request("REQ-1", 100));
+        // RFQ 1 (on a notional basis of its own, ADR 067): two quotes, a hit, the check asked of the gateway, the
+        // day cut held behind it (with its venue command id), the check passed, the trade, the cut's marker.
+        TestRfqCommand first = request("REQ-1", 100);
+        first.terms = terms(BASIS);
+        engine.onCommand(first);
         now.addAndGet(1_000L);
         engine.onCommand(quote(DEALER_A, 1L, "QA-1", 100_000L));
         engine.onCommand(quote(DEALER_B, 1L, "QB-1", 101_000L));
@@ -172,6 +191,7 @@ class RfqRecordedReplayTest {
         TestRfqCommand hit = TestRfqCommand.hitLift(1L, REQUESTER, 1L);
         hit.clientId = "RESP-1";
         engine.onCommand(hit);
+        engine.onCommand(RiskFixture.cut(CUT_DATE, CUT_ID));
         long checkId = journal.raw().stream().filter(e -> e.eventType() == RfqEvent.RISK_CHECK)
                 .reduce((a, b) -> b).orElseThrow().checkId();
         engine.onCommand(TestRfqCommand.riskAnswer(checkId, RfqCommand.RISK_PASS, "",
@@ -212,9 +232,13 @@ class RfqRecordedReplayTest {
     }
 
     private static RfqInstrumentTerms terms() {
+        return terms(NotionalBasis.DEFAULT);
+    }
+
+    private static RfqInstrumentTerms terms(final NotionalBasis basis) {
         return new RfqInstrumentTerms(RfqDisclosure.ANONYMOUS, RfqDealerFeedback.TRADED_AWAY, true, 0L,
                 RfqQuoteLife.PAST_CLOSE, 8, 1, 1, false, false, RfqWindowType.TIMER, WINDOW_MS, 1,
-                RfqInstrumentTerms.EVERY_DEALER, List.of());
+                RfqInstrumentTerms.EVERY_DEALER, List.of(), basis);
     }
 
     private static TestRfqCommand quote(final int dealer, final long rfqId, final String quoteId, final long offer) {

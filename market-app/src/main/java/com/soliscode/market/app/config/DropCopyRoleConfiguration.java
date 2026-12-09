@@ -6,6 +6,7 @@ package com.soliscode.market.app.config;
 
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
@@ -18,6 +19,8 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 
 import com.soliscode.market.aggregation.OutputFollower;
+import com.soliscode.market.api.Account;
+import com.soliscode.market.api.Instrument;
 import com.soliscode.market.api.InstrumentService;
 import com.soliscode.market.api.MembershipService;
 import com.soliscode.market.api.TradingCalendar;
@@ -28,6 +31,7 @@ import com.soliscode.market.session.DropCopyService;
 import com.soliscode.market.session.DropCopySessionHandler;
 import com.soliscode.market.session.OrderEntryAuthenticationStrategy;
 import com.soliscode.market.session.PasswordAuthenticator;
+import com.soliscode.market.session.RfqDropCopy;
 import com.soliscode.market.session.SessionRegistry;
 
 import io.aeron.driver.MediaDriver;
@@ -43,7 +47,8 @@ import uk.co.real_logic.artio.library.FixLibrary;
 /// (required: where the members' archives send its replays), `archive-response-endpoint`, `egress-endpoint`,
 /// `aeron-dir`, `port`, and the window and recovery settings of [DropCopyProperties]; the shards' ingress endpoints
 /// as a gateway has them (`market.transport.matching-channel.cluster.[shard-n.]ingress-endpoints`, `.shards`).
-/// It accepts Logons, and is ready, once its reader has caught up with every shard.
+/// It accepts Logons, and is ready, once its reader has caught up with every shard and, T-0617 (ADR 067, section
+/// 9), its reader of RFQ's output ([DropCopyRfqReader], given `market.rfq.output.*`) with RFQ's output.
 @Configuration
 @Profile("drop-copy")
 public class DropCopyRoleConfiguration {
@@ -119,17 +124,90 @@ public class DropCopyRoleConfiguration {
         return new DropCopyRoleReader(settings, forks, service.pairer());
     }
 
+    /// T-0617 (ADR 067, section 9): the reader of RFQ's output, beside the shards' reader, when the role is given
+    /// RFQ's cluster (`market.rfq.output.*`); else one that reads nothing. Its waiting leg is let go of at drop copy's
+    /// reset.
+    ///
+    /// @param environment the settings
+    /// @param service drop copy
+    /// @param properties Artio's settings, for the media driver
+    /// @param mediaDriver the embedded driver, or `null`
+    /// @param registry the configured sessions: each side's firm from its CompID
+    /// @param membership account names
+    /// @param instruments the instruments' symbols
+    /// @param clock the venue clock
+    /// @return the reader, started with the context
+    @Bean(initMethod = "start", destroyMethod = "close")
+    public DropCopyRfqReader dropCopyRfqReader(final Environment environment, final DropCopyService service,
+            final ArtioProperties properties, final @Autowired(required = false) @Nullable MediaDriver mediaDriver,
+            final SessionRegistry registry, final ObjectProvider<MembershipService> membership,
+            final InstrumentService instruments, final VenueClock clock) {
+        String running = environment.getProperty(PREFIX + "aeron-dir",
+                SessionArtioLibraryConfiguration.aeronDirectory(properties, mediaDriver));
+        DropCopyRfqReader reader = rfqReader(environment, running,
+                rfqReports(service, registry, membership.getIfAvailable(), instruments, clock));
+        service.alsoOnReset(reader::reset);
+        return reader;
+    }
+
+    /// The reader of RFQ's output, or one that reads nothing when the role is given no RFQ cluster.
+    ///
+    /// @param environment the settings: `market.rfq.output.*`
+    /// @param runningDirectory the role's media driver, which the reader uses unless given another
+    /// @param reports drop copy's reports of RFQ trades
+    /// @return the reader, not started
+    /// @throws IllegalStateException if RFQ's hosts are given without its base port or the replay endpoint
+    static DropCopyRfqReader rfqReader(final Environment environment, final String runningDirectory,
+            final RfqDropCopy reports) {
+        if (!RfqOutputReaderSettings.reads(environment)) {
+            return DropCopyRfqReader.none(reports);
+        }
+        String directory = environment.getProperty(RfqOutputReaderSettings.PREFIX + "aeron-dir", "").strip();
+        OutputFollower.Settings settings = RfqOutputReaderSettings.follower(environment,
+                directory.isEmpty() ? runningDirectory : directory, "the drop-copy role");
+        return DropCopyRfqReader.of(settings, reports, RfqOutputReaderSettings.ownDriver(environment,
+                runningDirectory));
+    }
+
+    /// RFQ trades as drop copy reports them, as a gateway does: each side's firm from its CompID.
+    ///
+    /// @param service drop copy
+    /// @param registry the configured sessions
+    /// @param membership account names, or `null`
+    /// @param instruments the instruments' symbols
+    /// @param clock the venue clock
+    /// @return the reports
+    static RfqDropCopy rfqReports(final DropCopyService service, final SessionRegistry registry,
+            final @Nullable MembershipService membership, final InstrumentService instruments,
+            final VenueClock clock) {
+        return new RfqDropCopy(service, compId -> RfqConfiguration.firmOfCompId(registry, compId),
+                id -> membership == null ? null : membership.findAccount(id).map(Account::name).orElse(null),
+                id -> instruments.findInstrument(id).map(Instrument::symbol).orElse(Integer.toString(id)),
+                clock::millis);
+    }
+
     /// The partition's sessions.
     ///
     /// @param dropCopy the settings: the partition's firms
     /// @param registry the configured sessions
     /// @param service drop copy
-    /// @param reader the reader, whose catching up gates Logons
+    /// @param reader the shards' reader
+    /// @param rfqReader RFQ's reader: Logons wait for both to catch up
     /// @return the handler
     @Bean
     public DropCopySessionHandler dropCopySessionHandler(final DropCopyProperties dropCopy,
-            final SessionRegistry registry, final DropCopyService service, final DropCopyRoleReader reader) {
-        return new DropCopySessionHandler(registry, firms(dropCopy), service, reader::caughtUp);
+            final SessionRegistry registry, final DropCopyService service, final DropCopyRoleReader reader,
+            final DropCopyRfqReader rfqReader) {
+        return new DropCopySessionHandler(registry, firms(dropCopy), service, caughtUp(reader, rfqReader));
+    }
+
+    /// Whether the role may accept Logons: both readers have caught up.
+    ///
+    /// @param reader the shards' reader
+    /// @param rfqReader RFQ's reader
+    /// @return the gate
+    static BooleanSupplier caughtUp(final DropCopyRoleReader reader, final DropCopyRfqReader rfqReader) {
+        return () -> reader.caughtUp() && rfqReader.caughtUp();
     }
 
     /// The drop-copy port's engine.

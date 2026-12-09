@@ -12,14 +12,18 @@ import org.junit.platform.suite.api.Suite;
 /// process, and the dev-mode WebUI plugin, run without Kafka). Surefire runs this suite in its own
 /// execution (`kafka-feed-system-tests`), one fork, with Kafka present.
 ///
-/// **Adding a test class?** Only a Kafka feed test belongs here; `ForkGroupMembershipTest` fails
-/// the build if a `*SystemTest` class is in no group or in two.
+/// T-0617: and `TopologyBRfqDownstreamSystemTest`, whose feed reads RFQ's output through `market-event-feed`'s
+/// `RfqFeedSource`.
+///
+/// **Adding a test class?** Only a feed test that needs `market-event-feed` belongs here;
+/// `ForkGroupMembershipTest` fails the build if a `*SystemTest` class is in no group or in two.
 @Suite
 @SelectClasses({
         TopologyBDualOutputEquivalenceSystemTest.class,
         TopologyBEventFeedRoleSystemTest.class,
         TopologyBKafkaEventTopicsSystemTest.class,
-        TopologyBKafkaFeedSystemTest.class
+        TopologyBKafkaFeedSystemTest.class,
+        TopologyBRfqDownstreamSystemTest.class
 })
 public class ForkGroup5KafkaSuite {
 }

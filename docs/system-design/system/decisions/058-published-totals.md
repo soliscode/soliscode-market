@@ -9,6 +9,8 @@ their publication and the gateways' copies; the breach levels are T-0587, and th
 lease is T-0588. The user's decisions are marked *(user)*. Everything else was decided here without
 asking (the user's rule: take the safest option and report it), and is listed under "The choices".
 
+> **Changed by [ADR 067](067-rfq-consumers-read-the-output.md)** (T-0617, ADR 054 step 7b-2; built 2026-12-09): each replica also reads RFQ's output and counts every RFQ trade leg under RFQ's own producer slot (producer 0, with its own source slot for daily volumes), its place in the checkpoint (format 8). RFQ's slot is left out of the publications and the read-back answers, so a gateway keeps counting RFQ legs itself, as before.
+
 ## Context
 
 - **ADR 054, decisions 4, 5 and 7:** the aggregation cluster keeps the totals (positions and daily

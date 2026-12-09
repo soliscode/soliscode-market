@@ -300,3 +300,7 @@ clock.
 
 **Tests.** `RfqClusteredServiceTest` (unit), `ShardServiceSizesTest` (large requests and records, a timer, the gap filler, a restart), `OutputRecordingTest` (torn fragmented tails), `RfqClusterTest` (three members: majority, leader loss, snapshot and whole-cluster restarts).
 
+## RFQ's consumers on its output (T-0617)
+
+ADR 067. `RfqClusteredService` admits an `EOD_CUT` with a venue command id through `ShardService.admitVenueCommand` (the venue marks of ADR 061, in the shard's snapshot): a repeat (an id at or below its producer's mark) is never handed to the engine and writes nothing; an admitted one with an id other than 0 writes the journal-only record `VENUE_COMMAND_TAKEN` (20, the id in `tradeId`) under the command's number. `RfqEventWriter` and `RfqEventReader` carry `TRADE_EXECUTED`'s notional basis (RFQ schema 21). `ClusterDirectoryFormat.DIRECTORY_FORMAT` is 9: every member, RFQ's and matching's, refuses a directory written before. **Tests.** `RfqClusteredServiceTest.aDayCutIsAdmittedOnceByItsVenueCommandId`, `.bothLegsCarryTheRequestsNotionalBasisAcrossASnapshot`, `ClusterDirectoryFormatTest.aDirectoryOfTheReleaseBeforeTheRfqCutIdsIsRefused`.
+

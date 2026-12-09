@@ -1636,6 +1636,37 @@
       "defaultValue": true
     },
     {
+      "name": "market.audit.rfq.record",
+      "type": "java.lang.Boolean",
+      "description": "T-0617 (ADR 067, section 4): the one-host audit role records RFQ's trades and best-execution records too, from RFQ's recorded output (with market.rfq.output.*); the orchestrator sets it where the manifest has rfq-member. A gateway of RFQ's cluster records them as gateway 1 without it.",
+      "defaultValue": false
+    },
+    {
+      "name": "market.rfq.output.hosts",
+      "type": "java.lang.String",
+      "description": "T-0617 (ADR 067, section 1): RFQ's members' hosts, comma-separated, by member id, for a process that reads RFQ's output and is not a gateway (the event feed, the audit role, market-data-primary, drop-copy, aggregation-replica). Not set: the process reads no RFQ. The orchestrator sets it when the manifest has rfq-member."
+    },
+    {
+      "name": "market.rfq.output.base-port",
+      "type": "java.lang.Integer",
+      "description": "T-0617 (ADR 067, section 1): RFQ's cluster's first port (the venue's market.rfq.cluster.base-port), with market.rfq.output.hosts."
+    },
+    {
+      "name": "market.rfq.output.host",
+      "type": "java.lang.String",
+      "description": "T-0617 (ADR 067, section 1): this host, for the reader's archive-response and egress endpoints (host:0); by default the replay endpoint's host."
+    },
+    {
+      "name": "market.rfq.output.replay-endpoint",
+      "type": "java.lang.String",
+      "description": "T-0617 (ADR 067, section 1): where RFQ's members' archives send the reader's replays: this host and a port. Required with market.rfq.output.hosts."
+    },
+    {
+      "name": "market.rfq.output.aeron-dir",
+      "type": "java.lang.String",
+      "description": "T-0617 (ADR 067, section 1): the directory of the reader's embedded media driver; by default one of its own under the temporary directory."
+    },
+    {
       "name": "market.audit.feed-capacity",
       "type": "java.lang.Integer",
       "description": "T-0307 (ADR 049): the records the pollers' feed to audit holds, where audit is fed by the session process's pollers (Topology A; Topology C until #367). A power of two of at least 1,024; a full feed drops and counts (audit never makes the order path wait).",
@@ -1644,7 +1675,7 @@
     {
       "name": "market.audit.best-execution-feed-capacity",
       "type": "java.lang.Integer",
-      "description": "T-0309 (RQ-9): the RFQ best-execution records the RFQ response poller's feed to audit holds, where the RFQ journal is not durable (Topology A, and Topology C without persistence). A power of two of at least 256; a full feed drops and counts (the poller never waits).",
+      "description": "T-0309 (RQ-9): the RFQ best-execution records the RFQ response poller's feed to audit holds, where RFQ runs in memory (Topology A; on RFQ's cluster audit reads RFQ's output, ADR 067). A power of two of at least 256; a full feed drops and counts (the poller never waits).",
       "defaultValue": 4096
     },
     {
@@ -1845,7 +1876,7 @@
     {
       "name": "market.rfq.cluster.replay-endpoint",
       "type": "java.lang.String",
-      "description": "T-0614 (ADR 066): RFQ's cluster. host:port where the members' archives replay RFQ's output to a gateway's copy (REMOTE; LOCAL: the block's + 9). The orchestrator sets it."
+      "description": "T-0614 (ADR 066): RFQ's cluster. host:port where the members' archives replay RFQ's output to a gateway's reader of it (REMOTE; LOCAL: the block's + 9; T-0617, ADR 067). The orchestrator sets it."
     },
     {
       "name": "market.rfq.cluster.host",
@@ -1854,9 +1885,19 @@
       "defaultValue": "localhost"
     },
     {
+      "name": "market.rfq.cluster.gateway-dir",
+      "type": "java.lang.String",
+      "description": "T-0617 (ADR 067): RFQ's cluster. A gateway's RFQ directory, holding its response poller's reported position in RFQ's output (session-position). Default <event-log-path>-rfq; the orchestrator sets it. Replaces market.rfq.cluster.journal-path."
+    },
+    {
       "name": "market.rfq.cluster.journal-path",
       "type": "java.lang.String",
-      "description": "T-0614 (ADR 066): RFQ's cluster. The directory of a gateway's copy of RFQ's output and its poller's position (REMOTE; default <event-log-path>-rfq). The orchestrator sets it."
+      "description": "Gone (T-0617, ADR 067): a gateway keeps no copy of RFQ's output. Refused at start: use market.rfq.cluster.gateway-dir.",
+      "deprecation": {
+        "level": "error",
+        "replacement": "market.rfq.cluster.gateway-dir",
+        "reason": "A gateway keeps no RFQ journal (ADR 067); the start is refused while it is set."
+      }
     },
     {
       "name": "market.rfq.cluster.output-ring",

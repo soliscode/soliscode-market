@@ -17,7 +17,6 @@ import org.junit.jupiter.api.io.TempDir;
 import com.soliscode.market.api.AdminCommandType;
 import com.soliscode.market.api.EventType;
 import com.soliscode.market.api.MatchingEvent;
-import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.eventfeed.source.ChronicleFeedSource;
 import com.soliscode.market.eventfeed.source.CommandLogRecord;
 import com.soliscode.market.eventfeed.source.FeedSource;
@@ -29,8 +28,6 @@ import com.soliscode.market.sequencer.SequencerLogWriter;
 import com.soliscode.market.transport.admin.AdminBroadcastChannel;
 import com.soliscode.market.transport.admin.AdminBroadcastFrame;
 import com.soliscode.market.transport.chronicle.BookChangedLogRecord;
-import com.soliscode.market.transport.chronicle.ChronicleRfqEventJournal;
-import com.soliscode.market.transport.codec.sbe.RfqEventCodec;
 import com.soliscode.market.transport.inprocess.MutableBookChanged;
 import com.soliscode.market.transport.inprocess.MutableMatchingEvent;
 
@@ -73,56 +70,6 @@ class VenueSourcesContractTest {
         assertThat(seen).containsExactly(
                 EventType.EXEC_REPORT.wireValue() + ":42:2:10050:300:700:300:9:111:222:" + (5L << 20 | 1L),
                 EventType.PHASE_CHANGE.wireValue() + ":7:3:1:5000:0:0:0:0:0:0");
-    }
-
-    @Test
-    @DisplayName("rfq events decodes chronicle rfq event journal entries with the journals indexes")
-    void rfqEventsDecodesChronicleRfqEventJournalEntriesWithTheJournalsIndexes() {
-        Path journalDir = VenuePaths.defaultRfqEventLogDir(tmp.resolve("events"));
-        List<Long> written = new ArrayList<>();
-        try (ChronicleRfqEventJournal journal = new ChronicleRfqEventJournal(journalDir)) {
-            written.add(journal.append(leg(0, 11, 1_234L)));
-            written.add(journal.append(leg(1, 12, 1_234L)));
-            written.add(journal.append(new RfqEventCodec.Journaled(RfqEvent.EOD_CUT, 0, 0, 0L, 0L, 0, 0,
-                    20_261_104L, 0L, 0L, 0L, 0L, 0L, -1, 0L, 0, 0L, "", 0, 0L)));
-        }
-
-        List<String> seen = new ArrayList<>();
-        List<Long> indexes = new ArrayList<>();
-        try (ChronicleFeedSource<RfqEvent> source = VenueSources.rfqEvents(journalDir)) {
-            assertThat(source.name()).isEqualTo(VenueSources.RFQ_EVENTS);
-            assertThat(source.tryOpen(FeedSource.NO_POSITION)).isEqualTo(OpenResult.COLD_START);
-            while (source.poll((e, i) -> {
-                indexes.add(i);
-                seen.add(e.eventType() + ":" + e.rfqId() + ":" + e.quoteId() + ":" + e.tradeId() + ":"
-                        + e.instrumentId() + ":" + e.side() + ":" + e.price() + ":" + e.quantity() + ":"
-                        + e.accountId() + ":" + e.transactTimeMs() + ":" + e.participantId());
-            })) {
-                // drain
-            }
-        }
-        assertThat(seen).containsExactly(
-                RfqEvent.TRADE_EXECUTED + ":31:41:51:7:0:101500000000:25:11:1234:11",
-                RfqEvent.TRADE_EXECUTED + ":31:41:51:7:1:101500000000:25:12:1234:12",
-                RfqEvent.EOD_CUT + ":0:0:0:0:0:20261104:0:0:0:0");
-        assertThat(indexes).as("the RFQ journal's own indexes").isEqualTo(written);
-    }
-
-    @Test
-    @DisplayName("rfq events without the journal is not present and creates nothing")
-    void rfqEventsWithoutTheJournalIsNotPresentAndCreatesNothing() {
-        Path journalDir = VenuePaths.defaultRfqEventLogDir(tmp.resolve("events"));
-        try (ChronicleFeedSource<RfqEvent> source = VenueSources.rfqEvents(journalDir)) {
-            assertThat(source.tryOpen(FeedSource.NO_POSITION)).isEqualTo(OpenResult.NOT_PRESENT);
-        }
-        assertThat(tmp.resolve("events-rfq")).doesNotExist();
-    }
-
-    /// One leg of RFQ 31's trade 51 (quote 41): 25 of instrument 7 at 101.5, the leg's account and
-    /// participant `account`.
-    private static RfqEvent leg(final int side, final int account, final long transactTimeMs) {
-        return new RfqEventCodec.Journaled(RfqEvent.TRADE_EXECUTED, 3, 0, 31L, 41L, 7, side, 101_500_000_000L, 25L,
-                0L, 0L, 0L, 0L, -1, 0L, account, 51L, "", account, transactTimeMs);
     }
 
     @Test

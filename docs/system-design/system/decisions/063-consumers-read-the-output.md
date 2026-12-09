@@ -10,6 +10,8 @@ listed", 2026-12-07), and kept market data on the live stream (section 6). Every
 was decided without asking (the user's rule: take the safest option and report it) and is listed under "The
 choices".
 
+> **Changed by [ADR 067](067-rfq-consumers-read-the-output.md)** (T-0617, ADR 054 step 7b-2; built 2026-12-09): audit's and the event feed's RFQ source (sections 2 and 4) is RFQ's recorded output, by identity: audit's best-execution rows are keyed as its trade rows (Flyway `V25`), the feed's RFQ `trades` rows take `<incarnation hex>:15:<command>:<n>`, and RFQ's place is kept under shard 15 in `output-places`. A consumer with a saved place reads in two passes (the context records up to its place, then its reader from the place by this ADR's rules). The RFQ journal source and the `q:15:` form are gone.
+
 ## Context
 
 - **ADR 054, and the review it records** (`docs/reviews/T-0514-architecture-review.md`, section 5, decision 2 and

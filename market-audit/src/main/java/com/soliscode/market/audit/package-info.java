@@ -6,16 +6,17 @@
 ///
 /// The recorder writes one record per side of every trade: order-book fills, busts and corrections,
 /// and RFQ trade legs. It reads them from queues on disk it tails with durable positions (matching's
-/// event log or transport events queue, the RFQ event journal: Topology B), or from the session
-/// process's pollers through a bounded feed that drops rather than wait (Topology A, and Topology C
-/// until #367). Records go to daily files or the `market_trade_records` table.
+/// event log or transport events queue), from a cluster's recorded output keyed by each record's identity
+/// (market-app's sources: a matching cluster's shards, RFQ's cluster), or from the session process's pollers
+/// through a bounded feed that drops rather than wait (Topology A). Records go to daily files or the
+/// `market_trade_records` table.
 ///
 /// ## Key classes
 ///
 ///   - `AuditTradeRecorder` - the recorder's loop: each source in turn, a batch at a time, records
 ///       and position written together, a failed batch retried.
-///   - `AuditSource` - where executions come from: `MatchingJournalSource`, `RfqJournalSource`
-///       (durable), `AuditFeed` (the pollers' feed).
+///   - `AuditSource` - where executions come from: `MatchingJournalSource` (durable),
+///       `AuditFeed` (the pollers' feed), `BestExecutionFeed`.
 ///   - `AuditStore` - where records and positions go: `FileAuditStore`, `JdbcAuditStore`.
 ///   - `TradeRecord`, `TradeRecords`, `TradeRecordFormatter` - the record, how it is made, how a
 ///       line is written.

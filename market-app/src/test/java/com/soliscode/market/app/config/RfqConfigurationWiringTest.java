@@ -4,7 +4,6 @@
  */
 package com.soliscode.market.app.config;
 
-import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -19,11 +18,12 @@ import javax.sql.DataSource;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.core.env.StandardEnvironment;
 
 import com.soliscode.market.api.GroupableField;
+import com.soliscode.market.api.NotionalBasis;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
@@ -93,20 +93,27 @@ class RfqConfigurationWiringTest {
                 dataSource, resolver);
     }
 
+    /// T-0617 (ADR 067, section 7): Topology A's RFQ journal is in memory; none is kept on disk.
     @Test
-    void theStoresAreDurableOnlyWithPersistenceAndAnEventLogPath(@TempDir final Path dir) {
-        StandardEnvironment env = new StandardEnvironment();
-        String path = dir.resolve("events").toString();
-        try (RfqStores off = configuration.rfqStores(new PersistenceProperties(false, 0, null, path, null), 64, env);
-             RfqStores blank = configuration.rfqStores(new PersistenceProperties(true, 0, null, " ", null), 64, env);
-             RfqStores none = configuration.rfqStores(new PersistenceProperties(true, 0, null, null, null), 64, env);
-             RfqStores on = configuration.rfqStores(new PersistenceProperties(true, 0, null, path, null), 64, env)) {
-            assertThat(off.isDurable()).isFalse();
-            assertThat(blank.isDurable()).isFalse();
-            assertThat(none.isDurable()).isFalse();
-            assertThat(on.isDurable()).isTrue();
-            assertThat(dir.resolve("events-rfq").resolve("context")).as("ADR 065: no context log").doesNotExist();
+    void topologyAsJournalIsInMemory() {
+        assertThat(configuration.rfqEventJournal(64))
+                .isInstanceOf(com.soliscode.market.transport.inprocess.InMemoryRfqEventJournal.class);
+    }
+
+    /// T-0617 (ADR 067, section 2): the poller reads RFQ's output where the gateway has a reader of it, else Topology
+    /// A's journal.
+    @Test
+    void thePollerReadsTheOutputElseTheJournal(@org.junit.jupiter.api.io.TempDir final java.nio.file.Path dir) {
+        org.springframework.beans.factory.support.StaticListableBeanFactory beans =
+                new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("rfqEventJournal", configuration.rfqEventJournal(64));
+        try (RfqOutputEvents output = new RfqOutputEvents(RfqGatewayDir.open(dir.toString()),
+                com.soliscode.market.rfq.RfqTradeReporter.none(), 0L)) {
+            assertThat(RfqConfiguration.pollerReader(output,
+                    beans.getBeanProvider(com.soliscode.market.api.RfqEventJournal.class))).isSameAs(output);
         }
+        assertThat(RfqConfiguration.pollerReader(null,
+                beans.getBeanProvider(com.soliscode.market.api.RfqEventJournal.class))).isNotNull();
     }
 
     @Test
@@ -379,6 +386,7 @@ class RfqConfigurationWiringTest {
         assertThat(requesterClose.windowMinDealers()).isEqualTo(1);
         assertThat(terms(RfqDealerRelationships.NONE, null, null, lists).terms(1).windowType())
                 .isEqualTo(RfqWindowType.TIMER);
+        assertThat(listed.notionalBasis()).as("no resolver: the default basis").isEqualTo(NotionalBasis.DEFAULT);
     }
 
     @Test
@@ -389,6 +397,9 @@ class RfqConfigurationWiringTest {
         when(resolver.effectiveValue(1, GroupableField.RFQ_MIN_DEALERS)).thenReturn(4);
         when(resolver.effectiveValue(2, GroupableField.RFQ_MIN_DEALERS)).thenReturn(0);
         when(resolver.effectiveValue(2, GroupableField.RFQ_QUOTE_WINDOW_TYPE)).thenReturn(RfqWindowType.MIN_DEALER);
+        NotionalBasis par = new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 10L);
+        when(resolver.notionalBasis(org.mockito.ArgumentMatchers.anyInt())).thenReturn(NotionalBasis.DEFAULT);
+        when(resolver.notionalBasis(1)).thenReturn(par);
         RfqGatewayTerms terms = terms(RfqDealerRelationships.NONE, null, resolver,
                 new DealerListLoader(registry));
 
@@ -400,6 +411,9 @@ class RfqConfigurationWiringTest {
         assertThat(two.windowDurationMs()).as("none resolved: the venue's").isEqualTo(30_000L);
         assertThat(two.windowMinDealers()).as("none resolved: 1").isEqualTo(1);
         assertThat(terms.terms(3).windowType()).as("none resolved: TIMER").isEqualTo(RfqWindowType.TIMER);
+        assertThat(one.notionalBasis()).as("ADR 067: the instrument's notional basis, as the gateway counts it")
+                .isEqualTo(par);
+        assertThat(two.notionalBasis()).isEqualTo(NotionalBasis.DEFAULT);
     }
 
     @Test

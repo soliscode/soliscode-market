@@ -12,6 +12,8 @@ Builds ADR 054 decision 8 (RFQ has a cluster and a log of its own) and decision 
 (sections 2, 5 and 6), [ADR 057](057-several-gateways.md) (RFQ with several gateways) and
 [ADR 062](062-settlement-from-the-output.md) section 4 (RFQ's settlement source).
 
+> **Changed by [ADR 067](067-rfq-consumers-read-the-output.md)** (T-0617, ADR 054 step 7b-2; built 2026-12-09): the gateway's copy of RFQ's output (`RfqOutputCopier`, `<event-log-path>-rfq/events`) is gone: the response poller reads RFQ's output itself, its position a record number, and audit, settlement, the event feed, drop copy, market data and the aggregation replicas read the output too (sections 5, 7 and 8). The copier's prints and its WARN are gone, and the refusals of a one-host `audit` role and of `drop-copy` beside `rfq-member` are lifted. `market.rfq.cluster.journal-path` is replaced by `market.rfq.cluster.gateway-dir`. "As built", section 8, is corrected: Topology B's relays have always printed RFQ trades, through the primary pump.
+
 ## Context
 
 - **RFQ runs inside the gateway process** in every topology: the engine thread drains an in-process queue fed by the
@@ -179,7 +181,8 @@ Builds ADR 054 decision 8 (RFQ has a cluster and a log of its own) and decision 
   would reopen a halted instrument.) An RFQ cluster's first start knows no closed instrument until a change reaches
   it, as `master`'s engine at its first start does (filed: #625).
 - **Every gateway reads RFQ's whole output** from a member's recording (`OutputFollower`, the reader's rule of
-  ADR 055: a follower when there is one) and **copies it into its local RFQ journal** (`RfqOutputCopier`), each event
+  ADR 055: a follower when there is one) and **copies it into its local RFQ journal** (`RfqOutputCopier`; gone since
+  ADR 067, where the poller reads the output itself, its position a record number), each event
   with its record number and log incarnation (two new `RfqEvent` fields, 0 outside a cluster), from the record after
   the journal's last place (the incarnation and record number of its last event). The response poller reads that
   journal as ADR 048 section 2 says (its `reported` position, the context records from the journal's start).
@@ -224,21 +227,22 @@ Builds ADR 054 decision 8 (RFQ has a cluster and a log of its own) and decision 
   from `market.rfq.cluster.base-port`), the gateway connected to it as producer 1. The Chronicle command log goes
   (`<event-log-path>-rfq/commands`: a directory found there refuses the start, naming it); the journal at
   `<event-log-path>-rfq/events` stays, as the gateway's copy, so its readers (audit, settlement, the event feed) read
-  it as today until #617.
+  it as today until #617 (ADR 067: the journal is gone, and every reader reads RFQ's output).
 - **Orchestrated deployments** (every manifest kind) run RFQ only in the role **`rfq-member`**, one or three of them
   (its ports `aeronBasePort + 400 + 10 × member`, its directory `<transportRoot>/rfq-cluster/member-<id>`); each
   gateway is given `market.transport.rfq-channel.cluster.*` (its members' ingress endpoints and archives) and runs the
   RFQ gateway (client, copier, poller). The roles `rfq-active` and `rfq-standby`, which never ran, go; a manifest
   naming them is refused. The refusal of RFQ with several gateways goes. **Until #617, RFQ's journal readers that
   write venue-wide records (audit and best execution, settlement, the event feed) run on gateway 1 only**; the
-  refusal of RFQ beside the drop-copy role stays (#617 lifts it).
+  refusal of RFQ beside the drop-copy role stays (#617 lifts it: ADR 067).
 
 ### 8. Market data's trade prints
 
 The engine's trade reporter (`RfqTradeReporter`, its print channel to the market-data pump) moves from the engine to
 the copier on gateway 1: it prints a trade when it copies its requester's `TRADE_EXECUTED` record, as the engine
 printed it when it made it. A copy made while catching up prints nothing (as ADR 065 section 1's replay). Topology A
-keeps the engine's.
+keeps the engine's. (ADR 067: the copier's prints are gone; the poller's reader, or an orchestrated
+`market-data-primary`'s own reader, prints from RFQ's output.)
 
 ### 9. The edge cases left on #614 by T-0310's reviews
 
@@ -323,11 +327,13 @@ Built as the sections above say, with these departures and details:
   run a media driver of their own for RFQ (`RfqClientDriver`). The roles `rfq-active` and `rfq-standby` stay in
   the orchestrator's list of roles, refused by the validator, so that the roles after them keep their Aeron
   ports; `rfq-member` is last.
-- **Section 8.** Where market data runs in a process of its own (every orchestrated deployment, Topology B's
-  relay), gateway 1 has no market-data pump and RFQ's trades are not printed (it says so at its start, WARN) until
-  market data reads RFQ's output (T-0617). **Audit:** an orchestrated one-host manifest with an `audit` role (which
-  records matching's queue, the session process then recording nothing) is refused beside `rfq-member` until audit
-  reads RFQ's output (T-0617).
+- **Section 8.** Where market data runs in a process of its own (every orchestrated deployment), gateway 1 has no
+  market-data pump and RFQ's trades are not printed (it says so at its start, WARN) until market data reads RFQ's
+  output (T-0617). **Topology B's relays are not among them** (corrected by ADR 067): the session process runs the
+  primary pump (`topology-b-primary`), which forwards each RFQ print to the relays. **Audit:** an orchestrated
+  one-host manifest with an `audit` role (which records matching's queue, the session process then recording
+  nothing) is refused beside `rfq-member` until audit reads RFQ's output (T-0617). ADR 067 built both: the WARN and
+  the refusal are gone.
 - **Section 9, the totals at a start.** The RFQ trades a gateway's journal holds up to its poller's start (a
   gateway joining the cluster copies the log from its start; one restarting reads a durable journal) count in its
   positions at the start, and those after the journal's last end-of-day cut in its daily volumes too; the catch-up

@@ -119,6 +119,12 @@ public final class SessionJournalPosition implements AutoCloseable {
         LONGS.setRelease(map, REBUILD_FROM, position);
     }
 
+    /// T-0617 (ADR 067, section 2): writes the file's pages to the disk now, so that what was written before
+    /// survives a crash of the machine before what is written after it.
+    public void force() {
+        map.force();
+    }
+
     @Override
     public void close() {
         try {

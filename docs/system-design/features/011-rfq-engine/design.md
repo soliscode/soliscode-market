@@ -2642,11 +2642,13 @@ flowchart LR
 
 ### Settlement
 
+*Since T-0617 (ADR 067) RFQ's settlement source on RFQ's cluster is RFQ's output (`RfqSettlementRecords`), and `RfqSettlementJournal` is gone: "RFQ's consumers on RFQ's output", below.*
+
 One settlement file per date, from two sources:
 
 | | Matching | RFQ |
 |---|---|---|
-| Records, with persistence | `SettlementEventLog` (matching's Chronicle journal) | `RfqSettlementJournal` (market-app): a reader of the RFQ event journal opened for each read |
+| Records, with persistence | `SettlementEventLog` (matching's Chronicle journal) | `RfqSettlementJournal` (market-app): a reader of the RFQ event journal opened for each read; since T-0617 `RfqSettlementRecords`, over RFQ's output |
 | Records, without | `InProcessSettlementCapture` (the outbound poller) | a second `InProcessSettlementCapture`, filled through `acceptRfq` by the RFQ response poller's trade listener (`onJournaled`) with each `TRADE_EXECUTED` leg and `EOD_CUT`, released as matching's (T-0271) |
 | Day ends (T-0599: nothing saved; until then committed cuts, `FileEodWatermark(outputDir, 0)` and `(outputDir, 15)`) | each shard's `DAY_CLOSED` records that closed (`RecordDayEnds`; on a matching cluster one source for each shard) | its `EOD_CUT` markers, each a range from the marker before it (`RecordDayEnds`) |
 
@@ -2693,7 +2695,7 @@ there.
 | Shape | Process | Matching source | RFQ source |
 |-------|---------|-----------------|------------|
 | A | the venue's one process | poller feed (outbound poller's execution listener) | poller feed (the RFQ poller, per leg) |
-| B, matching's event log on disk (`market.persistence.enabled`, `event-log-path`) | the process with the `audit` profile | the event log (`ChronicleEventLogTailer`), durable | the RFQ journal (`<event-log-path>-rfq/events`), durable |
+| B, matching's event log on disk (`market.persistence.enabled`, `event-log-path`) | the process with the `audit` profile | the event log (`ChronicleEventLogTailer`), durable | the RFQ journal (`<event-log-path>-rfq/events`), durable; since T-0617 RFQ's output (`RfqAuditSource`), by identity |
 | B orchestrated (`ROLE_DRIVEN`, matching channel `CHRONICLE`) | the `audit` role's process | the matching transport's events queue (`<transport-root>/matching/events`, read-only, decoded by the transport's codec: `ChronicleTransportEventReader`, new in market-transport), durable. `ManifestHostResolver` passes the audit role the channel's type and root | none: RFQ does not run in an orchestrated deployment yet |
 | C (`ROLE_DRIVEN` over Aeron, or the matching cluster) | the `session-active` process | poller feed | poller feed (the RFQ poller, where RFQ runs; on the cluster it is #310) |
 
@@ -2865,6 +2867,8 @@ time; `shard_id` and `seq_no` as before, the source and position).
 
 ### The event feed
 
+*Since T-0617 (ADR 067) the feed's RFQ source is RFQ's output, `shard-15`; `rfq-events`, `VenueSources.rfqEvents` and `market.event-feed.rfq-event-log-path` are gone: "RFQ's consumers on RFQ's output", below.*
+
 - **A fifth source**, `rfq-events`: `VenueSources.rfqEvents(dir)`, a read-only Chronicle queue with
   the RFQ journal's daily roll, decoded by `RfqEventCodec`. Its path is
   `market.event-feed.rfq-event-log-path`, default `<event-log-path>-rfq/events`. It is optional: a
@@ -2900,7 +2904,7 @@ time; `shard_id` and `seq_no` as before, the source and position).
 | `market.market-data.rfq-trade-mark.value` | printable ASCII without spaces, not empty (as built, no length limit) | `RFQ` | The value it carries |
 | `market.drop-copy.trd-sub-type.order-book` | integer from -1 | 1 | TrdSubType (829) of an order-book trade's TradeCaptureReport; -1 leaves it off |
 | `market.drop-copy.trd-sub-type.rfq` | integer from -1 | 2 | The same for an RFQ trade |
-| `market.event-feed.rfq-event-log-path` | directory | `<event-log-path>-rfq/events` | The RFQ journal the event feed reads |
+| `market.event-feed.rfq-event-log-path` | directory | `<event-log-path>-rfq/events` | The RFQ journal the event feed reads. Gone since T-0617, refused at start-up: `market.rfq.output.*` |
 | `market.audit.record` | `true`, `false` | `true` | Whether this process records audit trade records; set per process by the orchestrator so that one records |
 | `market.audit.feed-capacity` | power of two, 1,024 or more | 65,536 | Records the pollers' feed to audit holds (where audit is fed by the pollers) |
 
@@ -3465,6 +3469,8 @@ consumer.
 
 ### Kept in audit
 
+*Since T-0617 (ADR 067) audit reads RFQ's best-execution records from RFQ's output, keyed by identity (`RfqAuditSource`, Flyway `V25`); `RfqJournalSource` and `RfqStores` are gone: "RFQ's consumers on RFQ's output", below.*
+
 As T-0307's trade records, with the same sources, positions and failure handling:
 
 - **Not in `ROLE_DRIVEN` deployments yet.** RFQ is not supported in an orchestrated deployment
@@ -3617,6 +3623,64 @@ the JDBC store is shared, as for any file the venue writes.
   restart. `RfqRestartSystemTest`: the partial record of an RFQ the restart ends. The admin API is
   called as its controller (these venues run without a web server); the Topology B ones read through
   `FileBestExecutionRecords`, as the admin API does (their profile turns the admin API off).
+
+## RFQ's consumers on RFQ's output (T-0617, ADR 067)
+
+Wherever RFQ runs on its cluster (Topologies B and C with persistence, every orchestrated deployment), RFQ keeps
+no Chronicle command log or journal: its log is the cluster's, and its events are the records of the cluster's
+recorded output. Every consumer reads that output; Topology A keeps the engine in memory, its in-memory journal
+and the pollers' feeds, as the sections above say.
+
+```mermaid
+flowchart LR
+    R[(RFQ output recording - shard 15)] --> O[RfqOutput]
+    O --> P[gateway response poller]
+    O --> A[audit - RfqAuditSource]
+    O --> S[settlement - RfqSettlementRecords]
+    O --> F[event feed - shard-15]
+    O --> D[drop-copy role]
+    O --> M[market-data-primary prints]
+    O --> G[aggregation replicas - producer 0]
+```
+
+- **One reader.** `RfqOutput` (market-aggregation) follows RFQ's cluster as one source and hands on each event
+  decoded, with its record number, log incarnation and place under shard 15. Every consumer reads from the first
+  record kept (the recording is never pruned), so the context records (`PARTICIPANT`, `RFQ_CONTEXT`) are at hand;
+  a consumer with a saved place reads them first up to its place (`contextUpTo`), then reads on from its place by
+  ADR 063's rules.
+- **The gateway.** The response poller reads the output itself (`RfqOutputEvents`): one pass at its start, the
+  records up to its reported position taken in for the context and the totals, the rest delivered. A position is
+  a record number, kept in `session-position` in the gateway's RFQ directory (`<event-log-path>-rfq`, or
+  `market.rfq.cluster.gateway-dir`) with the log's first incarnation; a fresh file, or a position of another log,
+  delivers from the first record. The venue's QuoteRespIDs to dealers are `R<n>-N<record number>`. The gateway's
+  copy (`RfqOutputCopier`, the journal at `<event-log-path>-rfq/events`) is gone; a directory holding `events` or
+  `commands` refuses the start, and so does `market.rfq.cluster.journal-path`.
+- **Market data.** Each RFQ trade is printed once, from its requester's `TRADE_EXECUTED` leg, never while a reader
+  catches up: by the poller's reader where market data runs in the gateway's process (Topology B's relays receive
+  it from the primary pump), and by `market-data-primary`'s own reader in an orchestrated deployment (FIX market
+  data; the SBE line carries no RFQ print there).
+- **Audit** (`RfqAuditSource`): trade legs and best-execution records, keyed by the record's identity (Flyway
+  `V25` keys `market_rfq_best_execution` as `market_trade_records`), its place under `(15, first incarnation)`.
+  It runs on gateway 1, or in a one-host `audit` role (`market.audit.rfq.record`), which is now allowed beside
+  `rfq-member`.
+- **Settlement** (`RfqSettlementRecords`): legs as fills and `EOD_CUT` markers as day ends, by record number, on
+  gateway 1.
+- **The event feed:** source `shard-15`, its place in `output-places`, its cold start resetting RFQ's part of
+  `trade-stats` only; RFQ's `trades` rows are keyed `<incarnation hex>:15:<command number>:<n>`. A Topology B
+  feed reads RFQ only when given `market.rfq.output.*` and the venue's `market.rfq.cluster.base-port`.
+- **Drop copy:** the `drop-copy` role reads RFQ's output with a reader of its own and reports each trade to each
+  side's firm (now allowed beside `rfq-member`); off a matching cluster the session process's drop copy is fed by
+  the poller.
+- **The aggregation replicas** count each leg under RFQ's producer slot (producer 0), with the notional basis the
+  legs carry (RFQ schema 21), and leave that slot out of their publications and read-back answers; the gateways
+  count RFQ legs themselves, as before.
+- **`EOD_CUT`** carries a venue command id of the sending gateway, admitted once by RFQ's service and reported by
+  the journal-only record `VENUE_COMMAND_TAKEN` (20); the end-of-day run sends no RFQ cut until RFQ's settlement
+  source has read the output to its end.
+- **Settings:** `market.rfq.output.hosts`, `.base-port`, `.host`, `.replay-endpoint`, `.aeron-dir` (a process
+  that reads RFQ's output and is not a gateway; the orchestrator sets them), `market.rfq.cluster.gateway-dir`,
+  `market.audit.rfq.record`. `market.rfq.cluster.journal-path` and `market.event-feed.rfq-event-log-path` are
+  refused.
 
 ## High Availability (Topology B/C)
 

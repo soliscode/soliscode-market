@@ -44,11 +44,15 @@ class TradeStatsProjectionTest {
     private static final long F2 = 9L << 20 | 1L;
     private static final int OTHER_INSTRUMENT = 8;
     private static final long NANOS_PER_MILLI = 1_000_000L;
+    /// T-0617 (ADR 067, section 8): RFQ's source gives each record's identity: here incarnation `abc`, command
+    /// number ten times the record number, count 2.
+    private static final EventId.Current RFQ_IDS = srcSeq -> EventId.ofOutput(0xabcL, 15, srcSeq * 10, 2);
 
     private final SbeCodec codec = new SbeCodec();
     private final AtomicLong now = new AtomicLong(1_000L);
     private final InMemoryFeedSink sink = new InMemoryFeedSink();
-    private final TradeStatsProjection projection = new TradeStatsProjection(codec, 0L, 64, now::get);
+    private final TradeStatsProjection projection = new TradeStatsProjection(codec, 0L, 64, now::get)
+            .rfqEventIds(RFQ_IDS);
     private long seq;
 
     @Test
@@ -131,7 +135,7 @@ class TradeStatsProjectionTest {
     @Test
     @DisplayName("a bust of a fill older than the history is skipped")
     void aBustOfAFillOlderThanTheHistoryIsSkipped() {
-        TradeStatsProjection small = new TradeStatsProjection(codec, 0L, 2, now::get);
+        TradeStatsProjection small = new TradeStatsProjection(codec, 0L, 2, now::get).rfqEventIds(RFQ_IDS);
         for (int i = 1; i <= 6; i++) {
             command(small, i, i % 2 == 1 ? Side.BUY : Side.SELL);
         }
@@ -190,7 +194,8 @@ class TradeStatsProjectionTest {
 
     @Test
     void rowsAreConflatedPerInterval() {
-        TradeStatsProjection conflated = new TradeStatsProjection(codec, 250L, 64, now::get);
+        TradeStatsProjection conflated = new TradeStatsProjection(codec, 250L, 64, now::get)
+                .rfqEventIds(RFQ_IDS);
         command(conflated, 1, Side.BUY);
         command(conflated, 2, Side.SELL);
         long before = sink.operations();
@@ -237,10 +242,13 @@ class TradeStatsProjectionTest {
             InMemoryFeedSink.Event record = records.get(i);
             assertThat(record.key()).isEqualTo(Integer.toString(INSTRUMENT));
             assertThat(record.record().version()).isEqualTo(4);
-            assertThat(record.record().srcSeq()).as("srcSeq is the RFQ journal index").isEqualTo(i + 1L);
+            assertThat(record.record().srcSeq()).as("srcSeq is the output record's number").isEqualTo(i + 1L);
             assertThat(record.record().fields()).containsEntry("mechanism", "RFQ")
-                    .containsEntry("eventId", "q:15:" + (i + 1L)).containsEntry("shard", 15L)
-                    .containsEntry("commandNo", i + 1L).containsEntry("instrumentId", (long) INSTRUMENT)
+                    .as("T-0617: the output record's identity")
+                    .containsEntry("eventId", "abc:15:" + (i + 1L) * 10 + ":2")
+                    .containsEntry("incarnation", "abc").containsEntry("shard", 15L)
+                    .containsEntry("commandNo", (i + 1L) * 10).containsEntry("n", 2L)
+                    .containsEntry("instrumentId", (long) INSTRUMENT)
                     .containsEntry("side", i == 0 ? "BUY" : "SELL").containsEntry("execType", "FILL")
                     .containsEntry("tradeId", 51L).containsEntry("rfqId", 151L).containsEntry("quoteId", 251L)
                     .containsEntry("px", px(101L)).containsEntry("qty", 25L).containsEntry("leavesQty", 0L)
@@ -290,11 +298,11 @@ class TradeStatsProjectionTest {
     @Test
     @DisplayName("a feed resumed between an rfq trades legs does not count the second")
     void aFeedResumedBetweenAnRfqTradesLegsDoesNotCountTheSecond() {
-        TradeStatsProjection before = new TradeStatsProjection(codec, 0L, 64, now::get);
+        TradeStatsProjection before = new TradeStatsProjection(codec, 0L, 64, now::get).rfqEventIds(RFQ_IDS);
         rfqLeg(before, Side.BUY.wireValue(), 51L, 100, 10, 5_000L);
         byte[] state = before.saveState();
 
-        TradeStatsProjection resumed = new TradeStatsProjection(codec, 0L, 64, now::get);
+        TradeStatsProjection resumed = new TradeStatsProjection(codec, 0L, 64, now::get).rfqEventIds(RFQ_IDS);
         resumed.restoreState(state);
         rfqLeg(resumed, Side.SELL.wireValue(), 51L, 100, 10, 5_000L);
         resumed.rfqEvents().onTick(now.get(), sink);
@@ -394,11 +402,11 @@ class TradeStatsProjectionTest {
     /// Runs the steps, saving and restoring into a fresh projection after `cut` steps (-1: never).
     private Map<String, Object> run(final List<Consumer<TradeStatsProjection>> steps, final int cut) {
         InMemoryFeedSink out = new InMemoryFeedSink();
-        TradeStatsProjection target = new TradeStatsProjection(codec, 0L, 64, now::get);
+        TradeStatsProjection target = new TradeStatsProjection(codec, 0L, 64, now::get).rfqEventIds(RFQ_IDS);
         for (int i = 0; i < steps.size(); i++) {
             if (i == cut) {
                 byte[] state = target.saveState();
-                target = new TradeStatsProjection(codec, 0L, 64, now::get);
+                target = new TradeStatsProjection(codec, 0L, 64, now::get).rfqEventIds(RFQ_IDS);
                 target.restoreState(state);
             }
             steps.get(i).accept(target);
@@ -608,7 +616,7 @@ class TradeStatsProjectionTest {
     void aParkedReportKeepsItsIdentityAcrossACheckpoint() {
         fill(3, 101, 4, F2, 0); // parked: order 3's command not read yet
         byte[] state = projection.saveState();
-        TradeStatsProjection restored = new TradeStatsProjection(codec, 0L, 64, now::get);
+        TradeStatsProjection restored = new TradeStatsProjection(codec, 0L, 64, now::get).rfqEventIds(RFQ_IDS);
         restored.restoreState(state);
         command(restored, 3, Side.SELL);
 

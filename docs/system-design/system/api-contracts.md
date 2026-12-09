@@ -347,6 +347,18 @@ journal entry of another version is refused at start, naming the directory to mo
   trade it follows both legs, which carry the check id). Every event's participant is the RFQ
   participant number.
 
+**As built (T-0617, ADR 067).** Schema version 21; RFQ's snapshot version 2. Since T-0617 nothing outside Topology A
+writes an RFQ command log or event journal: RFQ's log is its cluster's, and its events are its output records.
+- **`TRADE_EXECUTED`** carries the trade's notional basis: the price basis (1 per unit, 2 percent of par) and the
+  contract multiplier, the instrument's at the gateway that sent the request (in the request's terms; a list's
+  lines carry their own). Every other event carries the default (per unit, multiplier 1). An entry with another
+  basis code, or a multiplier below 1, is refused.
+- **`EOD_CUT`** (command 13) carries a venue command id of the sending gateway (`[0:1][producer:12][count:51]`, ADR
+  061) in `rfqId`; the `EOD_CUT` marker (event 14) carries it in `tradeId`. RFQ's service admits a cut once: an id at
+  or below its producer's mark writes nothing. Id 0 (Topology A, the admin process) is always taken.
+- **New journal-only record `VENUE_COMMAND_TAKEN` (20)**, never sent to a session: written by RFQ's service when it
+  admits a venue command with an id other than 0, the id in `tradeId`, under the command's number.
+
 **FIX 4.4 deviation — MDEntryType=B (TradeVolume):** `MDEntryType=B` (TradeVolume) is defined in FIX 4.4 but its use within `MarketDataSnapshotFullRefresh` (35=W) — as SESSION_STATS last-trade volume — is non-standard; this deviation should be disclosed in FIX certification.
 
 ### AdminCommand (Admin Process → Target Process)
@@ -659,7 +671,8 @@ Where the venue still differs:
   `(1 << 62) | (0x3FFF << 48) | p`, `p` the fill's position in the RFQ event journal, and both fills
   of a trade carry one trade id in SecondaryExecID (527). RFQ ids, quote ids and ExecIDs never repeat across
   restarts of a venue with persistence (Topology B/C); Topology A starts afresh (T-0306, ADR 048).
-- The QuoteRespIDs the venue sends dealers are `R<n>-N<p>`, `p` the notice's journal position.
+- The QuoteRespIDs the venue sends dealers are `R<n>-N<p>`, `p` the notice's journal position; on RFQ's
+  cluster (T-0617, ADR 067) `p` is the notice's record number in RFQ's output.
 - What losing dealers are told when an RFQ trades is the instrument's `dealer-feedback` level
   (T-0314, "What losing dealers learn" below).
 
@@ -1103,7 +1116,7 @@ models", numbered as sent), since a line naming the requester would name it on e
   disconnected" to the requester (QuoteStatusReport 297=6) and to every dealer it invited (QuoteResponse 694=6),
   and "Quote withdrawn: the dealer disconnected" for its dealers' quotes, sent at logon as above; in the
   one-gateway Topologies B and C that is every RFQ, as "Venue restarted" was. Under `REBUILD` (one gateway only)
-  they go on. ExecIDs and trade ids come from RFQ's output record (`<incarnation hex>…`, as a matching shard's),
+  they go on. Every consumer of RFQ's trades reads RFQ's output (T-0617, ADR 067). ExecIDs and trade ids come from RFQ's output record (`<incarnation hex>…`, as a matching shard's),
   and do not repeat after its directories are moved away; an RFQ trade's market-data print still carries the bare
   trade number (the plugin API's `TradePrintEvent.tradeIncarnation` is 0 for an RFQ trade; #628). A gateway sends
   RFQ messages only to the sessions reference data assigns to it.
@@ -1527,11 +1540,15 @@ On a venue whose matching runs as a cluster, each member records its shard's out
 
 A reader whose place is past the end of a member's recording waits: that member's recording may be behind the one that the reader read before.
 
+**RFQ's output recording (T-0614, T-0617; ADR 066, ADR 067)** is recorded the same way by each `rfq-member` (shard 15, records up to 32 KiB, reassembled from fragments), and never pruned. Its readers, each from a follower by the same rules, and each from the first record kept: every RFQ gateway's response poller (its position a record number), audit (gateway 1, or a one-host `audit` role), settlement (gateway 1), the event feed (source `shard-15`), the `drop-copy` role, an orchestrated `market-data-primary` (RFQ's trade prints) and the aggregation replicas. A process that reads it and is not a gateway is given RFQ's cluster under `market.rfq.output.*`. A reader with a saved place first reads the context records up to it, then reads on from it by the rules below.
+
 **T-0524 (ADR 063, section 1): the rules of the venue's consumers.** Audit and the event feed keep a place for each shard and each log (by the log's first incarnation): a new log starts at its first record; with no place, a reader starts at the first record kept and says so. Behind the kept output on every follower, the reader stops with the record it needs, the recording's first and how many are gone between. Ahead of a fork it stops, unless the operator lists the fork in `market.output.resume-after-fork` (`<shard>:<incarnation hex>`): audit then takes up at the fork's record, and the feed starts every shard again from its first record kept. Records of `PRICE_REFERENCE` (with session 0) are in the output since T-0524, for the feed; a reader that is not the feed passes them over.
 
-**Audit's keys (T-0524).** JDBC: `market_trade_records` is unique by `(shard_id, log_incarnation, seq_no, record_n)`. A row of a cluster's output: its shard, incarnation, command number (`seq_no`) and count (`record_n`), with `record_no` and `log_position`; a row of a queue (Topologies B and C, the RFQ journal): its source (0, or 15 for RFQ) and queue index, with incarnation and count 0; a row fed by the pollers: no key. Each shard's place in each log is in `audit_output_places (shard_id, first_incarnation, incarnation, command_no, record_n, record_no, log_position, updated_at)`. Files: each CSV line ends `…,source,position,logIncarnation,count,recordNumber,logPosition` (the incarnation in hex; the four 0 for a queue's record), and a JSON line has the same four fields; the places are in `output-places`.
+**Audit's keys (T-0524).** JDBC: `market_trade_records` is unique by `(shard_id, log_incarnation, seq_no, record_n)`. A row of a cluster's output: its shard, incarnation, command number (`seq_no`) and count (`record_n`), with `record_no` and `log_position`; RFQ's rows are its output's, shard 15 (T-0617); a row of a queue (Topologies B and C's matching event log; before T-0617 also the RFQ journal, source 15): its source and queue index, with incarnation and count 0; a row fed by the pollers: no key. Each shard's place in each log is in `audit_output_places (shard_id, first_incarnation, incarnation, command_no, record_n, record_no, log_position, updated_at)`. Files: each CSV line ends `…,source,position,logIncarnation,count,recordNumber,logPosition` (the incarnation in hex; the four 0 for a queue's record), and a JSON line has the same four fields; the places are in `output-places`.
 
-**The event feed's `trades` (T-0524).** Record version 4: `eventId` (the field a reader drops repeats by) in place of `eventSeqNo` and `rfqEventSeqNo`, with its parts `incarnation` (hex), `shard`, `commandNo` and `n`. A cluster's record: `<incarnation hex>:<shard>:<command number>:<n>`; a queue's: `q:0:<event-log index>` or, for an RFQ leg, `q:15:<journal index>`. The key is the instrument, as before (ADR 037, rule 5).
+**Audit's best-execution keys (T-0617, ADR 067).** `market_rfq_best_execution` gains `log_incarnation`, `record_n`, `record_number` and `log_position`, and is unique by `(shard_id, log_incarnation, seq_no, record_n)` in place of `(shard_id, seq_no)` (Flyway `V25`; earlier rows of a queue get incarnation and count 0). A best-execution line of the audit files carries the same identity, and a line is a repeat by identity. RFQ's place is the output place `(15, first incarnation)` in `audit_output_places` or `output-places`; `audit_watermarks` row 15 and `position-15` are no longer written.
+
+**The event feed's `trades` (T-0524).** Record version 4: `eventId` (the field a reader drops repeats by) in place of `eventSeqNo` and `rfqEventSeqNo`, with its parts `incarnation` (hex), `shard`, `commandNo` and `n`. A cluster's record: `<incarnation hex>:<shard>:<command number>:<n>`; a queue's: `q:0:<event-log index>`. An RFQ leg (T-0617): `<incarnation hex>:15:<command number>:<n>`, from RFQ's output (the `q:15:<journal index>` form is gone). The key is the instrument, as before (ADR 037, rule 5).
 
 #### A matching shard's log entry and the client block (T-0520 and T-0543, ADR 054 steps 2 and 3)
 

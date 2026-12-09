@@ -52,7 +52,9 @@ public interface RfqEvent {
 
     /// T-0307 (ADR 049): no FIX message, never sent: the end of a business date in the RFQ event
     /// journal, written for the end-of-day run's [RfqCommandType#EOD_CUT]. [#price] is the date as
-    /// `yyyymmdd`. Settlement dates an RFQ trade by the first of these after it.
+    /// `yyyymmdd`. Settlement dates an RFQ trade by the first of these after it. ADR 067 (T-0617, section 6):
+    /// [#tradeId] is the cut's venue command id ([VenueCommandIds], [RfqCommand#rfqId] of the cut), 0 for none,
+    /// whether the marker is written at once or once a held cut is released.
     int EOD_CUT = 14;
 
     /// T-0309 (RQ-9): no FIX message, never sent: an RFQ's best-execution record, journaled once when the
@@ -83,6 +85,12 @@ public interface RfqEvent {
     /// RFQ's end or a start. [#checkId] is the check, [#rfqId] its RFQ, [#status] the outcome
     /// ([#RISK_TRADED], [#RISK_REFUSED] or [#RISK_ENDED]). After a trade it follows both legs.
     int RISK_RESOLVED = 19;
+
+    /// ADR 067 (T-0617, section 6): no FIX message, never sent to a client: RFQ's cluster admitted a venue command
+    /// (an [RfqCommandType#EOD_CUT] with a venue command id), written under the command's number before the
+    /// command is applied. [#tradeId] is the command's venue id ([VenueCommandIds]). A repeat (an id at or below
+    /// its producer's mark) is passed over and writes nothing, this record included.
+    int VENUE_COMMAND_TAKEN = 20;
 
     /// ADR 065: an [#RFQ_CONTEXT]'s [#clientIdKind]: a requester's QuoteReqID (131).
     int CLIENT_ID_QUOTE_REQ_ID = 1;
@@ -379,5 +387,32 @@ public interface RfqEvent {
     /// @return the log incarnation, or 0
     default long logIncarnation() {
         return 0L;
+    }
+
+    /// ADR 067 (T-0617, section 10): on a fill ([#TRADE_EXECUTED]), the price basis of the RFQ's instrument at the
+    /// gateway that sent the request, kept by the engine with the RFQ; [PriceBasis#PER_UNIT] (the default basis's)
+    /// on every other event.
+    ///
+    /// @return the price basis
+    default PriceBasis priceBasis() {
+        return NotionalBasis.DEFAULT.priceBasis();
+    }
+
+    /// ADR 067 (T-0617, section 10): on a fill ([#TRADE_EXECUTED]), the contract multiplier of the RFQ's
+    /// instrument at the gateway that sent the request; 1 (the default basis's) on every other event.
+    ///
+    /// @return the multiplier, 1 or more
+    default long multiplier() {
+        return NotionalBasis.DEFAULT.multiplier();
+    }
+
+    /// ADR 067 (T-0617, section 10): [#priceBasis] and [#multiplier] as one basis, for a fill's notional.
+    ///
+    /// @return the notional basis; [NotionalBasis#DEFAULT] when both are the default's
+    default NotionalBasis notionalBasis() {
+        PriceBasis basis = priceBasis();
+        long multiplier = multiplier();
+        return basis == NotionalBasis.DEFAULT.priceBasis() && multiplier == NotionalBasis.DEFAULT.multiplier()
+                ? NotionalBasis.DEFAULT : new NotionalBasis(basis, multiplier);
     }
 }

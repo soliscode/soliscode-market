@@ -24,11 +24,13 @@ import com.soliscode.market.aggregation.OutputFollower;
 import com.soliscode.market.api.Codec;
 import com.soliscode.market.api.MatchingCommand;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.eventfeed.EventId;
 import com.soliscode.market.eventfeed.FeedRuntime;
 import com.soliscode.market.eventfeed.FeedStatus;
 import com.soliscode.market.eventfeed.VenuePaths;
 import com.soliscode.market.eventfeed.checkpoint.FileCheckpointStore;
 import com.soliscode.market.eventfeed.cluster.ClusterOutput;
+import com.soliscode.market.eventfeed.cluster.RfqFeedSource;
 import com.soliscode.market.eventfeed.reference.AdminRestSnapshotSource;
 import com.soliscode.market.eventfeed.reference.AdminSnapshotSource;
 import com.soliscode.market.eventfeed.source.VenueSources;
@@ -56,8 +58,8 @@ public final class EventFeedService implements AutoCloseable {
 
     private final FeedRuntime runtime;
     private final KafkaFeedSink sink;
-    /// T-0524: the embedded media driver of a feed that reads a matching cluster, or `null`.
-    private final @Nullable MediaDriver driver;
+    /// T-0524: the embedded media drivers of a feed that reads a matching cluster (T-0617: or RFQ's), none else.
+    private final List<MediaDriver> drivers;
     private final Thread thread;
     private volatile boolean running;
     private volatile @Nullable Throwable crash;
@@ -71,31 +73,72 @@ public final class EventFeedService implements AutoCloseable {
 
     /// Builds the feed from its settings; nothing runs until [#start]. T-0524 (ADR 063, section 4): with
     /// `market.event-feed.cluster.ingress-endpoints` set, the feed reads a matching cluster's output
-    /// ([ClusterFeedSettings]); else Topology B's queues.
+    /// ([ClusterFeedSettings]); else Topology B's queues. T-0617 (ADR 067, section 8): in both, with
+    /// `market.rfq.output.hosts` set, RFQ's output is a source too ([RfqOutputSettings]).
     ///
     /// @param props the `market.event-feed.*` settings
     /// @param environment the settings, for the cluster's
+    /// @throws IllegalStateException if a setting this release no longer has is given
     public EventFeedService(final EventFeedProperties props, final Environment environment) {
+        RfqOutputSettings.refuseGoneSettings(environment);
         this.sink = new KafkaFeedSink(new FeedTopics(props.topicPrefix(), props.venueId()), settings(props));
-        if (ClusterFeedSettings.reads(environment)) {
-            MediaDriver embedded = ClusterFeedSettings.launchDriver(environment);
-            this.driver = embedded;
-            this.runtime = clusterRuntime(props, environment, embedded.aeronDirectoryName());
-        } else {
-            this.driver = null;
-            this.runtime = queueRuntime(props);
+        List<MediaDriver> launched = new ArrayList<>();
+        try {
+            if (ClusterFeedSettings.reads(environment)) {
+                MediaDriver embedded = ClusterFeedSettings.launchDriver(environment);
+                launched.add(embedded);
+                RfqFeedSource rfq = rfqSource(environment, embedded, launched, false);
+                this.runtime = clusterRuntime(props, environment, embedded.aeronDirectoryName(), rfq);
+            } else {
+                RfqFeedSource rfq = rfqSource(environment, null, launched, true);
+                this.runtime = queueRuntime(props, rfq);
+            }
+        } catch (final RuntimeException e) {
+            launched.forEach(MediaDriver::close);
+            sink.close();
+            throw e;
         }
+        this.drivers = List.copyOf(launched);
         this.thread = new Thread(this::loop, "event-feed");
     }
 
-    /// The feed over a matching cluster's output: the shards' events and books, and the admin broadcast and the RFQ
-    /// journal where their paths are set.
+    /// T-0617 (ADR 067, section 8): the feed's source over RFQ's output, or `null` (said at the start) when
+    /// `market.rfq.output.hosts` is not set.
+    private static @Nullable RfqFeedSource rfqSource(final Environment environment, final @Nullable MediaDriver running,
+            final List<MediaDriver> launched, final boolean queueRuntime) {
+        if (!RfqOutputSettings.reads(environment)) {
+            RfqOutputSettings.Notice notice = RfqOutputSettings.withoutRfq(queueRuntime);
+            if (notice.warn()) {
+                LOG.warn(notice.text());
+            } else {
+                LOG.info(notice.text());
+            }
+            return null;
+        }
+        String aeronDirectory;
+        if (running == null || RfqOutputSettings.ownDriver(environment, running.aeronDirectoryName())) {
+            MediaDriver own = RfqOutputSettings.launchDriver(environment);
+            launched.add(own);
+            aeronDirectory = own.aeronDirectoryName();
+        } else {
+            aeronDirectory = running.aeronDirectoryName();
+        }
+        return new RfqFeedSource(RfqFeedSource.readersOf(RfqOutputSettings.follower(environment, aeronDirectory)),
+                resumeAfterFork(environment));
+    }
+
+    private static OutputFollower.ForkList resumeAfterFork(final Environment environment) {
+        return OutputFollower.ForkList.parse(environment.getProperty("market.output.resume-after-fork", ""));
+    }
+
+    /// The feed over a matching cluster's output: the shards' events and books, the admin broadcast where its path
+    /// is set, and RFQ's output where it is read.
     private FeedRuntime clusterRuntime(final EventFeedProperties props, final Environment environment,
-            final String aeronDirectory) {
+            final String aeronDirectory, final @Nullable RfqFeedSource rfq) {
         ClusterOutput output = new ClusterOutput(ClusterFeedSettings.follower(environment, aeronDirectory),
-                OutputFollower.ForkList.parse(environment.getProperty("market.output.resume-after-fork", "")));
+                resumeAfterFork(environment));
         VenueProjections projections = VenueProjections.standardForOutput(adminSnapshots(props),
-                System::currentTimeMillis, output);
+                System::currentTimeMillis, output, rfq != null ? rfq : EventId.Current.NONE);
         FeedRuntime.Builder builder = FeedRuntime.builder();
         List<Path> venueDirs = new ArrayList<>();
         String admin = props.adminBroadcastPath();
@@ -104,10 +147,9 @@ public final class EventFeedService implements AutoCloseable {
             venueDirs.add(Path.of(admin));
         }
         builder.source(output.events(), projections.eventLog());
-        String rfq = props.rfqEventLogPath();
-        if (rfq != null && !rfq.isBlank()) {
-            builder.source(VenueSources.rfqEvents(Path.of(rfq)), projections.rfqEvents());
-            venueDirs.add(Path.of(rfq));
+        if (rfq != null) {
+            builder.source(rfq, projections.rfqEvents());
+            output.rfq(rfq);
         }
         return builder.source(output.books(), projections.bookChanged())
                 .stateful(projections.stateful())
@@ -120,17 +162,18 @@ public final class EventFeedService implements AutoCloseable {
                 .build();
     }
 
-    /// The feed over Topology B's queues.
-    private FeedRuntime queueRuntime(final EventFeedProperties props) {
-        Path eventLog = required(props.eventLogPath(), "event-log-path");
-        String rfqEventLog = props.rfqEventLogPath();
-        VenuePaths paths = new VenuePaths(required(props.commandLogPath(), "command-log-path"), eventLog,
-                required(props.adminBroadcastPath(), "admin-broadcast-path"),
-                rfqEventLog == null || rfqEventLog.isBlank()
-                        ? VenuePaths.defaultRfqEventLogDir(eventLog) : Path.of(rfqEventLog));
-        return VenueFeed.builder(paths,
-                        VenueProjections.standard(adminSnapshots(props), codec(props.codec()),
-                                System::currentTimeMillis))
+    /// The feed over Topology B's queues, and RFQ's output where it is read.
+    private FeedRuntime queueRuntime(final EventFeedProperties props, final @Nullable RfqFeedSource rfq) {
+        VenuePaths paths = new VenuePaths(required(props.commandLogPath(), "command-log-path"),
+                required(props.eventLogPath(), "event-log-path"),
+                required(props.adminBroadcastPath(), "admin-broadcast-path"));
+        VenueProjections projections = VenueProjections.standard(adminSnapshots(props), codec(props.codec()),
+                System::currentTimeMillis, rfq != null ? rfq : EventId.Current.NONE);
+        FeedRuntime.Builder builder = VenueFeed.builder(paths, projections);
+        if (rfq != null) {
+            builder.source(rfq, projections.rfqEvents()).stateful(List.of(rfq));
+        }
+        return builder
                 .sink(sink)
                 .checkpointStore(new FileCheckpointStore(required(props.checkpointFile(), "checkpoint-file"),
                         paths.all()))
@@ -205,10 +248,7 @@ public final class EventFeedService implements AutoCloseable {
                 runtime.close();
             } finally {
                 sink.close();
-                MediaDriver embedded = driver;
-                if (embedded != null) {
-                    embedded.close();
-                }
+                drivers.forEach(MediaDriver::close);
             }
         }
     }

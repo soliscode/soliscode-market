@@ -71,7 +71,7 @@ class DeploymentManifestFilesTest {
     @ValueSource(strings = {"topology-b.yaml", "topology-c.yaml", "topology-c-aggregation.yaml",
         "topology-c-market-data-layer.yaml", "topology-c-two-shards.yaml", "topology-d.yaml",
         "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml", "topology-c-drop-copy.yaml",
-        "topology-c-rfq.yaml"})
+        "topology-c-rfq.yaml", "topology-c-rfq-consumers.yaml"})
     void eachSystemTestManifestValidates(final String file) throws IOException {
         ManifestValidator.ValidationResult result = validator.validate(load(file));
 
@@ -86,7 +86,7 @@ class DeploymentManifestFilesTest {
                 "topology-b.yaml", "topology-c.yaml", "topology-c-aggregation.yaml",
                 "topology-c-market-data-layer.yaml", "topology-c-two-shards.yaml", "topology-d.yaml",
                 "topology-c-two-gateways.yaml", "topology-d-spare-port.yaml", "topology-c-drop-copy.yaml",
-                "topology-c-rfq.yaml");
+                "topology-c-rfq.yaml", "topology-c-rfq-consumers.yaml");
         }
     }
 

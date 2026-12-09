@@ -23,7 +23,6 @@ import com.soliscode.market.audit.AuditFeed;
 import com.soliscode.market.audit.AuditTradeRecorder;
 import com.soliscode.market.audit.BestExecutionFeed;
 import com.soliscode.market.audit.MatchingJournalSource;
-import com.soliscode.market.audit.RfqJournalSource;
 import com.soliscode.market.audit.TradeDateFunction;
 import com.soliscode.market.session.ArtioOutboundEventPoller;
 import com.soliscode.market.session.ArtioRfqResponsePoller;
@@ -86,24 +85,11 @@ class AuditConfigurationTest {
     }
 
     @Test
-    void theRfqTradesAreReadFromTheJournalOnDisk(@TempDir final Path dir) {
-        try (RfqStores durable = RfqStores.durable(dir.resolve("events").toString())) {
-            assertThat(sources.addRfq(durable, true, RfqClientIds.NONE, 1024)).isNull();
-        }
-
-        assertThat(sources.sources()).singleElement().isInstanceOf(RfqJournalSource.class);
-        assertThat(sources.feed()).isNull();
-    }
-
-    @Test
     void theResponsePollerFeedsTheRfqTradesSharingTheOutboundPollersFeed(@TempDir final Path dir) {
         sources.addMatching(route(null, false, true, "IN_PROCESS", "", "SBE"));
         AuditFeed matchingFeed = sources.feed();
 
-        BestExecutionFeed bestExecution;
-        try (RfqStores inMemory = RfqStores.inMemory(64)) {
-            bestExecution = sources.addRfq(inMemory, true, RfqClientIds.NONE, 1024);
-        }
+        BestExecutionFeed bestExecution = sources.addRfq(true, RfqClientIds.NONE, 1024);
 
         assertThat(bestExecution).isNotNull();
         assertThat(sources.feed()).isSameAs(matchingFeed);
@@ -112,10 +98,7 @@ class AuditConfigurationTest {
 
     @Test
     void withoutTheResponsePollerNoRfqTradeIsRecorded() {
-        assertThat(sources.addRfq(null, false, RfqClientIds.NONE, 1024)).isNull();
-        try (RfqStores inMemory = RfqStores.inMemory(64)) {
-            assertThat(sources.addRfq(inMemory, false, RfqClientIds.NONE, 1024)).isNull();
-        }
+        assertThat(sources.addRfq(false, RfqClientIds.NONE, 1024)).isNull();
 
         assertThat(sources.sources()).isEmpty();
     }
@@ -128,10 +111,12 @@ class AuditConfigurationTest {
         AuditConfiguration.AuditRecording recording = new AuditConfiguration().auditTradeRecorder(
                 beans.getBeanProvider(PersistenceProperties.class), eod,
                 beans.getBeanProvider(javax.sql.DataSource.class), beans.getBeanProvider(EventLogTailerSupplier.class),
-                beans.getBeanProvider(RfqStores.class), beans,
+                beans,
                 beans.getBeanProvider(TradingSessions.class), "SINGLE_PROCESS", "IN_PROCESS", "", "SBE", 1024,
                 beans.getBeanProvider(RfqIds.class), 1024, new org.springframework.core.env.StandardEnvironment(),
-                beans.getBeanProvider(MatchingChannelCluster.class));
+                beans.getBeanProvider(MatchingChannelCluster.class), beans.getBeanProvider(RfqClusterSettings.class),
+                beans.getBeanProvider(com.soliscode.market.cluster.RfqClusterMember.class),
+                beans.getBeanProvider(RfqClientDriver.class));
 
         assertThat(recording.recorder()).isInstanceOf(AuditTradeRecorder.class);
         assertThat(recording.feed()).isNull();
@@ -150,10 +135,12 @@ class AuditConfigurationTest {
         AuditConfiguration.AuditRecording recording = new AuditConfiguration().auditTradeRecorder(
                 beans.getBeanProvider(PersistenceProperties.class), eod,
                 beans.getBeanProvider(javax.sql.DataSource.class), beans.getBeanProvider(EventLogTailerSupplier.class),
-                beans.getBeanProvider(RfqStores.class), beans,
+                beans,
                 beans.getBeanProvider(TradingSessions.class), "ROLE_DRIVEN", "IN_PROCESS", "", "SBE", 1024,
                 beans.getBeanProvider(RfqIds.class), 1024, new org.springframework.core.env.StandardEnvironment(),
-                beans.getBeanProvider(MatchingChannelCluster.class));
+                beans.getBeanProvider(MatchingChannelCluster.class), beans.getBeanProvider(RfqClusterSettings.class),
+                beans.getBeanProvider(com.soliscode.market.cluster.RfqClusterMember.class),
+                beans.getBeanProvider(RfqClientDriver.class));
 
         assertThat(recording.feed()).isNotNull();
         assertThat(recording.feedMatching()).isTrue();
@@ -170,7 +157,7 @@ class AuditConfigurationTest {
         BestExecutionFeed bestExecution = new BestExecutionFeed(1024, TradeDateFunction.UTC, RfqClientIds.NONE);
 
         AuditConfiguration.wireFeeds(new AuditConfiguration.AuditRecording(mock(AuditTradeRecorder.class), feed,
-                true, true, bestExecution, null), outbound, rfq);
+                true, true, bestExecution, null, null), outbound, rfq);
 
         verify(outbound).addExecutionListener(any(Consumer.class));
         verify(rfq).addTradeListener(any(RfqTradeListener.class));
@@ -185,11 +172,12 @@ class AuditConfigurationTest {
         AuditFeed feed = new AuditFeed(1024, TradeDateFunction.UTC);
 
         AuditConfiguration.wireFeeds(new AuditConfiguration.AuditRecording(mock(AuditTradeRecorder.class), null,
-                true, true, null, null), outbound, rfq);
+                true, true, null, null, null), outbound, rfq);
         AuditConfiguration.wireFeeds(new AuditConfiguration.AuditRecording(mock(AuditTradeRecorder.class), feed,
-                false, false, null, null), outbound, rfq);
+                false, false, null, null, null), outbound, rfq);
         AuditConfiguration.wireFeeds(new AuditConfiguration.AuditRecording(mock(AuditTradeRecorder.class), feed,
-                true, true, new BestExecutionFeed(1024, TradeDateFunction.UTC, RfqClientIds.NONE), null), null, null);
+                true, true, new BestExecutionFeed(1024, TradeDateFunction.UTC, RfqClientIds.NONE), null, null), null,
+                null);
 
         verify(outbound, never()).addExecutionListener(any(Consumer.class));
         verify(rfq, never()).addTradeListener(any(RfqTradeListener.class));
@@ -235,10 +223,12 @@ class AuditConfigurationTest {
         AuditConfiguration.AuditRecording recording = new AuditConfiguration().auditTradeRecorder(
                 beans.getBeanProvider(PersistenceProperties.class), eod,
                 beans.getBeanProvider(javax.sql.DataSource.class), beans.getBeanProvider(EventLogTailerSupplier.class),
-                beans.getBeanProvider(RfqStores.class), beans,
+                beans,
                 beans.getBeanProvider(TradingSessions.class), "ROLE_DRIVEN", "CLUSTER", "", "SBE", 1024,
                 beans.getBeanProvider(RfqIds.class), 1024, environment,
-                beans.getBeanProvider(MatchingChannelCluster.class));
+                beans.getBeanProvider(MatchingChannelCluster.class), beans.getBeanProvider(RfqClusterSettings.class),
+                beans.getBeanProvider(com.soliscode.market.cluster.RfqClusterMember.class),
+                beans.getBeanProvider(RfqClientDriver.class));
 
         assertThat(recording.feedMatching()).isFalse();
         assertThat(recording.feed()).isNull();
@@ -256,29 +246,130 @@ class AuditConfigurationTest {
         return cluster;
     }
 
+    /// T-0617 (ADR 067, section 4): on RFQ's cluster gateway 1 reads RFQ's trades from RFQ's output, another gateway
+    /// none; the audit role given `market.audit.rfq.record` reads them; Topology A's poller feeds them.
     @Test
     void onRfqsClusterOnlyGatewayOneReadsRfqsTradesForAudit() {
         StaticListableBeanFactory beans = new StaticListableBeanFactory();
         beans.addBean("rfqResponsePoller", mock(ArtioRfqResponsePoller.class));
-        RfqStores stores = RfqStores.inMemory(16);
-        beans.addBean("rfqStores", stores);
         Map<String, Object> keys = new HashMap<>(Map.of(RfqClusterSettings.MODE, "REMOTE"));
         StandardEnvironment cluster = env(keys);
 
-        AuditConfiguration.RfqRoute one = AuditConfiguration.rfqRoute(cluster, beans.getBeanProvider(RfqStores.class),
-                beans);
-        assertThat(one.stores()).isSameAs(stores);
-        assertThat(one.responses()).isTrue();
+        assertThat(AuditConfiguration.rfqRoute(cluster, beans)).isEqualTo(AuditConfiguration.RfqRoute.GATEWAY);
+        assertThat(AuditConfiguration.rfqRoute(env(Map.of(RfqClusterSettings.MODE, "LOCAL")), beans))
+                .isEqualTo(AuditConfiguration.RfqRoute.GATEWAY);
 
         keys.put(RfqClusterSettings.PREFIX + "producer-id", "2");
-        AuditConfiguration.RfqRoute two = AuditConfiguration.rfqRoute(cluster, beans.getBeanProvider(RfqStores.class),
-                beans);
-        assertThat(two.stores()).isNull();
-        assertThat(two.responses()).isFalse();
+        assertThat(AuditConfiguration.rfqRoute(cluster, beans)).isEqualTo(AuditConfiguration.RfqRoute.NONE);
+        assertThat(AuditConfiguration.rfqRoute(env(Map.of(RfqClusterSettings.MODE, "MEMBER")), beans))
+                .isEqualTo(AuditConfiguration.RfqRoute.NONE);
 
-        AuditConfiguration.RfqRoute none = AuditConfiguration.rfqRoute(env(Map.of()),
-                beans.getBeanProvider(RfqStores.class), new StaticListableBeanFactory());
-        assertThat(none.responses()).isFalse();
+        assertThat(AuditConfiguration.rfqRoute(env(Map.of()), beans)).as("Topology A")
+                .isEqualTo(AuditConfiguration.RfqRoute.FEED);
+        assertThat(AuditConfiguration.rfqRoute(env(Map.of()), new StaticListableBeanFactory()))
+                .isEqualTo(AuditConfiguration.RfqRoute.NONE);
+        assertThat(AuditConfiguration.rfqRoute(env(Map.of("market.audit.rfq.record", "true")),
+                new StaticListableBeanFactory())).as("the audit role").isEqualTo(AuditConfiguration.RfqRoute.ROLE);
+    }
+
+    /// T-0617 (ADR 067, section 4): the audit role reads RFQ's output with `market.rfq.output.*` and refuses its
+    /// start without them; a gateway of RFQ's cluster reads it with its cluster settings, released at once off a
+    /// matching cluster; Topology A keeps the poller's feeds.
+    @Test
+    void rfqsOutputIsRecordedByTheAuditRoleAndGatewayOne(@TempDir final Path dir) {
+        StaticListableBeanFactory none = new StaticListableBeanFactory();
+        EodProperties eod = new EodProperties(dir.toString(), null, null, null, null, null);
+        Map<String, Object> role = new HashMap<>(Map.of("market.audit.rfq.record", "true"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> recording(none, eod, env(role)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("market.rfq.output.hosts");
+
+        role.put("market.rfq.output.hosts", "10.0.0.7");
+        role.put("market.rfq.output.base-port", "40400");
+        role.put("market.rfq.output.replay-endpoint", "10.0.0.4:41300");
+        AuditConfiguration.AuditRecording audit = recording(none, eod, env(role));
+        assertThat(audit.rfqSource()).isNotNull();
+        assertThat(audit.rfqOutput()).isNotNull();
+        assertThat(audit.rfqOutput().ownDriver()).isTrue();
+        assertThat(audit.feedRfq()).isFalse();
+        assertThat(audit.bestExecutionFeed()).isNull();
+        audit.close();
+
+        StaticListableBeanFactory gateway = new StaticListableBeanFactory();
+        gateway.addBean("rfqResponsePoller", mock(ArtioRfqResponsePoller.class));
+        AuditConfiguration.AuditRecording one = recording(gateway, eod, env(Map.of(RfqClusterSettings.MODE, "LOCAL")));
+        assertThat(one.rfqSource()).isNotNull();
+        assertThat(one.rfqOutput().ownDriver()).isFalse();
+        assertThat(one.bestExecutionFeed()).as("not the poller's feed").isNull();
+        one.close();
+
+        AuditConfiguration.AuditRecording topologyA = recording(gateway, eod, env(Map.of()));
+        assertThat(topologyA.rfqSource()).isNull();
+        assertThat(topologyA.feedRfq()).isTrue();
+        assertThat(topologyA.bestExecutionFeed()).isNotNull();
+    }
+
+    /// T-0617: gateway 1's read-back releases audit's sources of the shards' output and of RFQ's.
+    @Test
+    void theReadBackReleasesBothOutputSources(@TempDir final Path dir) {
+        GatewayReadBackConfiguration.releaseAudit(null);
+        StaticListableBeanFactory gateway = new StaticListableBeanFactory();
+        gateway.addBean("rfqResponsePoller", mock(ArtioRfqResponsePoller.class));
+        gateway.addBean("matchingChannelCluster", cluster(1));
+        EodProperties eod = new EodProperties(dir.toString(), null, null, null, null, null);
+        Map<String, Object> keys = new HashMap<>(Map.of(RfqClusterSettings.MODE, "REMOTE",
+                "market.transport.matching-channel.type", "CLUSTER", "market.eod.replay-endpoint", "10.0.0.1:41003",
+                "market.transport.matching-channel.cluster.ingress-endpoints", "0=10.0.0.1:41501"));
+        AuditConfiguration.AuditRecording recording = recording(gateway, eod, env(keys));
+        assertThat(recording.clusterSource()).isNotNull();
+        assertThat(recording.rfqSource()).isNotNull();
+        assertThat(recording.rfqSource().released()).as("on a matching cluster, after the read-back").isFalse();
+
+        GatewayReadBackConfiguration.releaseAudit(recording);
+
+        assertThat(recording.rfqSource().released()).isTrue();
+        java.util.List<com.soliscode.market.audit.AuditRecord> records = new java.util.ArrayList<>();
+        assertThat(recording.clusterSource().poll(records, 0)).as("released, it has no store yet").isZero();
+        recording.close();
+
+        AuditConfiguration.AuditRecording none = recording(new StaticListableBeanFactory(), eod, env(Map.of()));
+        GatewayReadBackConfiguration.releaseAudit(none);
+        assertThat(none.rfqSource()).isNull();
+    }
+
+    /// T-0617: the audit role's settings of RFQ's output.
+    @Test
+    void theRoleReadsRfqsOutputWithItsOwnSettings() {
+        Map<String, Object> keys = new HashMap<>(Map.of("market.rfq.output.hosts", "10.0.0.7, 10.0.0.8",
+                "market.rfq.output.base-port", "40400", "market.rfq.output.replay-endpoint", "10.0.0.4:41300"));
+        com.soliscode.market.aggregation.OutputFollower.Settings settings =
+                RfqOutputReaderSettings.follower(env(keys), "/dev/shm/a", "the role");
+        assertThat(settings.replayEndpoint()).isEqualTo("10.0.0.4:41300");
+        assertThat(settings.archiveResponseEndpoint()).isEqualTo("10.0.0.4:0");
+        assertThat(settings.shards()).hasSize(1);
+        keys.put("market.rfq.output.host", "audit-host");
+        assertThat(RfqOutputReaderSettings.follower(env(keys), "/dev/shm/a", "the role").egressEndpoint())
+                .isEqualTo("audit-host:0");
+        keys.put("market.rfq.output.replay-endpoint", "nohost");
+        assertThat(RfqOutputReaderSettings.follower(env(keys), "/dev/shm/a", "the role").replayEndpoint())
+                .isEqualTo("nohost");
+        for (final String missing : java.util.List.of("market.rfq.output.replay-endpoint",
+                "market.rfq.output.base-port", "market.rfq.output.hosts")) {
+            keys.remove(missing);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> RfqOutputReaderSettings.follower(env(keys),
+                    "/dev/shm/a", "the role")).isInstanceOf(IllegalStateException.class).hasMessageContaining(missing);
+        }
+    }
+
+    private static AuditConfiguration.AuditRecording recording(final StaticListableBeanFactory beans,
+            final EodProperties eod, final StandardEnvironment environment) {
+        return new AuditConfiguration().auditTradeRecorder(
+                beans.getBeanProvider(PersistenceProperties.class), eod,
+                beans.getBeanProvider(javax.sql.DataSource.class), beans.getBeanProvider(EventLogTailerSupplier.class),
+                beans, beans.getBeanProvider(TradingSessions.class), "SINGLE_PROCESS", "IN_PROCESS", "", "SBE", 1024,
+                beans.getBeanProvider(RfqIds.class), 1024, environment,
+                beans.getBeanProvider(MatchingChannelCluster.class), beans.getBeanProvider(RfqClusterSettings.class),
+                beans.getBeanProvider(com.soliscode.market.cluster.RfqClusterMember.class),
+                beans.getBeanProvider(RfqClientDriver.class));
     }
 
     /// A settings environment of the given keys, changed by changing the map.

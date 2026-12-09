@@ -11,23 +11,18 @@ import java.util.function.ToIntFunction;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.RfqEvent;
-import com.soliscode.market.api.features.ExecInstFlags;
 
 /// T-0307 (Feature 011 RQ-7, ADR 049): what the session layer does with an RFQ trade, once both its
 /// legs are read: drop copy (one TradeCaptureReport to both firms' drop-copy sessions, the requester
-/// as the aggressor), daily volume and positions (each leg on its own account), and the instrument's
-/// RFQ last price (Rule MD-3, the slot stop triggers never read).
+/// as the aggressor: [RfqDropCopy]), daily volume and positions (each leg on its own account), and the
+/// instrument's RFQ last price (Rule MD-3, the slot stop triggers never read).
 ///
 /// Thread safety: called on the RFQ response poller's thread only.
 public final class RfqTradeDownstream implements RfqTradeListener {
 
     private final PositionFillHandler positions;
     private final LastTradePriceCache lastPrices;
-    private final @Nullable DropCopyService dropCopy;
-    private final ToIntFunction<@Nullable String> firmOfCompId;
-    private final IntFunction<@Nullable String> accountNames;
-    private final IntFunction<String> symbols;
-    private final LongSupplier clock;
+    private final RfqDropCopy dropCopy;
 
     /// Creates the downstream.
     ///
@@ -45,11 +40,7 @@ public final class RfqTradeDownstream implements RfqTradeListener {
                               final IntFunction<String> symbolsArg, final LongSupplier clockArg) {
         this.positions = positionsArg;
         this.lastPrices = lastPricesArg;
-        this.dropCopy = dropCopyArg;
-        this.firmOfCompId = firmOfCompIdArg;
-        this.accountNames = accountNamesArg;
-        this.symbols = symbolsArg;
-        this.clock = clockArg;
+        this.dropCopy = new RfqDropCopy(dropCopyArg, firmOfCompIdArg, accountNamesArg, symbolsArg, clockArg);
     }
 
     /// T-0614 (ADR 066, section 9): RFQ's end-of-day cut starts RFQ's share of the daily volumes again.
@@ -71,38 +62,11 @@ public final class RfqTradeDownstream implements RfqTradeListener {
         // T-0308 (design "Trades in flight"), ADR 065: counted now; the risk check's RISK_RESOLVED, which
         // follows both legs in the journal, releases it from the trades in flight (RfqRiskAnswers).
         lastPrices.updateRfq(requester.instrumentId(), requester.price());
-        DropCopyService copies = dropCopy;
-        if (copies != null) {
-            copies.onRfqTrade(record(trade), requester.instrumentId());
-        }
+        dropCopy.onTrade(trade);
     }
 
     /// The trade as drop copy reports it.
     DropCopyTradeRecord record(final RfqTrade trade) {
-        RfqEvent requester = trade.requesterLeg();
-        RfqEvent dealer = trade.dealerLeg();
-        long time = requester.transactTimeMs() != 0L ? requester.transactTimeMs() : clock.getAsLong();
-        return new DropCopyTradeRecord(
-                /* transType = New */ 0,
-                requester.price(),
-                requester.quantity(),
-                time,
-                firmOfCompId.applyAsInt(trade.requesterCompId()),
-                firmOfCompId.applyAsInt(trade.dealerCompId()),
-                symbols.apply(requester.instrumentId()),
-                side(requester, trade.requesterOrderId(), trade.requesterClOrdId()),
-                side(dealer, trade.dealerOrderId(), trade.dealerClOrdId()),
-                DropCopyTradeRecord.RFQ,
-                requester.tradeId(),
-                requester.tradeId(),
-                // T-0313: the requester's leg names the dealer whenever the RFQ disclosed at the trade.
-                requester.counterpartyId() == 0);
-    }
-
-    private DropCopyTradeRecord.DropCopySideSnapshot side(final RfqEvent leg, final String orderId,
-                                                         final @Nullable String clOrdId) {
-        String account = leg.accountId() != 0 ? accountNames.apply(leg.accountId()) : null;
-        return new DropCopyTradeRecord.DropCopySideSnapshot(leg.side(), 0L, clOrdId, leg.quantity(), 0L, account,
-                ExecInstFlags.NONE, '2', orderId);
+        return dropCopy.record(trade);
     }
 }

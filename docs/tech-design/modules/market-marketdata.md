@@ -97,6 +97,17 @@ com.soliscode.market.marketdata/
 
 The depth cache is not updated by RFQ trades (nor, on this path, by order-book trades).
 
+**From RFQ's output (T-0617, ADR 067 §3).** On RFQ's cluster the producer of the ring is no longer the engine or
+the gateway's copier but a reader of RFQ's output, which prints each trade once, from its requester's
+`TRADE_EXECUTED` leg, and never while it catches up: the gateway's response poller's reader (`market-app`
+`RfqOutputEvents`) where the gateway runs a market-data pump (Topology B's relays receive the prints through
+`RelayMatchingEventPublisher`, as before), and in an orchestrated `market-data-primary` `MarketDataRfqPrints`
+(`market-app`), whose reader hands each print through an `RfqTradePrintChannel` that the cluster market-data feed
+drains on its own thread, setting the record context (`ClusterFeedSequence`) to `(15, 0)` before each print; that
+reader waits for room rather than drop. Market data's readiness does not wait for RFQ's reader. The SBE line carries
+no RFQ print in an orchestrated deployment (its line channels are the matching shards'); FIX market data prints them.
+Topology A keeps the engine's prints.
+
 ---
 
 ## 4. Interface Contracts

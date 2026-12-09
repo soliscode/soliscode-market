@@ -1,0 +1,45 @@
+## T-0617 (ADR 067, section 3): TopologyBRelayRfqPrintSystemTest. The Topology B session process
+## (`topology-b-primary`, persistence on: RFQ's one-member cluster, LOCAL) with RFQ on: AAPL takes RFQs and
+## orders, ARTIORBREQ requests and ARTIORBDLR, of a firm of its own, quotes. Activated after
+## topology-b-primary, so its lists replace that profile's.
+market:
+  firms:
+    - name: "RB Requester Firm"
+      id: 1
+      smp-enabled: false
+      sessions:
+        - target-comp-id: ARTIORBREQ
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+    - name: "RB Dealer Firm"
+      id: 2
+      smp-enabled: false
+      sessions:
+        - target-comp-id: ARTIORBDLR
+          heartbeat-interval: 30
+          cancel-on-disconnect: false
+          allowed-instruments: "*"
+
+  rfq:
+    enabled: true
+    max-concurrent-rfqs: 16
+    max-dealers: 8
+    quote-window:
+      timer-seconds: 2
+    execution-mode: EXPLICIT
+    selection-timeout-seconds: 0
+    max-concurrent-rfqs-per-requester-instrument: 0
+    quote-type:
+      default-value: TRADEABLE
+  instruments:
+    - id: 1
+      symbol: AAPL
+      tick: "1"
+      lowest-price: "0.0001"
+      highest-price: "1000"
+      min-qty: 1
+      max-qty: 10000000
+      lot-size: 1
+      shard: 0
+      trading-mode: BOTH

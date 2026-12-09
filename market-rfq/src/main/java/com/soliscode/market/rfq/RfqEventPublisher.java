@@ -10,6 +10,8 @@ import java.util.function.IntUnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 import com.soliscode.market.api.LeaseManager;
+import com.soliscode.market.api.NotionalBasis;
+import com.soliscode.market.api.PriceBasis;
 import com.soliscode.market.api.RfqBestExecutionView;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventJournal;
@@ -600,9 +602,34 @@ public class RfqEventPublisher {
     public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
             final int instrumentId, final int side, final long price, final long quantity, final long responseRef,
             final long tradeId, final int accountId, final int counterparty, final long checkId) {
+        publishTradeExecuted(targetSessionId, rfqId, quoteId, instrumentId, side, price, quantity, responseRef,
+                tradeId, accountId, counterparty, checkId, NotionalBasis.DEFAULT);
+    }
+
+    /// ADR 067 (T-0617, section 10): as
+    /// [#publishTradeExecuted(int, long, long, int, int, long, long, long, long, int, int, long)], the leg carrying
+    /// the RFQ's notional basis, as the request's terms gave it.
+    ///
+    /// @param targetSessionId the requester or the dealer
+    /// @param rfqId the RFQ
+    /// @param quoteId the venue's id of the quote traded
+    /// @param instrumentId the instrument
+    /// @param side the target's side (0 buy, 1 sell)
+    /// @param price the price
+    /// @param quantity the quantity
+    /// @param responseRef the reference of the acceptance, or 0
+    /// @param tradeId the trade's id, the same on both legs
+    /// @param accountId the target's account, 0 when none
+    /// @param counterparty the other side's participant id, or 0 to name no one
+    /// @param checkId the risk check the trade passed, or 0
+    /// @param basis the RFQ's notional basis
+    public void publishTradeExecuted(final int targetSessionId, final long rfqId, final long quoteId,
+            final int instrumentId, final int side, final long price, final long quantity, final long responseRef,
+            final long tradeId, final int accountId, final int counterparty, final long checkId,
+            final NotionalBasis basis) {
         publish(new Event(RfqEvent.TRADE_EXECUTED, targetSessionId, 0, rfqId, quoteId, instrumentId, side, price,
                 quantity, 0, 0, 0, 0, -1, "", responseRef, 0, tradeId, accountId, commandTimeMs, 0, 0, counterparty,
-                0L, checkId));
+                0L, checkId, basis));
     }
 
     /// ADR 065 (T-0310, section 6): the engine asks the requester's gateway to check a trade it holds,
@@ -635,8 +662,17 @@ public class RfqEventPublisher {
     ///
     /// @param yyyymmdd the business date
     public void publishEodCut(final long yyyymmdd) {
-        publish(new Event(RfqEvent.EOD_CUT, 0, 0, 0, 0, 0, 0, yyyymmdd, 0, 0, 0, 0, 0, -1, "", 0L, 0, 0L, 0,
-                0L));
+        publishEodCut(yyyymmdd, 0L);
+    }
+
+    /// ADR 067 (T-0617, section 6): the end of a business date, journal-only, carrying the cut's venue command id
+    /// in [RfqEvent#tradeId] (0 for none).
+    ///
+    /// @param yyyymmdd the business date
+    /// @param venueCommandId the cut's venue command id, 0 for none
+    public void publishEodCut(final long yyyymmdd, final long venueCommandId) {
+        publish(new Event(RfqEvent.EOD_CUT, 0, 0, 0, 0, 0, 0, yyyymmdd, 0, 0, 0, 0, 0, -1, "", 0L, 0, venueCommandId,
+                0, 0L));
     }
 
     /// The RFQ ended without a trade, told to the requester: QuoteStatusReport without QuoteID.
@@ -1113,6 +1149,7 @@ public class RfqEventPublisher {
     /// @param counterpartyId the counterparty the message names (T-0313), 0 when none
     /// @param counterPrice a counter's price on a dealer's status answer (T-0357), 0 when none
     /// @param checkId the risk check a fill's trade passed (ADR 065), 0 when none
+    /// @param notionalBasis a fill's notional basis, the RFQ's (ADR 067); the default on every other event
     record Event(
             int eventType,
             int targetSessionId,
@@ -1138,7 +1175,23 @@ public class RfqEventPublisher {
             int groupSize,
             int counterpartyId,
             long counterPrice,
-            long checkId) implements RfqEvent {
+            long checkId,
+            NotionalBasis notionalBasis) implements RfqEvent {
+
+        /// An event on the default notional basis (ADR 067).
+        Event(final int eventTypeArg, final int targetSessionIdArg, final int statusArg, final long rfqIdArg,
+              final long quoteIdArg, final int instrumentIdArg, final int sideArg, final long priceArg,
+              final long quantityArg, final long offerPriceArg, final long bidSizeArg, final long offerSizeArg,
+              final long expireTimeMsArg, final int quoteTypeArg, final String textArg, final long requestRefArg,
+              final int participantIdArg, final long tradeIdArg, final int accountIdArg,
+              final long transactTimeMsArg, final int groupIndexArg, final int groupSizeArg,
+              final int counterpartyIdArg, final long counterPriceArg, final long checkIdArg) {
+            this(eventTypeArg, targetSessionIdArg, statusArg, rfqIdArg, quoteIdArg, instrumentIdArg, sideArg,
+                    priceArg, quantityArg, offerPriceArg, bidSizeArg, offerSizeArg, expireTimeMsArg, quoteTypeArg,
+                    textArg, requestRefArg, participantIdArg, tradeIdArg, accountIdArg, transactTimeMsArg,
+                    groupIndexArg, groupSizeArg, counterpartyIdArg, counterPriceArg, checkIdArg,
+                    NotionalBasis.DEFAULT);
+        }
 
         /// An event carrying no risk check (ADR 065).
         Event(final int eventTypeArg, final int targetSessionIdArg, final int statusArg, final long rfqIdArg,
@@ -1193,10 +1246,21 @@ public class RfqEventPublisher {
                     textArg, requestRefArg, participantIdArg, tradeIdArg, accountIdArg, transactTimeMsArg, 0, 0, 0);
         }
 
+        @Override
+        public PriceBasis priceBasis() {
+            return notionalBasis.priceBasis();
+        }
+
+        @Override
+        public long multiplier() {
+            return notionalBasis.multiplier();
+        }
+
         Event withTarget(final int target, final int participant) {
             return new Event(eventType, target, status, rfqId, quoteId, instrumentId, side, price, quantity,
                     offerPrice, bidSize, offerSize, expireTimeMs, quoteType, text, requestRef, participant, tradeId,
-                    accountId, transactTimeMs, groupIndex, groupSize, counterpartyId, counterPrice, checkId);
+                    accountId, transactTimeMs, groupIndex, groupSize, counterpartyId, counterPrice, checkId,
+                    notionalBasis);
         }
     }
 }

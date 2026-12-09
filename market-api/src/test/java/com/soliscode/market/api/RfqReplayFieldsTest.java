@@ -82,6 +82,44 @@ class RfqReplayFieldsTest {
         assertThat(terms.dealerCompIds()).containsExactly("D1", "D2");
     }
 
+    @Test
+    @DisplayName("T-0617: terms without a basis are on the default basis; with one they keep it")
+    void termsKeepTheirNotionalBasis() {
+        RfqInstrumentTerms plain = new RfqInstrumentTerms(RfqDisclosure.ANONYMOUS, RfqDealerFeedback.TRADED_AWAY,
+                true, 0L, RfqQuoteLife.PAST_CLOSE, 5, 1, 0, false, false, RfqWindowType.TIMER, 1_000L, 0,
+                RfqInstrumentTerms.EVERY_DEALER, List.of());
+        NotionalBasis par = new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 3L);
+        RfqInstrumentTerms withBasis = new RfqInstrumentTerms(plain.disclosure(), plain.dealerFeedback(),
+                plain.showsSize(), plain.minQuoteSize(), plain.quoteLife(), plain.maxDealers(), plain.minDealers(),
+                plain.anonymousMinDealers(), plain.singleDealerWindow(), plain.sealedPresentation(),
+                plain.windowType(), plain.windowDurationMs(), plain.windowMinDealers(), plain.dealerListKind(),
+                plain.dealerCompIds(), par);
+
+        assertThat(plain.notionalBasis()).isSameAs(NotionalBasis.DEFAULT);
+        assertThat(withBasis.notionalBasis()).isEqualTo(par);
+        assertThat(withBasis).isNotEqualTo(plain);
+    }
+
+    @Test
+    @DisplayName("T-0617: an event without a basis of its own is on the default basis; one with a basis gives it")
+    void anEventsNotionalBasis() {
+        RfqEvent plain = new PlainEvent();
+        assertThat(plain.priceBasis()).isEqualTo(PriceBasis.PER_UNIT);
+        assertThat(plain.multiplier()).isOne();
+        assertThat(plain.notionalBasis()).isSameAs(NotionalBasis.DEFAULT);
+        assertThat(RfqEvent.VENUE_COMMAND_TAKEN).isEqualTo(20);
+
+        RfqEvent leg = new PlainEvent() {
+            @Override public PriceBasis priceBasis() { return PriceBasis.PERCENT_OF_PAR; }
+            @Override public long multiplier() { return 4L; }
+        };
+        assertThat(leg.notionalBasis()).isEqualTo(new NotionalBasis(PriceBasis.PERCENT_OF_PAR, 4L));
+        RfqEvent lots = new PlainEvent() {
+            @Override public long multiplier() { return 4L; }
+        };
+        assertThat(lots.notionalBasis()).isEqualTo(new NotionalBasis(PriceBasis.PER_UNIT, 4L));
+    }
+
     /// A command implementing only what every command must.
     private static final class PlainCommand implements RfqCommand {
         @Override public int commandType() { return 1; }
@@ -100,7 +138,7 @@ class RfqReplayFieldsTest {
     }
 
     /// An event implementing only what every event must.
-    private static final class PlainEvent implements RfqEvent {
+    private static class PlainEvent implements RfqEvent {
         @Override public int eventType() { return RfqEvent.RFQ_ENDED; }
         @Override public int targetSessionId() { return 0; }
         @Override public int status() { return 0; }

@@ -6,8 +6,9 @@ step 4, with the deciding replica's lease (T-0588, ADR 060), and step 5: venue c
 (T-0523, [ADR 061](061-venue-commands-and-close-day.md)) and settlement from the output (T-0599,
 [ADR 062](062-settlement-from-the-output.md)), and step 6: audit and the event feed from the output (T-0524,
 [ADR 063](063-consumers-read-the-output.md)) and drop copy from the output (T-0606,
-[ADR 064](064-drop-copy-from-the-output.md)), and step 7's first two parts: the RFQ engine replayable
-([ADR 065](065-rfq-engine-replayable.md)) and RFQ on a cluster of its own ([ADR 066](066-rfq-on-a-cluster.md)). It
+[ADR 064](064-drop-copy-from-the-output.md)), and step 7's first parts: the RFQ engine replayable
+([ADR 065](065-rfq-engine-replayable.md)), RFQ on a cluster of its own ([ADR 066](066-rfq-on-a-cluster.md)) and its
+consumers on its output ([ADR 067](067-rfq-consumers-read-the-output.md)). It
 is built in steps, each a task of its own (below), and until a step
 merges the ADRs it changes describe the venue as it is. No release is made from `master` until it is
 built (the user, 2026-12-02). The number 053 is left unused: an unmerged branch of T-0493 used it.
@@ -88,7 +89,7 @@ thread and its process.
 | 4 | T-0522 (done), T-0584 (done), T-0587 (done), T-0588 (done) | Several gateways, the totals, and the breach levels. Step 4b split in three by the user, 2026-12-05. Built: [ADR 057](057-several-gateways.md) (T-0522), [ADR 058](058-published-totals.md), the published totals (T-0584), [ADR 059](059-breach-levels.md), the breach levels and blocks from the log (T-0587), and [ADR 060](060-deciding-replica-lease.md), the deciding replica's lease and its fence in each shard (T-0588) |
 | 5 | T-0523 (done), T-0599 (done) | `CLOSE_DAY` as one command, and settlement from the output. Split in two by the user, 2026-12-06. Built: [ADR 061](061-venue-commands-and-close-day.md), venue commands with an id and `CLOSE_DAY` with the date in each shard (T-0523); [ADR 062](062-settlement-from-the-output.md), settlement from each shard's output between its own closes, read from the shard's recording on a cluster, with no settlement cuts (T-0599) |
 | 6 | T-0524 (done), T-0606 (done) | Audit, the feed and Kafka on the new identity; drop copy. Split in two by the user, 2026-12-06. Built: [ADR 063](063-consumers-read-the-output.md), audit and the event feed read each shard's recorded output, the reader rules, the output's retention (T-0524); [ADR 064](064-drop-copy-from-the-output.md), drop copy as a role of its own, partitioned by firm, reading every shard's output, with a window of reports and recovery by a trade-capture subscription (T-0606) |
-| 7 | T-0310 (done), T-0616 (done), T-0614 (done), T-0617, T-0613 | RFQ on a cluster of its own. Split by the user, 2026-12-07 and 2026-12-08: the engine replayable from its log (T-0310, [ADR 065](065-rfq-engine-replayable.md), built), the shard generic (T-0616, built), RFQ on a cluster (T-0614, [ADR 066](066-rfq-on-a-cluster.md), built), its consumers on its output (T-0617), the handoff at a phase change (T-0613) |
+| 7 | T-0310 (done), T-0616 (done), T-0614 (done), T-0617 (done), T-0613 | RFQ on a cluster of its own. Split by the user, 2026-12-07 and 2026-12-08: the engine replayable from its log (T-0310, [ADR 065](065-rfq-engine-replayable.md), built), the shard generic (T-0616, built), RFQ on a cluster (T-0614, [ADR 066](066-rfq-on-a-cluster.md), built), its consumers on its output (T-0617, [ADR 067](067-rfq-consumers-read-the-output.md), built), the handoff at a phase change (T-0613) |
 | 8 | T-0525 | Moves at rest, and after a shard is lost |
 | 9 | T-0526 | The other persistent paths are retired |
 | | T-0521 | A snapshot that does not stop the matching service |

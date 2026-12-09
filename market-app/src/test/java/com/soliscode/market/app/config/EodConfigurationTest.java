@@ -59,18 +59,6 @@ class EodConfigurationTest {
                 .isEqualTo(Path.of(System.getProperty("java.io.tmpdir"), "market-eod"));
     }
 
-    @Test
-    void theRfqTradesAreReadFromTheJournalOnDiskElseKeptInMemory(@TempDir final Path dir) {
-        OrderContextStore contexts = new OrderContextStore();
-        try (RfqStores inMemory = RfqStores.inMemory(64);
-             RfqStores durable = RfqStores.durable(dir.resolve("events").toString())) {
-            assertThat(EodConfiguration.rfqSettlementRecords(inMemory, contexts))
-                    .isInstanceOf(InProcessSettlementCapture.class);
-            assertThat(EodConfiguration.rfqSettlementRecords(durable, contexts))
-                    .isInstanceOf(RfqSettlementJournal.class);
-        }
-    }
-
     /// T-0599 (ADR 062, "Settings"): on a matching cluster settlement needs a replay endpoint, and finds each
     /// shard's members from its ingress endpoints.
     @Test
@@ -136,13 +124,13 @@ class EodConfigurationTest {
         assertThat(inMemory.sources().get(0).records()).isInstanceOf(InProcessSettlementCapture.class);
         verify(poller.getIfAvailable()).setExecutionListener(any());
         verify(reset.getIfAvailable()).setSettlementReset(any());
-        config.settlementRecordsCloser(inMemory).destroy();
+        config.settlementRecordsCloser(inMemory, new EodConfiguration.RfqSettlementSource(null)).destroy();
 
         EodConfiguration.MatchingSources logged = config.matchingSettlementSources(environment(Map.of()),
                 provider(persistence(true, dir.resolve("events").toString())), new OrderContextStore(), poller,
                 provider(null), calendar, provider(null));
         assertThat(logged.sources().get(0).records()).isInstanceOf(SettlementEventLog.class);
-        config.settlementRecordsCloser(logged).destroy();
+        config.settlementRecordsCloser(logged, new EodConfiguration.RfqSettlementSource(null)).destroy();
 
         MatchingChannelCluster channel = mock(MatchingChannelCluster.class);
         io.aeron.Aeron aeron = mock(io.aeron.Aeron.class);
@@ -173,10 +161,10 @@ class EodConfigurationTest {
         assertThat(otherGateway.sources()).hasSize(1);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> otherGateway.cluster().start(() -> { }))
                 .as("started, it would need one").hasMessageContaining("market.eod.replay-endpoint");
-        config.settlementRecordsCloser(otherGateway).destroy();
+        config.settlementRecordsCloser(otherGateway, new EodConfiguration.RfqSettlementSource(null)).destroy();
         assertThat(cluster.sources()).extracting(EodConfiguration.Source::records)
                 .allMatch(records -> records instanceof ShardSettlementRecords);
-        config.settlementRecordsCloser(cluster).destroy();
+        config.settlementRecordsCloser(cluster, new EodConfiguration.RfqSettlementSource(null)).destroy();
     }
 
     /// T-0599 (Codex's branch review): settlement waits `market.eod.close-timeout`, 30 s when it is not set.
@@ -209,6 +197,61 @@ class EodConfigurationTest {
         config.rfqSettlementCaptureWiring(new EodConfiguration.RfqSettlementSource(new EodConfiguration.Source(
                 capture, new RecordDayEnds(capture, calendar))), provider(rfqPoller)).afterSingletonsInstantiated();
         verify(rfqPoller).addTradeListener(any());
+    }
+
+    /// T-0617 (ADR 067, section 5): a gateway of RFQ's cluster settles RFQ from RFQ's output, whose latest marker
+    /// answers only once caught up; Topology A keeps the in-memory capture; no RFQ, no source. The test reset keeps
+    /// the output's source caught up, and the closer closes it.
+    @Test
+    void rfqsSettlementSourceIsRfqsOutputOnItsCluster() throws Exception {
+        EodConfiguration config = new EodConfiguration();
+        org.springframework.beans.factory.support.StaticListableBeanFactory beans =
+                new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("rfqResponsePoller", mock(com.soliscode.market.session.ArtioRfqResponsePoller.class));
+        com.soliscode.market.eod.BusinessCalendar calendar = new com.soliscode.market.eod.BusinessCalendar();
+        TestResetService reset = mock(TestResetService.class);
+
+        EodConfiguration.RfqSettlementSource onCluster = config.rfqSettlementSource(beans, new OrderContextStore(),
+                calendar, provider(reset), environment(Map.of(RfqClusterSettings.MODE, "LOCAL")),
+                provider((RfqClusterSettings) null), provider((com.soliscode.market.cluster.RfqClusterMember) null),
+                provider((RfqClientDriver) null));
+        assertThat(onCluster.output()).isNotNull();
+        assertThat(onCluster.latestMarkerDate()).isEqualTo(RfqSettlementRecords.NOT_CAUGHT_UP);
+        verify(reset).addSettlementReset(any());
+        config.settlementRecordsCloser(new EodConfiguration.MatchingSources(List.of(), null), onCluster).destroy();
+
+        EodConfiguration.RfqSettlementSource topologyA = config.rfqSettlementSource(beans, new OrderContextStore(),
+                calendar, provider(null), environment(Map.of()), provider((RfqClusterSettings) null),
+                provider((com.soliscode.market.cluster.RfqClusterMember) null), provider((RfqClientDriver) null));
+        assertThat(topologyA.output()).isNull();
+        assertThat(topologyA.source()).isNotNull();
+        assertThat(topologyA.latestMarkerDate()).as("always caught up").isZero();
+
+        EodConfiguration.RfqSettlementSource none = config.rfqSettlementSource(
+                new org.springframework.beans.factory.support.StaticListableBeanFactory(), new OrderContextStore(),
+                calendar, provider(null), environment(Map.of()), provider((RfqClusterSettings) null),
+                provider((com.soliscode.market.cluster.RfqClusterMember) null), provider((RfqClientDriver) null));
+        assertThat(none.source()).isNull();
+        assertThat(none.output()).isNull();
+    }
+
+    /// T-0617: the matching shards' sources and RFQ's start together; the run is told once every one has caught up.
+    @Test
+    void theShardsAndRfqsSourcesStartTogether() {
+        List<Runnable> told = new java.util.ArrayList<>();
+        int[] caughtUp = new int[1];
+        EndOfDayConfiguration.startEach(told::add, told::add, () -> caughtUp[0]++);
+        assertThat(told).hasSize(2);
+        told.get(0).run();
+        assertThat(caughtUp[0]).as("one of two").isZero();
+        told.get(1).run();
+        assertThat(caughtUp[0]).isOne();
+
+        EndOfDayConfiguration.startEach(null, told::add, () -> caughtUp[0]++);
+        told.get(2).run();
+        assertThat(caughtUp[0]).as("RFQ's alone").isEqualTo(2);
+        EndOfDayConfiguration.startEach(null, null, () -> caughtUp[0]++);
+        assertThat(caughtUp[0]).as("none to wait for, none told").isEqualTo(2);
     }
 
     @SuppressWarnings("unchecked")
@@ -264,9 +307,10 @@ class EodConfigurationTest {
         when(rfq.send(any())).thenReturn(true, false);
 
         com.soliscode.market.session.RfqCommandOutbox outbox = new com.soliscode.market.session.RfqCommandOutbox(rfq);
-        assertThat(EndOfDayConfiguration.sendRfqCut(null, 20260105L)).isFalse();
-        assertThat(EndOfDayConfiguration.sendRfqCut(outbox, 20260105L)).isTrue();
-        assertThat(EndOfDayConfiguration.sendRfqCut(outbox, 20260106L)).as("ADR 065: a full queue keeps it").isTrue();
+        assertThat(EndOfDayConfiguration.sendRfqCut(null, 20260105L, 1L)).isFalse();
+        assertThat(EndOfDayConfiguration.sendRfqCut(outbox, 20260105L, 7L)).isTrue();
+        assertThat(EndOfDayConfiguration.sendRfqCut(outbox, 20260106L, 8L)).as("ADR 065: a full queue keeps it")
+                .isTrue();
         assertThat(outbox.keptNow()).isEqualTo(1);
 
         org.mockito.ArgumentCaptor<RfqCommand> sent = org.mockito.ArgumentCaptor.forClass(RfqCommand.class);
@@ -274,6 +318,8 @@ class EodConfigurationTest {
         assertThat(sent.getAllValues()).extracting(RfqCommand::commandType)
                 .containsOnly(RfqCommandType.EOD_CUT.wireValue());
         assertThat(sent.getAllValues()).extracting(RfqCommand::quantity).containsExactly(20260105L, 20260106L);
+        assertThat(sent.getAllValues()).as("T-0617: each with its venue command id").extracting(RfqCommand::rfqId)
+                .containsExactly(7L, 8L);
         verify(rfq, never()).poll();
     }
 

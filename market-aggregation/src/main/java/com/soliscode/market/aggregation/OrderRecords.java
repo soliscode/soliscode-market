@@ -23,6 +23,7 @@ import com.soliscode.market.aggregation.AggregationException.Reason;
 import com.soliscode.market.api.ClientBlock;
 import com.soliscode.market.api.ExecType;
 import com.soliscode.market.api.MatchingEvent;
+import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.cluster.ClientBlockReader;
 import com.soliscode.market.cluster.OutputRecordingScan.Place;
 
@@ -50,6 +51,8 @@ public final class OrderRecords {
     private final List<Map<Long, List<OrderRecord>>> byOrderId = new ArrayList<>();
     private final Map<Key, List<OrderRecord>> byKey = new HashMap<>();
     private final @Nullable Place[] places;
+    /// T-0617 (ADR 067, section 10): the place of the last record of RFQ's output applied, `null` before any.
+    private @Nullable Place rfqPlace;
     /// The instruments marked as moved (section 6): the shard that fenced it, and the instrument.
     private final NavigableSet<Moved> moved = new TreeSet<>();
     /// The shards that this state is incomplete from, each with its first record's number.
@@ -447,6 +450,42 @@ public final class OrderRecords {
     /// @return the place, or `null` if none was applied
     public @Nullable Place place(final int shard) {
         return places[shard];
+    }
+
+    /// T-0617 (ADR 067, section 10): RFQ's source slot in the daily volumes: the one after the matching shards.
+    ///
+    /// @return the slot, the shard count
+    public int rfqSlot() {
+        return shardCount;
+    }
+
+    /// T-0617 (ADR 067, section 10): one event of RFQ's output, applied: a `TRADE_EXECUTED` leg counts into the
+    /// totals under RFQ's producer slot ([Totals#RFQ_PRODUCER]) and RFQ's source slot ([#rfqSlot]), its notional on
+    /// the leg's own basis; an `EOD_CUT` marker ends RFQ's slot's day. Every other event only moves RFQ's place.
+    /// RFQ's legs do not enter the firms' table.
+    ///
+    /// @param place the event's record
+    /// @param event the event
+    public void rfqApplied(final Place place, final RfqEvent event) {
+        if (event.eventType() == RfqEvent.TRADE_EXECUTED) {
+            totals.fill(new Totals.Filler(event.accountId(), event.instrumentId(), Totals.RFQ_PRODUCER, event.side(),
+                    event.notionalBasis()), rfqSlot(), event.quantity(), event.price());
+        } else if (event.eventType() == RfqEvent.EOD_CUT) {
+            totals.dayEnd(rfqSlot());
+        }
+        rfqPlace = place;
+    }
+
+    /// T-0617: puts back RFQ's place that a checkpoint held.
+    void restoreRfqPlace(final Place place) {
+        rfqPlace = place;
+    }
+
+    /// T-0617 (ADR 067, section 10): the place of the last record of RFQ's output applied.
+    ///
+    /// @return the place, or `null` if none was applied (or the replica reads no RFQ)
+    public @Nullable Place rfqPlace() {
+        return rfqPlace;
     }
 
     /// Marks the state as incomplete from a shard's record: orders whose entries are before it

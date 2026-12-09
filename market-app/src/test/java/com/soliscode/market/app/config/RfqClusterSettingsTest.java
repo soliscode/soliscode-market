@@ -4,15 +4,12 @@
  */
 package com.soliscode.market.app.config;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
@@ -67,16 +64,5 @@ class RfqClusterSettingsTest {
         keys.put(RfqClusterSettings.MODE, "LOCAL");
         assertThatThrownBy(() -> RfqClusterSettings.from(env(keys), " "))
                 .hasMessageContaining("needs market.persistence.event-log-path");
-    }
-
-    @Test
-    @DisplayName("a gateway's stores hold no command log, and refuse the start over one of an earlier release")
-    void aGatewaysStoresRefuseAnEarlierCommandLog(@TempDir final Path dir) throws Exception {
-        try (RfqStores stores = RfqStores.gatewayCopy(dir.resolve("fresh").toString())) {
-            assertThat(stores.isDurable()).isTrue();
-        }
-        Files.createDirectories(dir.resolve("old/commands"));
-        assertThatThrownBy(() -> RfqStores.gatewayCopy(dir.resolve("old").toString()))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("is of an earlier release");
     }
 }

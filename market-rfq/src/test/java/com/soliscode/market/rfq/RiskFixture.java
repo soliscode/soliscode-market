@@ -184,10 +184,21 @@ final class RiskFixture {
     }
 
     void eodCut(final long date) {
+        eodCut(date, 0L);
+    }
+
+    /// ADR 067: a day cut carrying its venue command id.
+    void eodCut(final long date, final long venueCommandId) {
+        send(cut(date, venueCommandId));
+    }
+
+    /// ADR 067 (T-0617): an `EOD_CUT` command, its venue command id in `rfqId`.
+    static TestRfqCommand cut(final long date, final long venueCommandId) {
         TestRfqCommand c = new TestRfqCommand();
         c.commandType = 13;
         c.quantity = date;
-        send(c);
+        c.rfqId = venueCommandId;
+        return c;
     }
 
     void answer(final long checkId, final int verdict, final String text, final int scopeKind, final int scopeId) {

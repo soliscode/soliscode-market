@@ -44,6 +44,7 @@ import com.soliscode.market.api.QuotePresentation;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqEvent;
+import com.soliscode.market.api.RfqEventJournal;
 import com.soliscode.market.api.RfqEventReader;
 import com.soliscode.market.api.RfqRunSettings;
 import com.soliscode.market.api.RfqTradePrintSink;
@@ -56,7 +57,9 @@ import com.soliscode.market.marketdata.RfqTradePrintChannel;
 import com.soliscode.market.refdata.InstrumentEffectiveConfigResolver;
 import com.soliscode.market.rfq.QuoteTypeEnforcer;
 import com.soliscode.market.rfq.RfqCommandConsumer;
+import com.soliscode.market.rfq.RfqCommandSource;
 import com.soliscode.market.rfq.RfqEngine;
+import com.soliscode.market.rfq.RfqEventComparator;
 import com.soliscode.market.rfq.RfqEventPublisher;
 import com.soliscode.market.rfq.RfqLeaseHolder;
 import com.soliscode.market.rfq.RfqProcessorPool;
@@ -92,6 +95,7 @@ import com.soliscode.market.session.RfqTradeDownstream;
 import com.soliscode.market.session.RfqTradesInFlight;
 import com.soliscode.market.session.SessionRegistry;
 import com.soliscode.market.session.SessionTradingStateCache;
+import com.soliscode.market.transport.inprocess.InMemoryRfqEventJournal;
 import com.soliscode.market.transport.inprocess.InProcessTransport;
 
 /// Wires the RFQ engine and all supporting beans.
@@ -193,56 +197,29 @@ public class RfqConfiguration {
         return new RfqCommandConsumer(new MpscArrayQueue<>(4096));
     }
 
-    /// ADR 048 (T-0306): RFQ's command log and event journal: next to the event log with
-    /// persistence (Topology B/C), an in-memory journal without (Topology A).
+    /// Topology A's RFQ event journal, in memory (ADR 048). T-0617 (ADR 067, section 7): off Topology A, RFQ runs on
+    /// a cluster of its own, whose output its consumers read; no RFQ journal is kept on disk.
     ///
-    /// @param persistence the persistence settings
-    /// @param capacity the in-memory journal's size (`market.transport.event-journal-capacity`)
-    /// @param environment the settings: on RFQ's cluster (T-0614), the mode and the journal's path
-    /// @return the stores
-    @Bean(destroyMethod = "close")
-    RfqStores rfqStores(final PersistenceProperties persistence,
-            final @Value("${market.transport.event-journal-capacity:65536}") int capacity,
-            final Environment environment) {
-        String eventLogPath = persistence.eventLogPath();
-        RfqClusterSettings.Mode mode = RfqClusterSettings.modeOf(environment);
-        if (mode.clustered()) {
-            return RfqStores.gatewayCopy(copyRoot(environment, mode, eventLogPath));
-        }
-        return persistence.enabled() && eventLogPath != null && !eventLogPath.isBlank()
-                ? RfqStores.durable(eventLogPath) : RfqStores.inMemory(capacity);
-    }
-
-    /// T-0614 (ADR 066, section 7): where a gateway keeps its copy of RFQ's output: where the orchestrator names, or
-    /// beside the event log.
-    ///
-    /// @param environment the settings
-    /// @param mode RFQ's cluster mode, a clustered one
-    /// @param eventLogPath the event log's path, or `null`
-    /// @return the copy's directory
-    static String copyRoot(final Environment environment, final RfqClusterSettings.Mode mode,
-            final @Nullable String eventLogPath) {
-        String root = environment.getProperty(RfqClusterSettings.PREFIX + "journal-path",
-                eventLogPath != null && !eventLogPath.isBlank() ? eventLogPath + "-rfq" : "");
-        if (root.isBlank()) {
-            throw new IllegalStateException(RfqClusterSettings.MODE + "=" + mode + " needs a journal: "
-                    + "market.persistence.event-log-path or " + RfqClusterSettings.PREFIX + "journal-path");
-        }
-        return root;
+    /// @param capacity the journal's size (`market.transport.event-journal-capacity`)
+    /// @return the journal
+    @Conditional(RfqClusterSettings.InMemory.class)
+    @Bean
+    RfqEventJournal rfqEventJournal(final @Value("${market.transport.event-journal-capacity:65536}") int capacity) {
+        return new InMemoryRfqEventJournal(capacity);
     }
 
     /// Creates the RFQ event publisher, writing to the RFQ event journal (ADR 048).
     ///
-    /// @param rfqStores the RFQ stores
+    /// @param rfqEventJournal the RFQ event journal
     /// @param rfqLeaseManager RFQ lease manager
     /// @return RFQ event publisher
     @Conditional(RfqClusterSettings.InMemory.class)
     @Bean
     public RfqEventPublisher rfqEventPublisher(
-            final RfqStores rfqStores,
+            final RfqEventJournal rfqEventJournal,
             final @Qualifier("rfqLeaseManager")
             LeaseManager rfqLeaseManager) {
-        return new RfqEventPublisher(rfqStores.journal(), rfqLeaseManager);
+        return new RfqEventPublisher(rfqEventJournal, rfqLeaseManager);
     }
 
     /// Creates the RFQ timer command publisher.
@@ -529,9 +506,8 @@ public class RfqConfiguration {
                 bestExecutionMaxQuotes, riskAnswerTimeout.toMillis()), RfqListConfig.from(environment));
     }
 
-    /// Creates the RFQ engine, and starts it (ADR 065, T-0310): the RFQ command log replayed and checked
-    /// against the RFQ event journal, then the start command logged and applied with the run's settings
-    /// ([#runSettings]), before the engine takes any other command.
+    /// Creates the RFQ engine, and starts it (ADR 065, T-0310): the start command applied with the run's settings
+    /// ([#runSettings]), before the engine takes any other command (Topology A: nothing of an earlier run is kept).
     ///
     /// @param rfq RFQ properties
     /// @param processorPool RFQ processor pool
@@ -545,7 +521,7 @@ public class RfqConfiguration {
     /// @param settings ADR 065: the run's settings ([#rfqRunSettings]), which the start command carries
     /// @param priceWeight T-0304: the WEIGHTED strategy's weight on price, when given
     /// @param sizeWeight T-0304: the WEIGHTED strategy's weight on size, when given
-    /// @param rfqStores ADR 048: the RFQ command log and event journal
+    /// @param rfqEventJournal ADR 048: the RFQ event journal
     /// @return RFQ engine
     @Conditional(RfqClusterSettings.InMemory.class)
     @Bean
@@ -562,7 +538,7 @@ public class RfqConfiguration {
             final RfqRunSettings settings,
             final @Value("${market.rfq.quote-selection.weighted.price-weight:#{null}}") @Nullable Double priceWeight,
             final @Value("${market.rfq.quote-selection.weighted.size-weight:#{null}}") @Nullable Double sizeWeight,
-            final RfqStores rfqStores) {
+            final RfqEventJournal rfqEventJournal) {
         // The engine's construction values are the run's settings too; the start command carries them.
         RfqEngine engine = new RfqEngine(
                 processorPool,
@@ -584,9 +560,8 @@ public class RfqConfiguration {
                 venueClock);
         // T-0308 (RQ-8), ADR 065 (section 6): both sides' limits, kill switch and suspension before each trade
         // are the requester's gateway's, which answers the engine's risk checks.
-        // ADR 048: every command numbered and logged; ADR 065: the log replayed and checked, then the start.
-        engine.setCommandLog(rfqStores.commandLog());
-        start(engine, rfqStores, settings);
+        // ADR 065: the start, with the run's settings.
+        start(engine, rfqEventJournal, settings);
         return engine;
     }
 
@@ -645,18 +620,15 @@ public class RfqConfiguration {
                         : RfqRunSettings.DEALER_LIMIT_KEEP_QUOTE);
     }
 
-    /// ADR 065 (T-0310, section 5): the engine's start: with persistence, the command log replayed from its
-    /// start and every event checked against the journal (a difference refuses the start); then the start
-    /// command, which under END ends what was open and under REBUILD keeps it. The poller's first start reads
-    /// from the journal's end before the start.
+    /// ADR 065 (T-0310, section 5): the engine's start in Topology A: no command is replayed (nothing of an earlier
+    /// run is kept: T-0617, ADR 067 section 7); then the start command.
     ///
     /// @param engine the engine
-    /// @param rfqStores the stores
+    /// @param journal the in-memory journal
     /// @param settings the run's settings
-    static void start(final RfqEngine engine, final RfqStores rfqStores, final RfqRunSettings settings) {
-        rfqStores.recoveredTail(rfqStores.journal().lastPosition());
-        try (RfqEventReader reader = rfqStores.journal().readerAfter(0L)) {
-            engine.start(rfqStores.commandSource(), reader, RfqStores.ENCODED, settings);
+    static void start(final RfqEngine engine, final RfqEventJournal journal, final RfqRunSettings settings) {
+        try (RfqEventReader reader = journal.readerAfter(0L)) {
+            engine.start(RfqCommandSource.EMPTY, reader, RfqEventComparator.FIELDS, settings);
         }
     }
 
@@ -829,16 +801,17 @@ public class RfqConfiguration {
     /// [ArtioRfqResponsePoller] against
     /// [ArtioMarketAcceptor#idToSessionMap].
     ///
-    /// ADR 048: reads the RFQ event journal from the position it last reported. ADR 065 (T-0310, section 4):
-    /// first it reads the journal from its first record to its end for the participants and the clients'
-    /// ids, delivering nothing; then, with persistence, every event the last run journaled but did not
-    /// report is sent (to the participants' sessions held offline) before this returns: the session layer's
-    /// recovery, which opens logons, waits for it. It answers the engine's risk checks (section 6) and offers
-    /// again the commands the acceptor and the venue keep for a full queue (section 2).
+    /// ADR 048: reads RFQ's events from the position it last reported. ADR 065 (T-0310, section 4): first it reads
+    /// them from the first record for the participants and the clients' ids, delivering nothing. T-0617 (ADR 067,
+    /// section 2): on RFQ's cluster it reads RFQ's output in one pass from its first record: the records up to the
+    /// reported position (a record number) taken in, every one after it sent (to the participants' sessions held
+    /// offline) before this returns: the session layer's recovery, which opens logons, waits for it. Topology A
+    /// reads its in-memory journal from its first record, delivering it live. It answers the engine's risk checks
+    /// (section 6) and offers again the commands the acceptor and the venue keep for a full queue (section 2).
     ///
-    /// @param rfqStores the RFQ stores
+    /// @param rfqEventJournal Topology A's in-memory journal
+    /// @param rfqOutputEvents the gateway's reader of RFQ's output (on RFQ's cluster, T-0617)
     /// @param rfqEngine the RFQ engine, whose start-up (recovery, restart) comes first (Topology A)
-    /// @param rfqOutputCopier the gateway's copy of RFQ's output, caught up first (on RFQ's cluster, T-0614)
     /// @param engineBinder the order-entry engine's binder, which holds the known sessions offline
     /// @param acceptor Artio market acceptor (source of the live `Session` map)
     /// @param sessionRegistry participant registry
@@ -865,9 +838,9 @@ public class RfqConfiguration {
     // T-0182: nothing is reported before the check of moved participants.
     @DependsOn({"instrumentBootstrap", "orderContextRecovery"})
     public ArtioRfqResponsePoller rfqResponsePoller(
-            final RfqStores rfqStores,
+            final ObjectProvider<RfqEventJournal> rfqEventJournal,
+            final ObjectProvider<RfqOutputEvents> rfqOutputEvents,
             final ObjectProvider<RfqEngine> rfqEngine,
-            final ObjectProvider<RfqOutputCopier> rfqOutputCopier,
             final @Qualifier("artioOeEngineBinder")
             ObjectProvider<SessionArtioLibraryConfiguration.EngineBinder> engineBinder,
             final ArtioMarketAcceptor acceptor,
@@ -888,12 +861,11 @@ public class RfqConfiguration {
             final RejectCodeMapper rejectCodeMapper,
             final OeOutboundSender oeOutboundSender,
             final Environment environment) {
-        // The engine's start (Topology A), or the copy of RFQ's output caught up (on RFQ's cluster), comes first.
+        // The engine's start (Topology A), or RFQ's output read to its first record (on RFQ's cluster), comes first.
         rfqEngine.getIfAvailable();
-        rfqOutputCopier.getIfAvailable();
-        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(
-                rfqStores.journal().readerAfter(rfqStores.pollerStart()), acceptor.idToSessionMap(), sessionRegistry,
-                oeOutboundSender);
+        RfqOutputEvents output = rfqOutputEvents.getIfAvailable();
+        ArtioRfqResponsePoller poller = new ArtioRfqResponsePoller(pollerReader(output, rfqEventJournal),
+                acceptor.idToSessionMap(), sessionRegistry, oeOutboundSender);
         // ADR 065 (section 4): the participants and the clients' ids, from the journal's first record.
         poller.setRfqIds(rfqIds);
         // ADR 065 (sections 2 and 6): the risk answers, and the commands kept for a full queue.
@@ -905,16 +877,9 @@ public class RfqConfiguration {
         riskAnswers.setOwnCompIds(own);
         poller.setOwnCompIds(own);
         poller.setRiskAnswers(riskAnswers);
-        poller.setLiveCopy(RfqClusterSettings.modeOf(environment).clustered());
-        // T-0614 (ADR 066, section 9): the trades the catch-up does not read again count in positions and volumes
-        // (a matching cluster's read-back, whenever it runs, keeps RFQ's share: PositionFillHandler.resetKeepingRfq).
-        poller.setTotalsRebuild(new RfqTotalsRebuild(positionFillHandler, rfqStores.pollerStart()));
-        try (RfqEventReader fromStart = rfqStores.journal().readerAfter(0L)) {
-            poller.takeInContext(fromStart);
-        }
+        takeInContext(poller, output, rfqEventJournal, positionFillHandler);
         poller.addOutbox(acceptor.rfqSessionCommands());
         poller.addOutbox(rfqVenueCommands);
-        poller.setReportedSink(rfqStores::reported);
         // T-0355: whether a PER_LINE invitation of a list's line carries the list's id in RFQReqID (644).
         poller.setPerLineListId(RfqListConfig.from(environment).perLineListId());
         // T-0303: the poller opens a dealer's logon gate when its quotes are withdrawn.
@@ -947,11 +912,47 @@ public class RfqConfiguration {
                         .orElse(Integer.toString(instrumentId)),
                 venueClock::millis);
         poller.addTradeListener(downstream);
-        if (rfqStores.isDurable()) {
+        if (output != null) {
             engineBinder.getIfAvailable(); // the known sessions are held offline once it has bound
             poller.catchUp();
         }
         return poller;
+    }
+
+    /// What the response poller reads: on RFQ's cluster, the gateway's reader of RFQ's output (T-0617, ADR 067
+    /// section 2); in Topology A, the in-memory journal from its first record.
+    ///
+    /// @param output the gateway's reader of RFQ's output, or `null` in Topology A
+    /// @param journal Topology A's journal
+    /// @return the reader
+    static RfqEventReader pollerReader(final @Nullable RfqOutputEvents output,
+            final ObjectProvider<RfqEventJournal> journal) {
+        return output != null ? output : journal.getObject().readerAfter(0L);
+    }
+
+    /// The poller's start's context (ADR 065, section 4). T-0617 (ADR 067, section 2): on RFQ's cluster, the first
+    /// part of one pass over RFQ's output, up to the reported position, whose trades count in positions and volumes
+    /// (ADR 066, section 9; a matching cluster's read-back keeps RFQ's share: `PositionFillHandler.resetKeepingRfq`),
+    /// the reported position then kept; in Topology A, the in-memory journal from its first record.
+    ///
+    /// @param poller the poller
+    /// @param output the gateway's reader of RFQ's output, or `null` in Topology A
+    /// @param journal Topology A's journal, read where there is no reader of RFQ's output
+    /// @param positionFillHandler the positions and daily volumes
+    static void takeInContext(final ArtioRfqResponsePoller poller, final @Nullable RfqOutputEvents output,
+            final ObjectProvider<RfqEventJournal> journal, final PositionFillHandler positionFillHandler) {
+        if (output != null) {
+            long start = output.startPosition();
+            poller.setTotalsRebuild(new RfqTotalsRebuild(positionFillHandler, start));
+            // The sink first: a new gateway's start reports the output's end it took in (ADR 067, section 2).
+            poller.setReportedSink(output::reported);
+            poller.takeInContextUpTo(start);
+            return;
+        }
+        poller.setTotalsRebuild(new RfqTotalsRebuild(positionFillHandler, 0L));
+        try (RfqEventReader fromStart = journal.getObject().readerAfter(0L)) {
+            poller.takeInContext(fromStart);
+        }
     }
 
     // -------------------------------------------------------------------------

@@ -45,8 +45,10 @@ final class ClusterDirectoryFormat {
     /// whose members write each reference price to the output (ADR 063), so a log of format 6 replays to
     /// other output than it recorded; 8 is T-0606's, whose fills carry their order's ClOrdID, ExecInst flags,
     /// firm and time, with version 10 of the service's snapshot (ADR 064), so a log of format 7 replays to
-    /// other output than it recorded.
-    static final int DIRECTORY_FORMAT = 8;
+    /// other output than it recorded; 9 is T-0617's, whose RFQ records carry a trade's notional basis and a day
+    /// cut's venue command id, with a new record kind (`VENUE_COMMAND_TAKEN`) and version 2 of the RFQ engine's
+    /// snapshot (ADR 067, section 7), so every member, RFQ's and matching's, refuses directories of format 8.
+    static final int DIRECTORY_FORMAT = 9;
 
     private static final String CONTENT = "market-cluster-format=" + DIRECTORY_FORMAT + "\n";
 

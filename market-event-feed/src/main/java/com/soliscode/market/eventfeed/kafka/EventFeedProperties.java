@@ -15,7 +15,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 /// The venue's queue paths default to the venue's own settings (`market.persistence.*`,
 /// `market.admin.broadcast.log-path`) in the shared configuration overlay; the orchestrator's
 /// `event-feed` role passes the venue id, the bootstrap servers and the role-driven admin broadcast
-/// path on the command line.
+/// path on the command line. T-0617 (ADR 067, section 8): RFQ's output is read with `market.rfq.output.*`
+/// (`RfqOutputSettings`); `market.event-feed.rfq-event-log-path` is gone, and refuses the start.
 ///
 /// @param venueId the venue id, the second segment of every topic name
 /// @param topicPrefix the first segment of every topic name
@@ -24,9 +25,6 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 /// @param eventLogPath the venue's event log directory (the book-changed log is inside it; not read on a
 ///        matching cluster)
 /// @param adminBroadcastPath the venue's admin broadcast directory (T-0524: optional on a matching cluster)
-/// @param rfqEventLogPath T-0307 (ADR 049 §7): the venue's RFQ event journal; blank or unset means
-///        where the venue keeps it, `<event-log-path>-rfq/events`. Optional: a venue that never writes
-///        it runs the feed as before, its `rfq-events` source not present
 /// @param checkpointFile the feed's checkpoint file (never inside a venue directory)
 /// @param adminRestUrl the admin-active process's base URL for the reference-data resync, or none
 /// @param adminApiKey the `X-Admin-Key` for that API, or none
@@ -50,7 +48,6 @@ public record EventFeedProperties(
         @Nullable String commandLogPath,
         @Nullable String eventLogPath,
         @Nullable String adminBroadcastPath,
-        @Nullable String rfqEventLogPath,
         String checkpointFile,
         @Nullable String adminRestUrl,
         @Nullable String adminApiKey,

@@ -24,7 +24,6 @@ import com.soliscode.market.api.PollIdle;
 import com.soliscode.market.api.Quote;
 import com.soliscode.market.api.QuoteSelectionStrategy;
 import com.soliscode.market.api.RfqCommand;
-import com.soliscode.market.api.RfqCommandLog;
 import com.soliscode.market.api.RfqDisclosure;
 import com.soliscode.market.api.RfqEvent;
 import com.soliscode.market.api.RfqEventReader;
@@ -156,8 +155,8 @@ public class RfqEngine {
     final DealerWithdrawals withdrawals;
     /// ADR 048: cleared by [#stop]: the loop ends between commands, never in the middle of one.
     volatile boolean running = true;
-    /// ADR 048: the RFQ command log, and the number of the last command taken.
-    RfqCommandLog commandLog = RfqCommandLog.NONE;
+    /// T-0617 (ADR 067): the tests' command recorder, and the number of the last command taken.
+    RfqCommandRecorder commandLog = RfqCommandRecorder.NONE;
     long lastSeqNo;
     /// T-0309: the quote-selection strategy's name and when this run started, in every record. ADR 065: the
     /// run's start is the logged time of its start command.
@@ -361,10 +360,10 @@ public class RfqEngine {
         });
     }
 
-    /// ADR 048: sets the RFQ command log; the numbering continues from its last command.
+    /// ADR 065 (tests): sets the command recorder; the numbering continues from its last command.
     ///
-    /// @param logArg the log
-    public void setCommandLog(final RfqCommandLog logArg) {
+    /// @param logArg the recorder
+    void setCommandLog(final RfqCommandRecorder logArg) {
         this.commandLog = logArg;
         this.lastSeqNo = logArg.lastSeqNo();
     }
@@ -609,7 +608,7 @@ public class RfqEngine {
     /// The command types added after the first ones.
     private void applyLater(final RfqCommand command, final int type) {
         switch (type) {
-            case 13 -> onEodCut(command.quantity());
+            case 13 -> onEodCut(command.quantity(), command.rfqId());
             case 14 -> onRiskAnswer(command);
             case 15 -> RfqSessionsClearing.apply(this, command.sessionId(), command.side());
             default -> LOG.warn("Unknown RFQ command type: {}", type);
@@ -1796,8 +1795,9 @@ public class RfqEngine {
     // --- ADR 065 (section 6): the day's cut waits for the selections before it -------------------------------
 
     /// T-0307 (ADR 049): the end of a business date. ADR 065: applied while selections are under way (a check
-    /// asked and pending), the cut is held, its marker journaled when the last of them has ended.
-    private void onEodCut(final long date) {
+    /// asked and pending), the cut is held, its marker journaled when the last of them has ended. ADR 067 (T-0617,
+    /// section 6): the marker carries the cut's venue command id, the command's `rfqId` (0 for none).
+    private void onEodCut(final long date, final long venueCommandId) {
         int[] underWay = {0};
         if (!dayCut.held()) {
             registry.forEach(processor -> {
@@ -1807,7 +1807,7 @@ public class RfqEngine {
                 }
             });
         }
-        dayCut.apply(date, underWay[0], eventPublisher::publishEodCut);
+        dayCut.apply(date, venueCommandId, underWay[0], eventPublisher::publishEodCut);
     }
 
     /// A selection under way at the held cut ended; the last writes the marker, then asks the checks of the

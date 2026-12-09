@@ -60,6 +60,9 @@ public final class FeedRuntime implements AutoCloseable {
     private final List<StatefulProjection> stateful;
 
     private Map<String, Long> lastSaved;
+    /// T-0617: a source started again from its first record since the last save, so the state must be saved even
+    /// if every position comes back to its saved value (a new log read to the same record number).
+    private boolean restarted;
     private long lastCommitAttemptMillis;
     private long lastCommitMillis;
     private long lastStatusMillis;
@@ -179,13 +182,14 @@ public final class FeedRuntime implements AutoCloseable {
             return;
         }
         lastCommitMillis = now;
-        if (!positions.equals(lastSaved)) {
+        if (restarted || !positions.equals(lastSaved)) {
             Map<String, byte[]> states = new HashMap<>();
             for (final StatefulProjection projection : stateful) {
                 states.put(projection.stateKey(), projection.saveState());
             }
             checkpointStore.save(new Checkpoint(positions, states));
             lastSaved = Map.copyOf(positions);
+            restarted = false;
         }
     }
 
@@ -262,6 +266,7 @@ public final class FeedRuntime implements AutoCloseable {
         }
 
         private void reset(final OpenResult reason) {
+            restarted = true;
             for (final Projection<? super R> projection : projections) {
                 try {
                     projection.onSourceReset(reason, sink);

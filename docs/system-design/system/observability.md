@@ -371,6 +371,7 @@ A replica of the aggregation cluster (ADR 055) reports nine gauges of its own, a
 - `aggregation.replica.shard.held`: output records that wait for their entries (at most one read of the log each `market.aggregation.log-read-interval`).
 - `aggregation.replica.shard.moves`: how often the reader moved to another member.
 - `aggregation.replica.shard.reports-passed-by`: reports that named an order without a record: the resting side of an order older than the replica's start, the reports of an order that has ended, and those of a moved instrument. `aggregation.replica.shard.clashes`: orders that had the key or the order id of an open record when they were met; both records are kept.
+- `aggregation.replica.rfq.record` (T-0617, ADR 067): the number of the last record of RFQ's output applied, 0 before any (and on a replica that reads no RFQ). `aggregation.replica.rfq.stopped`: 1 after an error stopped the reader of RFQ's output (a refused record, another log, a place ahead of a fork); the shards' reading and the checkpoints go on, and the log says why. **Alert on 1:** RFQ trades no longer reach the replica's totals.
 
 ### The Deciding Replica (T-0588)
 
@@ -389,6 +390,10 @@ On a matching cluster with more than one gateway, each gateway keeps a copy of t
 - `session.firm-totals.age`: the copy's age in milliseconds (ADR 058 section 5), -1 while it holds no copy.
 - `session.firm-totals.stale`: 1 while the age is past `market.session.firm-totals.max-age`, else 0. The gateway's totals thread takes it about every millisecond, so it follows the age with no order; each change is also one log line (WARN when stale, INFO when fresh again).
 - `session.firm-totals.stale-rejections`: the orders rejected for a stale copy (`when-stale=reject`).
+
+### Event Feed: Its Sources (T-0617)
+
+The event feed's gauges `market.event.feed.source.lag` and `market.event.feed.source.position` are tagged by source. RFQ's source is `shard-15` (RFQ's recorded output; its position a record number), in place of `rfq-events` (the RFQ journal, gone with ADR 067). A feed that reads no RFQ (no `market.rfq.output.hosts`) reports NaN under `shard-15`, as for any source it does not read.
 
 ### Stop-List Depth
 

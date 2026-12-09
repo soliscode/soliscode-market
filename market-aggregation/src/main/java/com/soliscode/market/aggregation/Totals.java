@@ -32,6 +32,12 @@ import com.soliscode.market.api.Side;
 /// Thread safety: none; the replica's one applying thread.
 public final class Totals {
 
+    /// T-0617 (ADR 067, section 10): RFQ's own producer slot, which no gateway has (gateways are 1 to 4093, 4094
+    /// the deciding replica, 4095 the admin process). RFQ's trade legs count under it, in the daily volumes under
+    /// RFQ's source slot, the one after the matching shards ([OrderRecords#rfqSlot]). The replicas' publications
+    /// and read-back answers leave its rows out: every gateway counts RFQ's legs itself.
+    public static final int RFQ_PRODUCER = 0;
+
     /// A row of the firms' table.
     ///
     /// @param firm the firm

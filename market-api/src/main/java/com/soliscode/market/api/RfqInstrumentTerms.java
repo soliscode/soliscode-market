@@ -29,11 +29,14 @@ import java.util.Objects;
 /// @param windowMinDealers the quotes a MIN_DEALER window waits for
 /// @param dealerListKind the instrument's dealer list: [#NO_LIST], [#EVERY_DEALER] or [#LISTED]
 /// @param dealerCompIds under [#LISTED], the listed dealers' CompIDs, in the list's order; else empty
+/// @param notionalBasis ADR 067 (T-0617, section 10): the instrument's notional basis (price basis and contract
+///     multiplier) at the gateway that sends the request; the engine keeps it with the RFQ and writes it into both
+///     legs of its trade, so that a reader without reference data counts the trade's notional
 public record RfqInstrumentTerms(RfqDisclosure disclosure, RfqDealerFeedback dealerFeedback, boolean showsSize,
                                  long minQuoteSize, RfqQuoteLife quoteLife, int maxDealers, int minDealers,
                                  int anonymousMinDealers, boolean singleDealerWindow, boolean sealedPresentation,
                                  RfqWindowType windowType, long windowDurationMs, int windowMinDealers,
-                                 int dealerListKind, List<String> dealerCompIds) {
+                                 int dealerListKind, List<String> dealerCompIds, NotionalBasis notionalBasis) {
 
     /// The instrument names no dealer list.
     public static final int NO_LIST = 0;
@@ -50,6 +53,36 @@ public record RfqInstrumentTerms(RfqDisclosure disclosure, RfqDealerFeedback dea
         Objects.requireNonNull(dealerFeedback, "dealerFeedback");
         Objects.requireNonNull(quoteLife, "quoteLife");
         Objects.requireNonNull(windowType, "windowType");
+        Objects.requireNonNull(notionalBasis, "notionalBasis");
         dealerCompIds = List.copyOf(dealerCompIds);
+    }
+
+    /// Terms on the default notional basis ([NotionalBasis#DEFAULT]: per unit, multiplier 1).
+    ///
+    /// @param disclosureArg the disclosure model
+    /// @param dealerFeedbackArg what a dealer is told of the outcome
+    /// @param showsSizeArg whether invitations carry the size
+    /// @param minQuoteSizeArg the smallest size a quote may show, 0 for none
+    /// @param quoteLifeArg whether a quote stays good past quoting's close
+    /// @param maxDealersArg the most dealers a request may ask
+    /// @param minDealersArg the fewest dealers a request must reach
+    /// @param anonymousMinDealersArg the fewest dealers an anonymous RFQ needs
+    /// @param singleDealerWindowArg whether the window closes at the first quote
+    /// @param sealedPresentationArg whether quotes are presented SEALED
+    /// @param windowTypeArg the quote window's type
+    /// @param windowDurationMsArg the quote window's duration, milliseconds
+    /// @param windowMinDealersArg the quotes a MIN_DEALER window waits for
+    /// @param dealerListKindArg the instrument's dealer list kind
+    /// @param dealerCompIdsArg the listed dealers' CompIDs
+    public RfqInstrumentTerms(final RfqDisclosure disclosureArg, final RfqDealerFeedback dealerFeedbackArg,
+                              final boolean showsSizeArg, final long minQuoteSizeArg, final RfqQuoteLife quoteLifeArg,
+                              final int maxDealersArg, final int minDealersArg, final int anonymousMinDealersArg,
+                              final boolean singleDealerWindowArg, final boolean sealedPresentationArg,
+                              final RfqWindowType windowTypeArg, final long windowDurationMsArg,
+                              final int windowMinDealersArg, final int dealerListKindArg,
+                              final List<String> dealerCompIdsArg) {
+        this(disclosureArg, dealerFeedbackArg, showsSizeArg, minQuoteSizeArg, quoteLifeArg, maxDealersArg,
+                minDealersArg, anonymousMinDealersArg, singleDealerWindowArg, sealedPresentationArg, windowTypeArg,
+                windowDurationMsArg, windowMinDealersArg, dealerListKindArg, dealerCompIdsArg, NotionalBasis.DEFAULT);
     }
 }

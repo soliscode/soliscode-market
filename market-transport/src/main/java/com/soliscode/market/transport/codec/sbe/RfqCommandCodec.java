@@ -11,6 +11,7 @@ import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.jspecify.annotations.Nullable;
 
+import com.soliscode.market.api.NotionalBasis;
 import com.soliscode.market.api.RfqCommand;
 import com.soliscode.market.api.RfqDealerFeedback;
 import com.soliscode.market.api.RfqDisclosure;
@@ -36,7 +37,9 @@ import com.soliscode.market.transport.codec.sbe.generated.RfqCommandEncoder;
 /// the marker (schema versions 9 to 18) or of another version is refused, naming its version.
 ///
 /// The enum-valued instrument terms travel as small codes, fixed by this codec's tables; a release that
-/// changes a table raises the schema version.
+/// changes a table raises the schema version. ADR 067 (T-0617, schema version 21): an instrument's terms carry its
+/// notional basis, the price basis by [RfqEventCodec]'s codes; an `EOD_CUT` carries its venue command id in
+/// `rfqId`.
 ///
 /// Thread safety: not thread-safe; one instance per thread.
 public final class RfqCommandCodec {
@@ -191,7 +194,9 @@ public final class RfqCommandCodec {
                 .lineTermsSingleDealerWindow(flag(terms.singleDealerWindow()))
                 .lineTermsSealedPresentation(flag(terms.sealedPresentation()))
                 .lineTermsWindowType(wire(WINDOW_TYPES, terms.windowType()))
-                .lineTermsDealerListKind((short) terms.dealerListKind());
+                .lineTermsDealerListKind((short) terms.dealerListKind())
+                .lineTermsMultiplier(terms.notionalBasis().multiplier())
+                .lineTermsPriceBasis((short) RfqEventCodec.priceBasisCode(terms.notionalBasis().priceBasis()));
         List<String> compIds = terms.dealerCompIds();
         RfqCommandEncoder.LinesEncoder.LineTermsEncoder.LineTermsDealersEncoder dealers =
                 group.lineTermsDealersCount(compIds.size());
@@ -220,7 +225,9 @@ public final class RfqCommandCodec {
                 .termsSingleDealerWindow(flag(terms.singleDealerWindow()))
                 .termsSealedPresentation(flag(terms.sealedPresentation()))
                 .termsWindowType(wire(WINDOW_TYPES, terms.windowType()))
-                .termsDealerListKind((short) terms.dealerListKind());
+                .termsDealerListKind((short) terms.dealerListKind())
+                .termsMultiplier(terms.notionalBasis().multiplier())
+                .termsPriceBasis((short) RfqEventCodec.priceBasisCode(terms.notionalBasis().priceBasis()));
         List<String> compIds = terms.dealerCompIds();
         RfqCommandEncoder.TermsEncoder.TermsDealersEncoder dealers = group.termsDealersCount(compIds.size());
         for (final String compId : compIds) {
@@ -413,6 +420,7 @@ public final class RfqCommandCodec {
         boolean sealed = t.lineTermsSealedPresentation() != 0;
         RfqWindowType windowType = code(WINDOW_TYPES, t.lineTermsWindowType(), "window type");
         int listKind = t.lineTermsDealerListKind();
+        NotionalBasis basis = basis(t.lineTermsPriceBasis(), t.lineTermsMultiplier());
         RfqCommandDecoder.LinesDecoder.LineTermsDecoder.LineTermsDealersDecoder dealers = t.lineTermsDealers();
         String[] compIds = new String[dealers.count()];
         for (int i = 0; i < compIds.length; i++) {
@@ -420,7 +428,7 @@ public final class RfqCommandCodec {
         }
         return new RfqInstrumentTerms(disclosure, feedback, showsSize, minQuoteSize, quoteLife, maxDealers,
                 minDealers, anonymousMin, single, sealed, windowType, windowDurationMs, windowMin, listKind,
-                List.of(compIds));
+                List.of(compIds), basis);
     }
 
     private @Nullable RfqInstrumentTerms decodeTerms() {
@@ -443,6 +451,7 @@ public final class RfqCommandCodec {
         boolean sealed = t.termsSealedPresentation() != 0;
         RfqWindowType windowType = code(WINDOW_TYPES, t.termsWindowType(), "window type");
         int listKind = t.termsDealerListKind();
+        NotionalBasis basis = basis(t.termsPriceBasis(), t.termsMultiplier());
         RfqCommandDecoder.TermsDecoder.TermsDealersDecoder dealers = t.termsDealers();
         String[] compIds = new String[dealers.count()];
         for (int i = 0; i < compIds.length; i++) {
@@ -450,7 +459,16 @@ public final class RfqCommandCodec {
         }
         return new RfqInstrumentTerms(disclosure, feedback, showsSize, minQuoteSize, quoteLife, maxDealers,
                 minDealers, anonymousMin, single, sealed, windowType, windowDurationMs, windowMin, listKind,
-                List.of(compIds));
+                List.of(compIds), basis);
+    }
+
+    /// ADR 067 (T-0617, section 10): an instrument's notional basis, as its terms carry it.
+    private static NotionalBasis basis(final short priceBasisCode, final long multiplier) {
+        if (multiplier < 1) {
+            throw new IllegalStateException("RFQ command entry with instrument terms of contract multiplier "
+                    + multiplier);
+        }
+        return new NotionalBasis(RfqEventCodec.priceBasisOf(priceBasisCode), multiplier);
     }
 
     private List<DealerFirm> decodeFirms() {

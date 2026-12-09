@@ -22,7 +22,7 @@ package com.soliscode.market.audit;
 /// @param leavesQuantity     the order's open quantity after it
 /// @param transactTimeMs     when it executed, epoch milliseconds (venue clock)
 /// @param tradeDate          its trading date, `yyyymmdd`
-/// @param source             where it was read: 0 matching's journal, 15 the RFQ journal; T-0524: a
+/// @param source             where it was read: 0 matching's journal, 15 RFQ's (T-0617: RFQ's output); T-0524: a
 ///                           shard's number for a record of a matching cluster's output
 ///                           (`logIncarnation` not 0)
 /// @param position           its position in that source; 0 when fed by the pollers; T-0524: the

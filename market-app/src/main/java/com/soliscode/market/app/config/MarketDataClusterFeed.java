@@ -20,7 +20,9 @@ import com.soliscode.market.api.MatchingEventListener;
 import com.soliscode.market.api.VenueIds;
 import com.soliscode.market.cluster.MarketDataStreamReader;
 import com.soliscode.market.cluster.OutputStreamReader;
+import com.soliscode.market.cluster.RfqProtocol;
 import com.soliscode.market.marketdata.ClusterFeedSequence;
+import com.soliscode.market.marketdata.RfqTradePrintChannel;
 
 /// T-0266 — a market-data process's feed from the matching cluster: a [MarketDataStreamReader] on
 /// every shard's output stream, polled on one thread (`md-cluster-feed`), which decodes each
@@ -31,6 +33,10 @@ import com.soliscode.market.marketdata.ClusterFeedSequence;
 /// Each reader asks its shard for every book and trading state when it starts; once every shard's
 /// have arrived the process has the whole market and is [#ready], a condition of the venue's
 /// readiness ([VenueReadiness]): the orchestrator promotes only a ready process.
+///
+/// T-0617 (ADR 067, section 3): given RFQ's cluster, each turn also hands the broker the RFQ trade prints that
+/// [MarketDataRfqPrints] has read from RFQ's output on its own thread, so that the broker is driven by this thread
+/// alone.
 ///
 /// Thread safety: the readers and the broker on the feed thread; [#ready] from any thread.
 public final class MarketDataClusterFeed implements AutoCloseable {
@@ -45,7 +51,10 @@ public final class MarketDataClusterFeed implements AutoCloseable {
     private final ClusterFeedSequence sequence;
     private final MatchingEventCodec codec = new MatchingEventCodec();
     private final byte[] scratch = new byte[ClusterMarketData.MAX_EVENT_BYTES];
+    private final RfqTradePrintChannel.Handler rfqPrint = this::printRfqTrade;
     private @Nullable VenueAeronClient client;
+    /// T-0617 (ADR 067, section 3): RFQ's trade prints, read from RFQ's output, or `null`.
+    private @Nullable MarketDataRfqPrints rfqPrints;
     private volatile boolean running = true;
     private volatile boolean ready;
     private @Nullable Thread thread;
@@ -95,8 +104,20 @@ public final class MarketDataClusterFeed implements AutoCloseable {
         readers.add(reader);
     }
 
-    /// Starts the feed thread.
+    /// T-0617 (ADR 067, section 3): RFQ's trade prints, drained into the broker on each turn of the feed thread
+    /// and closed with the feed; before [#start].
+    ///
+    /// @param prints the prints, started with the feed
+    void rfqPrints(final MarketDataRfqPrints prints) {
+        this.rfqPrints = prints;
+    }
+
+    /// Starts the feed thread, and the reader of RFQ's prints where there is one.
     void start() {
+        MarketDataRfqPrints prints = rfqPrints;
+        if (prints != null) {
+            prints.start();
+        }
         Thread t = new Thread(this::run, "md-cluster-feed");
         t.setDaemon(true);
         t.start();
@@ -143,6 +164,14 @@ public final class MarketDataClusterFeed implements AutoCloseable {
         }
     }
 
+    /// An RFQ trade print, on the feed thread: under RFQ's shard number in the record context, which numbers no
+    /// line of the SBE feed (its lines are the matching shards'), and with its bare trade number (#628).
+    private void printRfqTrade(final int instrumentId, final long tradeId, final long price, final long quantity,
+            final boolean aggressorIsBuy, final long executionTimeNanos) {
+        sequence.set(RfqProtocol.SHARD, 0L);
+        broker.onRfqTrade(instrumentId, tradeId, price, quantity, aggressorIsBuy, executionTimeNanos);
+    }
+
     private void run() {
         IdleStrategy idle = new BackoffIdleStrategy();
         LOG.info("Market-data cluster feed started: {} shards", readers.size());
@@ -165,6 +194,14 @@ public final class MarketDataClusterFeed implements AutoCloseable {
                 if (running) {
                     LOG.warn("Market-data cluster feed: shard {} poll failed", i, e);
                 }
+            }
+        }
+        MarketDataRfqPrints prints = rfqPrints;
+        if (prints != null) {
+            try {
+                work += prints.drain(rfqPrint);
+            } catch (final RuntimeException e) {
+                LOG.warn("Market-data cluster feed: an RFQ trade print failed", e);
             }
         }
         if (!ready && readers.stream().allMatch(MarketDataStreamReader::refreshed)) {
@@ -192,6 +229,7 @@ public final class MarketDataClusterFeed implements AutoCloseable {
         for (final MarketDataStreamReader reader : readers) {
             CloseHelper.quietClose(reader);
         }
+        CloseHelper.quietClose(rfqPrints);
         CloseHelper.quietClose(client);
     }
 }
